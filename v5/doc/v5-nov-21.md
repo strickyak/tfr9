@@ -203,6 +203,9 @@ build/tether -just-list-sessions                    # list active tether HTTP/We
    * Kept direct `sta` to `ACIA_DATA` (`$FF89` on CoCo-safe `jamesbrown-32z`, `$FF15` on TFR/911H `jamesbrown`) so
      CMOC apps like `fnbounce` maintain ~9.3 fps instead of ~2.8 fps with byte-at-a-time `I$WritLn`; designing a
      portable bulk-write driver / `SetStat` fast path is parked.
+4. **`TetherDrum` 128 KB / 512 KB / 2 MB demand-paged MMU RAM (`USE_TETHER_DRUM`)**
+   * Full design, USB protocol (`P_TETHER_DRUM = 185`), `BRA -2` + `HALT#` bus synchronization, `DEEP_256K` removal,
+     and verification plan are recorded in `doc/tether-drum-plan.md`.
 
 ---
 
