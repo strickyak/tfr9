@@ -38,7 +38,11 @@ static void tcl_repl_task(Coro& self) {
   }
   cobs_printf("boot_mode=%u (booted_via_rpc=%d)\n", (unsigned)::boot_mode, booted_via_rpc ? 1 : 0);
 
-  if (booted_via_rpc) {
+  bool stay_in_repl = has_boot_req
+                          ? ((boot_req.flags & BOOT_REQ_FLAG_STAY_IN_REPL) != 0)
+                          : (boot_mode == 27);
+
+  if (booted_via_rpc && !stay_in_repl) {
     // v4 slept a fixed 3 s here.  USB re-enumeration plus the PC reopening the port takes a variable time;
     // if the tether was late, /pc/modeN.tcl could not be read, the warning below was dropped (nobody was
     // connected to hear it) and the board sat at TCL> forever (spec S53).  Wait until the host has opened

@@ -469,7 +469,11 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
   }
   cobs_printf("boot_mode=%u (e_clock=%d)\n", (unsigned)boot_mode, ::startup_e_clock_detected ? 1 : 0);
 
-  if (booted_via_rpc) {
+  bool stay_in_repl = has_boot_req
+                          ? ((boot_req.flags & BOOT_REQ_FLAG_STAY_IN_REPL) != 0)
+                          : (boot_mode == 27);
+
+  if (booted_via_rpc && !stay_in_repl) {
     cobs_printf("booted_via_rpc: waiting for tether USB...\n");
     uint32_t waited_ms = 0;
     while (!usb_tether_ok() && waited_ms < 20000) {
