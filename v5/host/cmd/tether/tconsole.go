@@ -48,6 +48,8 @@ var JUST_LIST_SESSIONS = flag.Bool("just-list-sessions", false, "Just mode: prob
 var JUST_SCAN = flag.Bool("just-scan", false, "Just mode: probe candidate serial devices and print each attached board's device and label")
 var JUST_DIAGNOSE_RP2350B = flag.Bool("just-diagnose-rp2350b", false, "Just mode: run 48-GPIO electrical, clock, bus, and solder-bridge diagnostic on RP2350B board(s)")
 var JUST_DIAGNOSE_FUJINET = flag.Bool("just-diagnose-fujinet", false, "Just mode: run FujiNet hat pin probe, 921600-baud UART scan, status, and JamesBrown compatibility verdict")
+var JUST_COLD_INIT_CENTIPEDE32Z = flag.String("just-cold-init-centipede32z", "", "Just mode (Linux, requires explicit -wire): cold-init a BOOTSEL Centipede 32z with this id/name")
+var UF2_PATH = flag.String("uf2", "", "Optional path to .uf2 firmware image for -just-cold-init-centipede32z (default: build/centipede32z.uf2)")
 var TETHER_LOG_USB = flag.Bool("tether_log_usb", false, "Log USB COBS and RPC traffic")
 var JUST_PING = flag.Int("just-ping", -1, "Just mode: connect, send a PicoRPC ping with this uint32 payload, print result, and exit")
 var JUST_RESTART = flag.Uint("just-restart", 0, "Just mode: connect and restart the Pico firmware with this boot_mode")
@@ -411,6 +413,16 @@ func main() {
 	}
 	if *JUST_SCAN {
 		RunJustScan()
+		return
+	}
+	if *JUST_COLD_INIT_CENTIPEDE32Z != "" {
+		explicitWire := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "wire" {
+				explicitWire = true
+			}
+		})
+		RunJustColdInitCentipede32z(*JUST_COLD_INIT_CENTIPEDE32Z, explicitWire)
 		return
 	}
 
