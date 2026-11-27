@@ -369,9 +369,9 @@ else:
             problems.append(
                 f"GPIO 9 is {pin_states[9]} (expected FLOAT; unbodged 40c R1 still installed)"
             )
-        if pin_states.get(10) != "HIGH":
+        if pin_states.get(10) not in ("HIGH", "LOW"):
             problems.append(
-                f"GPIO 10 (J1-5 <- R5 <- ESP32 IO22 PIN_CD) is {pin_states.get(10, '?')} (expected HIGH; hat unpowered or unseated?)"
+                f"GPIO 10 (J1-5 <- R5 <- ESP32 IO22 PIN_CD) is {pin_states.get(10, '?')} (expected HIGH or LOW; hat unseated or R5 open?)"
             )
         if pin_states.get(12) != "HIGH":
             problems.append(
