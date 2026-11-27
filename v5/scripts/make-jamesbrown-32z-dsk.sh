@@ -271,7 +271,7 @@ if [ -f "$WORK/helpmsg.unix" ]; then
 fi
 
 JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-make -C "$WORK" -j "$JOBS" NITROS9_DIR="$SHELF/nitros9" FN_APPS="" build/tfr911-level2.dsk
+MAKEFLAGS= MFLAGS= make -C "$WORK" -j "$JOBS" NITROS9_DIR="$SHELF/nitros9" FN_APPS="" build/tfr911-level2.dsk
 
 # Verify REL ($130 = 304 bytes) and Boot ($1D0 = 464 bytes) exact sizes so KRN lands at $F000.
 REL_SZ=$(wc -c < "$WORK/build/tfr911/level2/rel_80.mod" | tr -d ' ')

@@ -29,7 +29,7 @@ if [ ! -f "$BASE_DSK" ]; then
   if [ ! -f "$L2_DIR/build/helpmsg" ] && [ -f "$L2_DIR/helpmsg.unix" ]; then
     cp "$L2_DIR/helpmsg.unix" "$L2_DIR/build/helpmsg"
   fi
-  make -C "$L2_DIR" NITROS9_DIR="$SHELF/nitros9" FN_APPS="" build/tfr911-level2.dsk
+  MAKEFLAGS= MFLAGS= make -C "$L2_DIR" NITROS9_DIR="$SHELF/nitros9" FN_APPS="" build/tfr911-level2.dsk
 fi
 
 mkdir -p "$(dirname "$OUT")"
