@@ -1,6 +1,6 @@
 # `.pak` Software Pack & Named Boot Design Proposal
 
-**Status:** Design proposal (2026-11-27) — supersedes the strawman in `doc/v5-notes-and-recommendations-two-and-a-half.md` Appendix F and proposes replacing numeric `boot_mode` (`modeN.tcl`) with a named `.pak` + `argv` boot mechanism across both **TFR/911H** and **Centipede 32z**.
+**Status:** Accepted design (2026-11-27) — supersedes the strawman in `doc/v5-notes-and-recommendations-two-and-a-half.md` Appendix F and adds a named `.pak` + `argv` boot mechanism across both **TFR/911H** and **Centipede 32z** alongside the existing numeric `boot_mode` (`/rc/modeN.tcl`) mechanism.
 
 ---
 
@@ -152,16 +152,16 @@ bye
 
 ---
 
-## 4. Replacing Numeric `boot_mode` with Named Packfile + `argv`
+## 4. Named Packfile + `argv` Boot (Alongside Numeric `boot_mode`)
 
 ### 4.1 Watchdog-Surviving `BootRequest` in `__uninitialized_ram`
-Today both firmwares persist `uint32_t boot_mode` + `boot_mode_check` across `rp2350_reset_standard()`. Replace those two words with a single validated struct in `__uninitialized_ram` (`firmware/lib/core/boot_req.h`, ~400 bytes):
+Today both firmwares persist `uint32_t boot_mode` + `boot_mode_check` across `rp2350_reset_standard()`. We keep numeric `boot_mode` intact and add a validated `BootRequest` struct in `__uninitialized_ram` (`firmware/lib/core/boot_req.h`, ~400 bytes) for named `.pak` boots:
 
 ```cpp
 struct BootRequest {
   uint32_t magic;         // 0x50414B35 ('PAK5')
   uint32_t crc32;         // CRC32 over flags..argv_buf
-  uint8_t  flags;         // bit 0: stay_in_repl (replaces mode 27); bit 1: booted_via_rpc
+  uint8_t  flags;         // bit 0: stay_in_repl; bit 1: booted_via_rpc
   uint8_t  reserved;
   uint16_t argv_len;      // bytes used in argv_buf (NUL-separated entries)
   char     pak_path[128]; // e.g. "/pak/jamesbrown.pak", "/lfs/paks/foo.pak", or "jamesbrown"
@@ -169,9 +169,11 @@ struct BootRequest {
 };
 ```
 
-- On boot, `repl.h` (TFR/911H) and `gspoon.h` (Centipede 32z) validate `magic` and `crc32` (then clear `magic = 0` so a subsequent power-cycle or panic doesn't loop).
-- If `stay_in_repl` is set (replacing `boot_mode == 27`), drop straight to `TCL>` without sourcing any startup scripts.
-- If `pak_path[0] != '\0'`, wait for `usb_tether_ok()` when `pak_path` starts with `/pc` or `/pak` (using the existing S53/S54 DTR wait), then execute `boot $pak_path {*}$argv`.
+- On boot, `repl.h` (TFR/911H) and `gspoon.h` (Centipede 32z) first check `BootRequest` (`magic` + `crc32`, then clear `magic = 0` so a subsequent power-cycle or panic doesn't loop).
+- If `BootRequest` is valid:
+  - If `stay_in_repl` is set, drop straight to `TCL>` without sourcing any startup scripts.
+  - Otherwise, if `pak_path[0] != '\0'`, wait for `usb_tether_ok()` when `pak_path` starts with `/pc` or `/pak` (using the existing S53/S54 DTR wait), then execute `boot $pak_path {*}$argv`.
+- If no `BootRequest` is present, fall through to the existing numeric `boot_mode` (`/rc/modeN.tcl` and keyboard-held boot key) path unchanged.
 
 ### 4.2 Zero-Copy `/pak` Virtual Mount in `tether`
 When a user runs:
@@ -185,8 +187,8 @@ tether -pak paks/jamesbrown.pak -- coco2 ram=512k
 3. `tether` sends a new PicoRPC **`boot-pak`** (payload: `flags`, `pak_path`, `argv[]`) which populates `BootRequest` and calls `rp2350_reset_standard()`.
 4. After USB re-enumeration (~2 s), firmware runs `boot /pak/jamesbrown.pak coco2 ram=512k`, sourcing `/pak/jamesbrown.pak!/run.tcl` with `pak_filepath`, `pak_dir`, and `argv` set!
 
-### 4.3 Interactive Tcl `boot` Command & Standalone (Tether-less) Boot
-- From `TCL>`, a user can type:
+### 4.3 Interactive Tcl `boot` Command & `/rc/modeN.tcl` Integration
+- From `TCL>`, a user (or any `/rc/modeN.tcl` script) can run:
   ```tcl
   boot jamesbrown coco2
   boot /lfs/paks/coco3-basic.pak startup.bas=HSCREEN2.BAS
@@ -195,10 +197,24 @@ tether -pak paks/jamesbrown.pak -- coco2 ram=512k
   1. `/pak/<name>.pak` (and `/pak/<name>`) if `/pak` is mounted
   2. `/lfs/paks/<name>.pak` (and `/lfs/paks/<name>`)
   3. `/pc/paks/<name>.pak`, then `/pc/<name>.pak`
-- **Standalone Centipede 32z cold boot (no USB tether):**
-  - Holding `BREAK` (`ESC`) enters `TCL>` directly (no magic `27` needed).
-  - Holding a key (`1`–`9`, `A`–`Z`) or pressing nothing looks up the key in `/lfs/rc/boot.cfg` (a simple `key = pak_path [args...]` table, e.g. `default = /lfs/paks/coco2-basic.pak`, `3 = /lfs/paks/coco3-basic.pak`, `j = /lfs/paks/jamesbrown.pak`), replacing `/rc/modeN.tcl`.
-- **Backwards compatibility during transition:** Keep `restart` (numeric `boot_mode`) and `/rc/modeN.tcl` working while migrating `run-*.sh` and `tests/systests/` one by one, then retire numeric `boot_mode` once all callers use `-pak` / `boot`.
+- **Standalone Centipede 32z cold boot (numeric `boot_mode` + `/rc/modeN.tcl` kept):**
+  - Holding down a key while booting the CoCo continues to select numeric `boot_mode` and run `/rc/modeN.tcl` (and `27` / `BREAK` continues to enter `TCL>`).
+  - Any `/rc/modeN.tcl` script can directly invoke `boot <pak> ?argv?` — either unconditionally or as the action of an interactive Tcl `menu`:
+    ```tcl
+    # Example /rc/mode1.tcl: direct .pak launch
+    boot /lfs/paks/coco3-basic.pak
+
+    # Example /rc/mode2.tcl: Tcl menu launching .pak files with argv
+    set choice [menu choose "Select Pack" {
+      {"CoCo 2 BASIC"        "/lfs/paks/coco2-basic.pak"}
+      {"CoCo 3 BASIC (512K)" "/lfs/paks/coco3-basic.pak ram=512k"}
+      {"JamesBrown NitrOS-9" "/lfs/paks/jamesbrown.pak coco2"}
+    }]
+    if {$choice ne ""} {
+      eval [concat [list boot] $choice]
+    }
+    ```
+  - `restart <N>` (numeric `boot_mode`) remains permanently supported alongside `boot <pak> ?argv?` and `tether -pak`.
 
 ---
 
@@ -247,13 +263,13 @@ To keep individual `run.tcl` files tiny, a shared helper (or built-in `boot` pos
 | **1. Firmware foundations** | Widen `Config` path buffers (`64 → 128`); teach `floppy.h` to honor `Config(drive0..3)` (fallback `/pc/f0..f3`); add `BootRequest` (`boot_req.h`), `boot-pak` PicoRPC, and `boot <pak> ?argv?` Tcl command setting `pak_filepath`, `pak_dir`, `argv`, `argc`, `board`. | `firmware/lib/core/{config.h,boot_req.h}`, `firmware/lib/devices/floppy.h`, `firmware/lib/tcl/{pico_rpc.h,tcl_commands.h}`, `firmware/products/{tfr911h/repl.h,centipede32z/gspoon.h}` |
 | **2. Tether `-pak` & `/pak` mount** | Add `-pak <file-or-dir>` flag (`-- argv...`), read `manifest.txt` for board/tether defaults, mount `.pak` at `/pak` without copying, manage per-session writable disk overlays, and send `boot-pak` PicoRPC. | `host/cmd/tether/{tconsole.go,pcfs.go,pico_rpc.go,pak.go}` |
 | **3. Automation hooks** | Add `autotype` Tcl command (`keyboard_injector` delay + `term_input` injection); add `startup` (OS-9 RBF injection) and `startup.bas` (`bas_token.go` RAM poke / DECB staging + `autorun`). | `firmware/lib/core/keyboard_injector.h`, `host/cmd/tether/{pak.go,bas_token.go,load_command.go}` |
-| **4. Pack & migrate `run-*.sh`** | Add `scripts/make-paks.sh` (`zip -0`) producing `.pak` bundles for all 15 configurations; convert `run-*.sh` to thin wrappers around `tether -pak ...`; update systests & `make release`; retire numeric `boot_mode`. | `scripts/make-paks.sh`, `run-*.sh`, `rc/boot.cfg`, `tests/systests/` |
+| **4. Pack & migrate `run-*.sh`** | Add `scripts/make-paks.sh` (`zip -0`) producing `.pak` bundles for all 15 configurations; convert `run-*.sh` to thin wrappers around `tether -pak ...`; update systests & `make release`; keep numeric `boot_mode` + `/rc/modeN.tcl` (with `boot <pak> ?argv?` / `menu` support). | `scripts/make-paks.sh`, `run-*.sh`, `rc/mode*.tcl`, `tests/systests/` |
 
 ---
 
-## 7. Open Decisions for Review
+## 7. Accepted Decisions (2026-11-27)
 
-1. **Writable disks inside `.pak`:** Confirm keeping `.pak` files strictly immutable with a `tether`-managed writable copy/overlay for `rw` drives (vs. mutating the `.pak` file in place).
-2. **`manifest.txt` vs. `tether.cfg`:** Prefer a single `manifest.txt` carrying both human metadata (`name`, `version`, `description`) and host `tether` defaults (`boards`, `pass_ctrl_c`, `os9_level`, `coco3_display`), or separate files?
-3. **Standalone `/lfs/rc/boot.cfg`:** Confirm replacing `/rc/modeN.tcl` with a key-to-pak table (`/lfs/rc/boot.cfg`) for keyboard-selected Centipede boots without a PC attached.
-4. **Retiring `boot_mode`:** Keep numeric `boot_mode` as a deprecated fallback during Phase 1–3 and delete it in Phase 4 once all `run-*.sh` and systests are migrated?
+1. **Writable disks inside `.pak`:** Keep `.pak` files strictly immutable for the first pass, with a `tether`-managed writable copy for `rw` drives.
+2. **Metadata file:** Use a single `manifest.txt` carrying both human metadata (`name`, `version`, `description`) and host `tether` defaults (`boards`, `pass_ctrl_c`, `os9_level`, `coco3_display`).
+3. **Standalone `/rc/modeN.tcl`:** Do **not** replace `/rc/modeN.tcl` — booting the CoCo while holding down a key continues to use `/rc/modeN.tcl`.
+4. **Numeric `boot_mode`:** Keep numeric `boot_mode` permanently, and allow `/rc/modeN.tcl` scripts (including interactive Tcl `menu` selections) to launch `.pak` files with `argv` via `boot <pak> ?argv?`.
