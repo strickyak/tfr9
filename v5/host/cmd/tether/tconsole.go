@@ -47,6 +47,7 @@ var SESSION = flag.String("session", "", "Session name exposed at /session and s
 var JUST_LIST_SESSIONS = flag.Bool("just-list-sessions", false, "Just mode: probe localhost:8080..8099 and list active tether sessions (port session b v id name)")
 var JUST_SCAN = flag.Bool("just-scan", false, "Just mode: probe candidate serial devices and print each attached board's device and label")
 var JUST_DIAGNOSE_RP2350B = flag.Bool("just-diagnose-rp2350b", false, "Just mode: run 48-GPIO electrical, clock, bus, and solder-bridge diagnostic on RP2350B board(s)")
+var JUST_DIAGNOSE_FUJINET = flag.Bool("just-diagnose-fujinet", false, "Just mode: run FujiNet hat pin probe, 921600-baud UART scan, status, and JamesBrown compatibility verdict")
 var TETHER_LOG_USB = flag.Bool("tether_log_usb", false, "Log USB COBS and RPC traffic")
 var JUST_PING = flag.Int("just-ping", -1, "Just mode: connect, send a PicoRPC ping with this uint32 payload, print result, and exit")
 var JUST_RESTART = flag.Uint("just-restart", 0, "Just mode: connect and restart the Pico firmware with this boot_mode")
@@ -538,6 +539,10 @@ func main() {
 	}
 	if *JUST_DIAGNOSE_RP2350B {
 		RunJustDiagnoseRP2350B(explicitFlags["wire"])
+		return
+	}
+	if *JUST_DIAGNOSE_FUJINET {
+		RunJustDiagnoseFujinet(explicitFlags["wire"])
 		return
 	}
 	if doJustRestart {
