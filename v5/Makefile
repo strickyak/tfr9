@@ -63,7 +63,7 @@ coco3-basic-dsk:
 paks:
 	@sh scripts/make-paks.sh
 
-release: tfr911h tethers jamesbrown-dsk coco2-basic-dsk gen-ports
+release: tfr911h centipede32z tethers jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk paks gen-ports
 	@sh scripts/make-release.sh
 
 flash-fujinet:

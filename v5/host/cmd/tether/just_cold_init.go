@@ -33,6 +33,7 @@ func findDefaultCentipedeUf2() (string, error) {
 		return *UF2_PATH, nil
 	}
 	candidates := []string{
+		"bin/centipede32z.uf2",
 		"build/centipede32z.uf2",
 		"centipede32z.uf2",
 	}
@@ -40,7 +41,9 @@ func findDefaultCentipedeUf2() (string, error) {
 		exeDir := filepath.Dir(exe)
 		candidates = append(candidates,
 			filepath.Join(exeDir, "centipede32z.uf2"),
+			filepath.Join(exeDir, "..", "bin", "centipede32z.uf2"),
 			filepath.Join(exeDir, "..", "build", "centipede32z.uf2"),
+			filepath.Join(exeDir, "..", "centipede32z.uf2"),
 		)
 	}
 	for _, p := range candidates {
