@@ -327,11 +327,19 @@ FZ_DSK=$(find_first \
   "${V5_IMG_FUZIX_DISK:-}" \
   "$V5_ROOT/images/fuzix/disk.img" \
   "$HOME/nand/github.com/EtchedPixels/FUZIX/Images/multicomp09/disk.img" || true)
+FZ_CLEAN_ROOT=$(find_first \
+  "${V5_IMG_FUZIX_ROOTFS:-}" \
+  "$HOME/nand/github.com/EtchedPixels/FUZIX/Images/multicomp09/filesys.img" || true)
 if [ -n "$FZ_BIN" ] && [ -n "$FZ_DSK" ]; then
   d="$STAGE_ROOT/fuzix-multicomp09"
   mkdir -p "$d"
   cp "$FZ_BIN" "$d/fuzix.bin"
   cp "$FZ_DSK" "$d/disk.img"
+  # Replace partition 1 (32 MB Fuzix rootfs at sector 2048) with the clean filesys.img when available,
+  # so fuzix-multicomp09.pak always boots cleanly with zero fsck errors.
+  if [ -n "$FZ_CLEAN_ROOT" ]; then
+    dd if="$FZ_CLEAN_ROOT" of="$d/disk.img" bs=512 seek=2048 count=65536 conv=notrunc status=none
+  fi
   cat > "$d/manifest.txt" <<'EOF'
 name = fuzix-multicomp09
 version = v5
