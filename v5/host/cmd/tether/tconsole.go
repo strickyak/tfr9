@@ -502,6 +502,12 @@ func main() {
 			explicitBind = true
 		}
 	})
+	pakArgv := flag.Args()
+	if *PAK == "" && *JUST_BOOT_PAK == "" && len(pakArgv) > 0 &&
+		strings.HasSuffix(strings.ToLower(pakArgv[0]), ".pak") {
+		*PAK = pakArgv[0]
+		pakArgv = pakArgv[1:]
+	}
 	if *PAK != "" {
 		pm, err := MountPak(*PAK, *PAK_STATE_DIR)
 		if err != nil {
@@ -510,13 +516,13 @@ func main() {
 		}
 		defer CleanupPak()
 		ApplyPakManifestDefaults(pm.Manifest, explicitFlags)
-		hooks, err := pm.ParsePakHooks(flag.Args())
+		hooks, err := pm.ParsePakHooks(pakArgv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "tether: %v\n", err)
 			os.Exit(1)
 		}
 		pm.ApplyPreBootHooks(hooks)
-		RunBootPak(pm.VfsPath, flag.Args(), 0, false)
+		RunBootPak(pm.VfsPath, pakArgv, 0, false)
 		pm.StartPostBootHooks(hooks)
 		// Do not return, continue to normal console (serving /pak)
 	}
