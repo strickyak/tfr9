@@ -318,6 +318,40 @@ EOF
   pack_dir gep9-hatvan "$d"
 fi
 
+# 10. fuzix-multicomp09.pak (TFR/911H)
+FZ_BIN=$(find_first \
+  "${V5_IMG_FUZIX_BIN:-}" \
+  "$V5_ROOT/images/fuzix/fuzix.bin" \
+  "$HOME/nand/github.com/EtchedPixels/FUZIX/Kernel/fuzix.bin" || true)
+FZ_DSK=$(find_first \
+  "${V5_IMG_FUZIX_DISK:-}" \
+  "$V5_ROOT/images/fuzix/disk.img" \
+  "$HOME/nand/github.com/EtchedPixels/FUZIX/Images/multicomp09/disk.img" || true)
+if [ -n "$FZ_BIN" ] && [ -n "$FZ_DSK" ]; then
+  d="$STAGE_ROOT/fuzix-multicomp09"
+  mkdir -p "$d"
+  cp "$FZ_BIN" "$d/fuzix.bin"
+  cp "$FZ_DSK" "$d/disk.img"
+  cat > "$d/manifest.txt" <<'EOF'
+name = fuzix-multicomp09
+version = v5
+description = FUZIX 6809 (multicomp09) on TFR/911H
+boards = tfr911h
+pass_ctrl_c = true
+rw = disk.img
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+on tfr911h run fuzix for multicomp09
+set Config(flat_img) "$pak_dir/fuzix.bin"
+set Config(drive0)   [which-file /pak/rw/disk.img "$pak_dir/disk.img"]
+set Config(drive1)   ""
+set Config(drive2)   ""
+set Config(drive3)   ""
+bye
+EOF
+  pack_dir fuzix-multicomp09 "$d"
+fi
+
 rm -rf "$STAGE_ROOT"
 echo "Done. Built .pak files in $OUT_DIR:"
 ls -lh "$OUT_DIR"/*.pak 2>/dev/null || true
