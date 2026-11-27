@@ -898,13 +898,23 @@ inline bool Ping80(Tcl_Interp* interp, const char* hostname) {
   NetClose(1);
   uint64_t t_total_us = time_us_64() - t_start;
 
-  snprintf(line, sizeof line,
-           "  CONNECTED to %u.%u.%u.%u:80 in %lu.%lu ms (status: conn=%u err=0x%02x, ok=%d)\n"
-           "  Closed immediately. Total elapsed: %lu.%lu ms\n",
-           target_ip[0], target_ip[1], target_ip[2], target_ip[3],
-           (unsigned long)(t_tcp_us / 1000ULL), (unsigned long)((t_tcp_us % 1000ULL) / 100ULL),
-           (unsigned)conn, (unsigned)st_err, got_st ? 1 : 0,
-           (unsigned long)(t_total_us / 1000ULL), (unsigned long)((t_total_us % 1000ULL) / 100ULL));
+  if (st_err != kFujiOk) {
+    snprintf(line, sizeof line,
+             "  CONNECTED to %u.%u.%u.%u:80 in %lu.%lu ms (status: conn=%u err=0x%02x, ok=%d)\n"
+             "  Closed immediately. Total elapsed: %lu.%lu ms\n",
+             target_ip[0], target_ip[1], target_ip[2], target_ip[3],
+             (unsigned long)(t_tcp_us / 1000ULL), (unsigned long)((t_tcp_us % 1000ULL) / 100ULL),
+             (unsigned)conn, (unsigned)st_err, got_st ? 1 : 0,
+             (unsigned long)(t_total_us / 1000ULL), (unsigned long)((t_total_us % 1000ULL) / 100ULL));
+  } else {
+    snprintf(line, sizeof line,
+             "  CONNECTED to %u.%u.%u.%u:80 in %lu.%lu ms (status: conn=%u, ok=%d)\n"
+             "  Closed immediately. Total elapsed: %lu.%lu ms\n",
+             target_ip[0], target_ip[1], target_ip[2], target_ip[3],
+             (unsigned long)(t_tcp_us / 1000ULL), (unsigned long)((t_tcp_us % 1000ULL) / 100ULL),
+             (unsigned)conn, got_st ? 1 : 0,
+             (unsigned long)(t_total_us / 1000ULL), (unsigned long)((t_total_us % 1000ULL) / 100ULL));
+  }
   Tcl_AppendResult(interp, line, (char*)NULL);
   return true;
 }
