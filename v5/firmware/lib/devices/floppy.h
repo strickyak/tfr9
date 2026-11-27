@@ -79,6 +79,7 @@ std::atomic<bool> floppy_latch_written{false};
 #include "vfs.h"
 inline vfs_file_t floppy_vfs_files[4];
 inline bool floppy_vfs_opened[4] = {false, false, false, false};
+inline bool floppy_vfs_ro[4] = {false, false, false, false};
 inline FloppyGeometry floppy_geom[4] = {
     {1, 35, 18, 18, 256},
     {1, 35, 18, 18, 256},
@@ -88,14 +89,20 @@ inline FloppyGeometry floppy_geom[4] = {
 char floppy_vfs_paths[4][136];
 
 void set_floppy_names() {
+  const char* cfg_drives[4] = {g_config.drive0, g_config.drive1, g_config.drive2, g_config.drive3};
   for (uint i = 0; i < 4; i++) {
     if (floppy_vfs_opened[i]) {
       vfs_file_close(&floppy_vfs_files[i]);
       floppy_vfs_opened[i] = false;
     }
+    floppy_vfs_ro[i] = false;
     floppy_geom[i] = FloppyGeometry{1, 35, 18, 18, 256};
-    snprintf(floppy_vfs_paths[i], sizeof(floppy_vfs_paths[i]), "/%s/f%u",
-             (g_config.floppy_fd ? "fd" : "pc"), i);
+    if (cfg_drives[i][0] != '\0') {
+      snprintf(floppy_vfs_paths[i], sizeof(floppy_vfs_paths[i]), "%s", cfg_drives[i]);
+    } else {
+      snprintf(floppy_vfs_paths[i], sizeof(floppy_vfs_paths[i]), "/%s/f%u",
+               (g_config.floppy_fd ? "fd" : "pc"), i);
+    }
   }
   floppy_read_end = floppy_buf + 256;
   floppy_cur_sector_bytes = 256;
@@ -110,10 +117,15 @@ inline bool FloppyEnsureOpenedAndDetectGeometry(Coro& self, int hnum, const char
   if (hnum < 0 || hnum >= 4) return false;
   if (floppy_vfs_opened[hnum]) return true;
 
+  floppy_vfs_ro[hnum] = false;
   int res = vfs_file_open(&floppy_vfs_files[hnum], floppy_vfs_paths[hnum], LFS_O_RDWR | LFS_O_CREAT);
   if (res < 0) {
-    cobs_printf("[%s h%d=%d=%s]", tag, hnum, res, floppy_vfs_paths[hnum]);
-    return false;
+    res = vfs_file_open(&floppy_vfs_files[hnum], floppy_vfs_paths[hnum], LFS_O_RDONLY);
+    if (res < 0) {
+      cobs_printf("[%s h%d=%d=%s]", tag, hnum, res, floppy_vfs_paths[hnum]);
+      return false;
+    }
+    floppy_vfs_ro[hnum] = true;
   }
   floppy_vfs_opened[hnum] = true;
 
@@ -290,24 +302,29 @@ struct DoFloppy {
     cobs_printf(":%d", hnum);
 
     bool write_ok = false;
+    bool write_prot = false;
     uint32_t lsn = 0;
     if (FloppyEnsureOpenedAndDetectGeometry(self, hnum, "Wopen")) {
-      const FloppyGeometry& g = floppy_geom[hnum];
-      floppy_cur_sector_bytes = g.sector_bytes;
-      floppy_read_end = floppy_buf + g.sector_bytes;
-      if (FloppyComputeLSN(g, hnum, floppy_write_latch, floppy_write_track,
-                           floppy_write_sector, lsn)) {
-        lfs_soff_t seeked = vfs_file_seek(
-            &floppy_vfs_files[hnum], (lfs_soff_t)lsn * g.sector_bytes, LFS_SEEK_SET, &self);
-        lfs_ssize_t bytes_written = vfs_file_write(
-            &floppy_vfs_files[hnum], write_buf, g.sector_bytes);
-        cobs_printf("[W h%d lsn%u sk%d wr%d]", hnum, (unsigned)lsn, (int)seeked, (int)bytes_written);
-        if (bytes_written == (lfs_ssize_t)g.sector_bytes) write_ok = true;
+      if (floppy_vfs_ro[hnum]) {
+        write_prot = true;
+      } else {
+        const FloppyGeometry& g = floppy_geom[hnum];
+        floppy_cur_sector_bytes = g.sector_bytes;
+        floppy_read_end = floppy_buf + g.sector_bytes;
+        if (FloppyComputeLSN(g, hnum, floppy_write_latch, floppy_write_track,
+                             floppy_write_sector, lsn)) {
+          lfs_soff_t seeked = vfs_file_seek(
+              &floppy_vfs_files[hnum], (lfs_soff_t)lsn * g.sector_bytes, LFS_SEEK_SET, &self);
+          lfs_ssize_t bytes_written = vfs_file_write(
+              &floppy_vfs_files[hnum], write_buf, g.sector_bytes);
+          cobs_printf("[W h%d lsn%u sk%d wr%d]", hnum, (unsigned)lsn, (int)seeked, (int)bytes_written);
+          if (bytes_written == (lfs_ssize_t)g.sector_bytes) write_ok = true;
+        }
       }
     }
     if (!write_ok) {
-      cobs_printf("[W FAIL h%d]", hnum);
-      floppy_status.store(0x04, std::memory_order_release);  // Lost Data
+      cobs_printf("[W %s h%d]", write_prot ? "WP" : "FAIL", hnum);
+      floppy_status.store(write_prot ? 0x40 : 0x04, std::memory_order_release);  // Write Protect or Lost Data
       rpc::g_vfs_coro = saved_vfs_coro;
       return;
     }

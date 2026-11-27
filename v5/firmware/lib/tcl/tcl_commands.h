@@ -23,6 +23,11 @@ extern "C" {
 #include "md5.h"
 #include "tcl_stream.h"
 #include "heap.h"
+#include "boot_req.h"
+
+#ifndef BOOT_BOARD_NAME
+#define BOOT_BOARD_NAME "unknown"
+#endif
 
 static int dummy_traverse_cb(void *data, lfs_block_t block) {
   int* count = (int*)data;
@@ -1176,6 +1181,155 @@ int sleep_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[])
   return TCL_OK;
 }
 
+// Resolve a .pak path or bare name (doc/pak-design.md §4.3).
+static bool resolve_pak_path(const char* name, std::string* out_filepath, std::string* out_dir) {
+  auto try_candidate = [&](const std::string& cand) -> bool {
+    struct vfs_info st;
+    if (vfs_stat(cand, &st) != 0) return false;
+    std::string dir = (st.type == LFS_TYPE_DIR) ? cand : (cand + "!");
+    struct vfs_info run_st;
+    if (vfs_stat(dir + "/run.tcl", &run_st) != 0) return false;
+    *out_filepath = cand;
+    *out_dir = dir;
+    return true;
+  };
+
+  if (!name || !name[0]) return false;
+  if (name[0] == '/') {
+    return try_candidate(name);
+  }
+
+  std::string base(name);
+  bool has_ext = (base.size() > 4 && base.compare(base.size() - 4, 4, ".pak") == 0);
+  if (usb_tether_ok()) {
+    if (!has_ext && try_candidate("/pak/" + base + ".pak")) return true;
+    if (try_candidate("/pak/" + base)) return true;
+  }
+  if (!has_ext && try_candidate("/lfs/paks/" + base + ".pak")) return true;
+  if (try_candidate("/lfs/paks/" + base)) return true;
+  if (usb_tether_ok()) {
+    if (!has_ext && try_candidate("/pc/paks/" + base + ".pak")) return true;
+    if (try_candidate("/pc/paks/" + base)) return true;
+    if (!has_ext && try_candidate("/pc/" + base + ".pak")) return true;
+    if (try_candidate("/pc/" + base)) return true;
+  }
+  return false;
+}
+
+int boot_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) {
+  if (argc < 2) {
+    Tcl_AppendResult(interp, "wrong # args: should be \"", argv[0],
+                     " pak ?arg ...?\"", (char*)NULL);
+    return TCL_ERROR;
+  }
+
+  std::string pak_filepath, pak_dir;
+  if (!resolve_pak_path(argv[1], &pak_filepath, &pak_dir)) {
+    Tcl_AppendResult(interp, "boot: cannot find pak \"", argv[1],
+                     "\" (or missing run.tcl)", (char*)NULL);
+    return TCL_ERROR;
+  }
+
+  int pak_argc = argc - 2;
+  char argc_buf[16];
+  snprintf(argc_buf, sizeof(argc_buf), "%d", pak_argc);
+
+  Tcl_SetVar(interp, (char*)"pak_filepath", const_cast<char*>(pak_filepath.c_str()), TCL_GLOBAL_ONLY);
+  Tcl_SetVar(interp, (char*)"pak_dir", const_cast<char*>(pak_dir.c_str()), TCL_GLOBAL_ONLY);
+  Tcl_SetVar(interp, (char*)"board", const_cast<char*>(BOOT_BOARD_NAME), TCL_GLOBAL_ONLY);
+  Tcl_SetVar(interp, (char*)"argc", argc_buf, TCL_GLOBAL_ONLY);
+  if (pak_argc > 0) {
+    char* merged = Tcl_Merge(pak_argc, argv + 2);
+    Tcl_SetVar(interp, (char*)"argv", merged, TCL_GLOBAL_ONLY);
+    ckfree(merged);
+  } else {
+    Tcl_SetVar(interp, (char*)"argv", (char*)"", TCL_GLOBAL_ONLY);
+  }
+
+  std::string run_tcl = pak_dir + "/run.tcl";
+  char* src_argv[2] = {const_cast<char*>("source"), const_cast<char*>(run_tcl.c_str())};
+  return source_cmd(clientData, interp, 2, src_argv);
+}
+
+// autotype [-delay MS] [-cps N] [-file VFS_PATH | text]
+// Queues keystrokes into keyboard_injector (with optional startup delay) so
+// CoCo BASIC / DECB targets automatically type commands after bye launches Core 1.
+int autotype_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) {
+  uint32_t delay_ms = 0;
+  double cps = 5.0;
+  const char* file_path = nullptr;
+  int i = 1;
+  while (i < argc && argv[i][0] == '-') {
+    if (strcmp(argv[i], "-delay") == 0 && i + 1 < argc) {
+      int d = atoi(argv[i + 1]);
+      if (d > 0) delay_ms = (uint32_t)d;
+      i += 2;
+    } else if (strcmp(argv[i], "-cps") == 0 && i + 1 < argc) {
+      double v = atof(argv[i + 1]);
+      if (v > 0.1) cps = v;
+      i += 2;
+    } else if (strcmp(argv[i], "-file") == 0 && i + 1 < argc) {
+      file_path = argv[i + 1];
+      i += 2;
+    } else if (strcmp(argv[i], "--") == 0) {
+      i++;
+      break;
+    } else {
+      Tcl_AppendResult(interp, "autotype: unknown option \"", argv[i], "\"", (char*)NULL);
+      return TCL_ERROR;
+    }
+  }
+
+  std::string text;
+  if (file_path) {
+    vfs_file_t f;
+    if (vfs_file_open(&f, file_path, LFS_O_RDONLY) < 0) {
+      Tcl_AppendResult(interp, "autotype: cannot open ", file_path, (char*)NULL);
+      return TCL_ERROR;
+    }
+    char buf[128];
+    while (text.size() < 512) {
+      lfs_ssize_t n = vfs_file_read(&f, buf, sizeof(buf));
+      if (n <= 0) break;
+      text.append(buf, (size_t)n);
+    }
+    vfs_file_close(&f);
+  } else if (i < argc) {
+    text = argv[i];
+  } else {
+    Tcl_AppendResult(interp, "wrong # args: should be \"autotype ?-delay ms? ?-cps n? ?-file path | text?\"", (char*)NULL);
+    return TCL_ERROR;
+  }
+
+  // Convert \r / \n escape sequences if passed literally as two chars from Tcl
+  uint16_t half_ticks = (uint16_t)(1000.0 / (2.0 * cps * 20.0));
+  if (half_ticks < 1) half_ticks = 1;
+  if (delay_ms > 0) {
+    keyboard_injector::set_initial_delay_ms(delay_ms);
+  }
+  keyboard_injector::queue_string(text, half_ticks, half_ticks);
+  return TCL_OK;
+}
+
+inline int boot_pak_from_request(Tcl_Interp* interp, const BootRequest& req) {
+  std::vector<std::string> args;
+  args.push_back("boot");
+  args.push_back(req.pak_path);
+  uint16_t pos = 0;
+  while (pos < req.argv_len) {
+    uint16_t start = pos;
+    while (pos < req.argv_len && req.argv_buf[pos] != '\0') pos++;
+    if (pos > start) {
+      args.emplace_back(req.argv_buf + start, pos - start);
+    }
+    pos++;  // skip NUL
+  }
+  std::vector<char*> c_argv;
+  c_argv.reserve(args.size());
+  for (auto& s : args) c_argv.push_back(const_cast<char*>(s.c_str()));
+  return boot_cmd(NULL, interp, (int)c_argv.size(), c_argv.data());
+}
+
 void register_tcl_commands(Tcl_Interp* interp) {
   // Spec S49: a script that eats the heap gets a Tcl error ("out of memory") at its next command,
   // instead of ckalloc panicking and the board rebooting.
@@ -1222,6 +1376,11 @@ void register_tcl_commands(Tcl_Interp* interp) {
   Tcl_CreateCommand(interp, (char*)"centipede", centipede_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"bye", bye_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"sleep", sleep_cmd, NULL, NULL);
+  Tcl_CreateCommand(interp, (char*)"boot", boot_cmd, NULL, NULL);
+  Tcl_CreateCommand(interp, (char*)"autotype", autotype_cmd, NULL, NULL);
+
+  // Global board identifier for .pak run.tcl and /rc/modeN.tcl scripts
+  Tcl_SetVar(interp, (char*)"board", const_cast<char*>(BOOT_BOARD_NAME), TCL_GLOBAL_ONLY);
 
   // Populate global Tcl array 'Label'
   FlashLabel::PopulateTclArray(interp);

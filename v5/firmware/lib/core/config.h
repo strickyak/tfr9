@@ -11,13 +11,13 @@ struct Config {
     volatile bool    trace_writes;
     volatile bool    trace_reads;
 
-    char             flat_img[64];
-    char             drive0[64];
-    char             drive1[64];
-    char             drive2[64];
-    char             drive3[64];
-    char             task1[64];
-    char             task2[64];
+    char             flat_img[128];
+    char             drive0[128];
+    char             drive1[128];
+    char             drive2[128];
+    char             drive3[128];
+    char             task1[128];
+    char             task2[128];
     char             preload_decb[128];
 
     void SetAll(bool b) {

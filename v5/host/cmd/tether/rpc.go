@@ -47,6 +47,11 @@ func handleRpcReq(req RpcRequest) RpcResponse {
 		resp.Status = 1
 		resp.Message = err.Error()
 	}
+	// Route virtual /pak paths ("@pak" / "@pak/...") to pak.go.
+	if isPakRpcPath(req.Path) {
+		return handlePakRpcReq(req)
+	}
+
 	// Methods that need a path resolve it first.
 	var realPath string
 	switch req.Method {
@@ -208,6 +213,22 @@ func handleRpcReq(req RpcRequest) RpcResponse {
 			resp.Handle = h
 		}
 	case "dir_read":
+		if vd, ok := pakVirtualDirs[req.Handle]; ok {
+			if vd.idx >= len(vd.entries) {
+				resp.Status = 0
+				resp.Data = []byte{}
+			} else {
+				e := vd.entries[vd.idx]
+				vd.idx++
+				resp.Status = 0
+				resp.Data = []byte(e.Name)
+				if e.IsDir {
+					resp.IsDir = 1
+				}
+				resp.Size = int(e.Size)
+			}
+			break
+		}
 		f, ok := tetherDirHandles[req.Handle]
 		if !ok {
 			resp.Status = 1
@@ -245,6 +266,11 @@ func handleRpcReq(req RpcRequest) RpcResponse {
 			}
 		}
 	case "dir_close":
+		if _, ok := pakVirtualDirs[req.Handle]; ok {
+			delete(pakVirtualDirs, req.Handle)
+			resp.Status = 0
+			break
+		}
 		f, ok := tetherDirHandles[req.Handle]
 		if ok {
 			f.Close()

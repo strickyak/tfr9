@@ -102,8 +102,15 @@ inline void lookup_char(char c, int8_t* col_out, int8_t* row_out, bool* shift_ou
 
 inline uint16_t g_down_ticks = TYPING_DOWN_TICKS;
 inline uint16_t g_up_ticks = TYPING_UP_TICKS;
+inline uint16_t g_initial_delay_ticks = 0;
 
 inline void start_if_queued();
+
+inline void set_initial_delay_ms(uint32_t ms) {
+    uint32_t ticks = (ms + 19u) / 20u;
+    if (ticks > 60000u) ticks = 60000u;
+    g_initial_delay_ticks = (uint16_t)ticks;
+}
 
 inline void queue_string(const std::string& str, uint16_t down_ticks = TYPING_DOWN_TICKS, uint16_t up_ticks = TYPING_UP_TICKS) {
     queued_string += str;
@@ -130,6 +137,10 @@ inline void start_if_queued() {
     if (queued_string.empty()) return;
 
     script_len = 0;
+    if (g_initial_delay_ticks > 0) {
+        key_script[script_len++] = {g_initial_delay_ticks, -1, -1, false, false};
+        g_initial_delay_ticks = 0;
+    }
     size_t consumed = 0;
     for (char c : queued_string) {
         if (script_len + 2 > MAX_SCRIPT_ACTIONS) break;

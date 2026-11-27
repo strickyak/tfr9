@@ -60,6 +60,9 @@ coco2-basic-dsk:
 coco3-basic-dsk:
 	@sh scripts/make-coco3-basic-dsk.sh
 
+paks:
+	@sh scripts/make-paks.sh
+
 release: tfr911h tethers jamesbrown-dsk coco2-basic-dsk gen-ports
 	@sh scripts/make-release.sh
 

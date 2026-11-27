@@ -382,6 +382,7 @@ struct TfrFloppyTraits {
 using FloppyImpl = DoFloppy<TfrFloppyTraits>;
 
 // Tcl commands (all built-in shell commands)
+#define BOOT_BOARD_NAME "tfr911h"
 #include "tcl_commands.h"
 
 // PicoRPC (inject commands from PC)

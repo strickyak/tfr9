@@ -1,0 +1,309 @@
+#!/bin/sh
+# Build stored-ZIP (zip -0) .pak bundles into build/paks/ for all available v5 configurations.
+# Usage: sh scripts/make-paks.sh [OUT_DIR]
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+V5_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+OUT_DIR=${1:-"$V5_ROOT/build/paks"}
+STAGE_ROOT="$V5_ROOT/build/pak-stage"
+
+if ! command -v zip >/dev/null 2>&1; then
+  echo "make-paks.sh: 'zip' command not found" >&2
+  exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+rm -rf "$STAGE_ROOT"
+mkdir -p "$STAGE_ROOT"
+
+# Helper: find first existing file among arguments
+find_first() {
+  for p in "$@"; do
+    if [ -n "$p" ] && [ -f "$p" ]; then
+      printf '%s\n' "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Helper: pack a staged directory into OUT_DIR/<name>.pak using stored ZIP (zip -0)
+pack_dir() {
+  pak_name=$1
+  src_dir=$2
+  out_pak="$OUT_DIR/$pak_name.pak"
+  rm -f "$out_pak"
+  (cd "$src_dir" && zip -0 -q -r "$out_pak" .)
+  sz=$(wc -c < "$out_pak" | tr -d ' ')
+  printf '  packed %-30s (%s bytes)\n' "$pak_name.pak" "$sz"
+}
+
+echo "Building .pak archives into $OUT_DIR ..."
+
+# 1. turbo9os.pak (TFR/911H)
+d="$STAGE_ROOT/turbo9os"
+mkdir -p "$d"
+cat > "$d/manifest.txt" <<'EOF'
+name = turbo9os
+version = v5
+description = Turbo9OS on TFR/911H (built-in ROM)
+boards = tfr911h
+EOF
+cat > "$d/run.tcl" <<'EOF'
+on tfr911h run turbo9os for turbo9sim
+bye
+EOF
+pack_dir turbo9os "$d"
+
+# 2. turbolab.pak (TFR/911H, forwards argv as WITH clauses)
+d="$STAGE_ROOT/turbolab"
+mkdir -p "$d"
+cat > "$d/manifest.txt" <<'EOF'
+name = turbolab
+version = v5
+description = TurboLab interactive 6309 workbench (pass WITH clauses in argv)
+boards = tfr911h
+EOF
+cat > "$d/run.tcl" <<'EOF'
+if {$argc > 0} {
+  eval [concat [list on tfr911h run turbolab] $argv]
+} else {
+  on tfr911h run turbolab
+}
+bye
+EOF
+pack_dir turbolab "$d"
+
+# 3. flat65280-nitros9-l1.pak (universal: TFR/911H + Centipede 32z)
+FLAT_IMG=$(find_first \
+  "${V5_IMG_FLAT65280:-}" \
+  "$V5_ROOT/images/flat65280.img" \
+  "$V5_ROOT/build/flat65280.img" \
+  "$V5_ROOT/build/demo-pc/tfr911h-flat65280/flat65280.img" || true)
+FLAT_DSK=$(find_first \
+  "${V5_DSK_FLAT0:-}" \
+  "$V5_ROOT/images/flat0.dsk" \
+  "$V5_ROOT/build/flat0.dsk" \
+  "$V5_ROOT/build/demo-pc/tfr911h-flat65280/flat0.dsk" || true)
+if [ -n "$FLAT_IMG" ] && [ -n "$FLAT_DSK" ]; then
+  d="$STAGE_ROOT/flat65280-nitros9-l1"
+  mkdir -p "$d"
+  cp "$FLAT_IMG" "$d/flat65280.img"
+  cp "$FLAT_DSK" "$d/flat0.dsk"
+  cat > "$d/manifest.txt" <<'EOF'
+name = flat65280-nitros9-l1
+version = v5
+description = NitrOS-9 Level 1 (flat65280) for TFR/911H and Centipede 32z
+boards = tfr911h, centipede32z
+os9_level = 1
+rw = flat0.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+foreach arg $argv {
+  if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+}
+on $host run nitros9l1 for flat65280
+set Config(flat_img) "$pak_dir/flat65280.img"
+set Config(drive0)   [which-file /pak/rw/flat0.dsk "$pak_dir/flat0.dsk"]
+set Config(drive1)   ""
+bye
+EOF
+  pack_dir flat65280-nitros9-l1 "$d"
+fi
+
+# 4. deep65280-nitros9-l2.pak (universal: TFR/911H + Centipede 32z)
+DEEP_IMG=$(find_first \
+  "${V5_IMG_DEEP65280:-}" \
+  "$V5_ROOT/images/deep65280.img" \
+  "$V5_ROOT/build/deep65280.img" \
+  "$V5_ROOT/build/demo-pc/tfr911h-deep65280/deep65280.img" || true)
+DEEP_DSK=$(find_first \
+  "${V5_DSK_DEEP0:-}" \
+  "$V5_ROOT/images/deep0.dsk" \
+  "$V5_ROOT/build/deep0.dsk" \
+  "$V5_ROOT/build/demo-pc/tfr911h-deep65280/deep0.dsk" || true)
+if [ -n "$DEEP_IMG" ] && [ -n "$DEEP_DSK" ]; then
+  d="$STAGE_ROOT/deep65280-nitros9-l2"
+  mkdir -p "$d"
+  cp "$DEEP_IMG" "$d/deep65280.img"
+  cp "$DEEP_DSK" "$d/deep0.dsk"
+  cat > "$d/manifest.txt" <<'EOF'
+name = deep65280-nitros9-l2
+version = v5
+description = NitrOS-9 Level 2 (deep65280) for TFR/911H and Centipede 32z
+boards = tfr911h, centipede32z
+os9_level = 2
+rw = deep0.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+foreach arg $argv {
+  if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+}
+on $host run nitros9l2 for deep65280
+set Config(flat_img) "$pak_dir/deep65280.img"
+set Config(drive0)   [which-file /pak/rw/deep0.dsk "$pak_dir/deep0.dsk"]
+set Config(drive1)   ""
+bye
+EOF
+  pack_dir deep65280-nitros9-l2 "$d"
+fi
+
+# 5. jamesbrown.pak (universal: carries TFR/911H and/or Centipede 32z disks)
+JB_TFR=$(find_first \
+  "$V5_ROOT/build/tfr911-jamesbrown.dsk" \
+  "$V5_ROOT/images/tfr911-jamesbrown.dsk" || true)
+JB_32Z=$(find_first \
+  "$V5_ROOT/build/centipede32z-jamesbrown.dsk" \
+  "$V5_ROOT/images/centipede32z-jamesbrown.dsk" || true)
+if [ -n "$JB_TFR" ] || [ -n "$JB_32Z" ]; then
+  d="$STAGE_ROOT/jamesbrown"
+  mkdir -p "$d"
+  [ -n "$JB_TFR" ] && cp "$JB_TFR" "$d/tfr911-jamesbrown.dsk"
+  [ -n "$JB_32Z" ] && cp "$JB_32Z" "$d/centipede32z-jamesbrown.dsk"
+  cat > "$d/manifest.txt" <<'EOF'
+name = jamesbrown
+version = v5
+description = NitrOS-9 Level 2 + FujiNet + Basic09 (JamesBrown)
+boards = tfr911h, centipede32z
+pass_ctrl_c = true
+os9_level = 2
+rw = tfr911-jamesbrown.dsk, centipede32z-jamesbrown.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+if {[string compare $board tfr911h] == 0} {
+  on tfr911h run nitros9l2 for jamesbrown
+  set Config(drive0) [which-file /pak/rw/tfr911-jamesbrown.dsk "$pak_dir/tfr911-jamesbrown.dsk"]
+} else {
+  set host coco2
+  foreach arg $argv {
+    if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+  }
+  on $host run nitros9l2 for jamesbrown
+  set Config(drive0) [which-file /pak/rw/centipede32z-jamesbrown.dsk "$pak_dir/centipede32z-jamesbrown.dsk"]
+}
+set Config(flat_img) ""
+set Config(drive1)   ""
+bye
+EOF
+  pack_dir jamesbrown "$d"
+fi
+
+# 6. coco2-basic.pak (universal: TFR/911H + Centipede 32z)
+C2_DSK=$(find_first \
+  "$V5_ROOT/build/coco2_basic.dsk" \
+  "$V5_ROOT/images/coco2_basic.dsk" || true)
+if [ -n "$C2_DSK" ]; then
+  d="$STAGE_ROOT/coco2-basic"
+  mkdir -p "$d"
+  cp "$C2_DSK" "$d/coco2_basic.dsk"
+  cat > "$d/manifest.txt" <<'EOF'
+name = coco2-basic
+version = v5
+description = Color BASIC / Extended BASIC / Disk BASIC 1.1 (CoCo 2)
+boards = tfr911h, centipede32z
+rw = coco2_basic.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+on $host run rsbasic for coco2 with e1 with info with rtc
+set Config(floppy_pc) 1
+set Config(floppy_fd) 0
+set Config(drive0) [which-file /pak/rw/coco2_basic.dsk "$pak_dir/coco2_basic.dsk"]
+bye
+EOF
+  pack_dir coco2-basic "$d"
+fi
+
+# 7. coco3-basic.pak (Centipede 32z Become-CoCo-3)
+C3_DSK=$(find_first \
+  "$V5_ROOT/build/coco3_basic.dsk" \
+  "$V5_ROOT/images/coco3_basic.dsk" || true)
+if [ -n "$C3_DSK" ]; then
+  d="$STAGE_ROOT/coco3-basic"
+  mkdir -p "$d"
+  cp "$C3_DSK" "$d/coco3_basic.dsk"
+  cat > "$d/manifest.txt" <<'EOF'
+name = coco3-basic
+version = v5
+description = CoCo 3 Super Extended Color BASIC 2.1 (Become-CoCo-3)
+boards = centipede32z
+coco3_display = true
+rw = coco3_basic.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+on coco2 run rsbasic for coco3 with e1 with info with rtc
+set Config(floppy_pc) 1
+set Config(floppy_fd) 0
+set Config(drive0) [which-file /pak/rw/coco3_basic.dsk "$pak_dir/coco3_basic.dsk"]
+bye
+EOF
+  pack_dir coco3-basic "$d"
+fi
+
+# 8. coco2-nitros9-l1.pak (Centipede 32z floppy boot with autotype DOS)
+L1_COCO=$(find_first \
+  "${V5_DSK_COCO2_L1:-}" \
+  "$V5_ROOT/images/l1_coco.dsk" \
+  "$V5_ROOT/build/demo-pc/centipede32z-coco2-nitros9-l1/f0" || true)
+if [ -n "$L1_COCO" ]; then
+  d="$STAGE_ROOT/coco2-nitros9-l1"
+  mkdir -p "$d"
+  cp "$L1_COCO" "$d/l1_coco.dsk"
+  cat > "$d/manifest.txt" <<'EOF'
+name = coco2-nitros9-l1
+version = v5
+description = NitrOS-9 Level 1 via Disk BASIC 1.1 floppy boot (auto-types DOS)
+boards = centipede32z
+rw = l1_coco.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+on coco2 run rsbasic for coco2 with e1 with info with rtc
+set Config(ram_64k) 1
+set Config(rom_disk11) 1
+set Config(floppy_pc) 1
+set Config(floppy_fd) 0
+set Config(drive0) [which-file /pak/rw/l1_coco.dsk "$pak_dir/l1_coco.dsk"]
+autotype -delay 2500 "DOS\r"
+bye
+EOF
+  pack_dir coco2-nitros9-l1 "$d"
+fi
+
+# 9. gep9-hatvan.pak (TFR/911H)
+HV_KERN=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/kernel_6809.decb" "${V5_IMG_HATVAN_KERNEL:-}" || true)
+HV_RBF=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/rbf_6809.decb" "${V5_IMG_HATVAN_RBF:-}" || true)
+HV_PROC=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/procfs_6809.decb" "${V5_IMG_HATVAN_PROCFS:-}" || true)
+HV_DSK=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/hatvan0.dsk" "${V5_DSK_HATVAN0:-}" || true)
+if [ -n "$HV_KERN" ] && [ -n "$HV_RBF" ] && [ -n "$HV_PROC" ] && [ -n "$HV_DSK" ]; then
+  d="$STAGE_ROOT/gep9-hatvan"
+  mkdir -p "$d"
+  cp "$HV_KERN" "$d/kernel_6809.decb"
+  cp "$HV_RBF"  "$d/rbf_6809.decb"
+  cp "$HV_PROC" "$d/procfs_6809.decb"
+  cp "$HV_DSK"  "$d/hatvan0.dsk"
+  cat > "$d/manifest.txt" <<'EOF'
+name = gep9-hatvan
+version = v5
+description = Hatvan OS on TFR/911H (gep9 engine)
+boards = tfr911h
+pass_ctrl_c = true
+rw = hatvan0.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+on tfr911h run hatvan for gep9
+set Config(flat_img) "$pak_dir/kernel_6809.decb"
+set Config(task1)    "$pak_dir/rbf_6809.decb"
+set Config(task2)    "$pak_dir/procfs_6809.decb"
+set Config(drive0)   [which-file /pak/rw/hatvan0.dsk "$pak_dir/hatvan0.dsk"]
+set Config(drive1)   ""
+bye
+EOF
+  pack_dir gep9-hatvan "$d"
+fi
+
+rm -rf "$STAGE_ROOT"
+echo "Done. Built .pak files in $OUT_DIR:"
+ls -lh "$OUT_DIR"/*.pak 2>/dev/null || true

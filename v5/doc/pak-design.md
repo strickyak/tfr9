@@ -115,9 +115,9 @@ When the firmware executes a `.pak`, it sets these global Tcl variables before r
 
 **Example 1 — Universal `deep65280.pak` (works on both TFR/911H and Centipede 32z):**
 ```tcl
-set host [expr {$board eq "tfr911h" ? "tfr911h" : "coco2"}]
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
 foreach arg $argv {
-  if {$arg eq "coco3" || $arg eq "coco2"} { set host $arg }
+  if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
 }
 on $host run nitros9l2 for deep65280
 set Config(flat_img) "$pak_dir/deep65280.img"

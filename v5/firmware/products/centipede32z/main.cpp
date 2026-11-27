@@ -49,6 +49,7 @@ int putchar_raw(int c);
 #define MHz 250
 #define DEEP_256K 1
 #define DEFAULT_BOARD_HOST "coco2"
+#define BOOT_BOARD_NAME "centipede32z"
 #define SAM_BIT_16K 1
 #define SAM_BIT_64K 0
 #define USE_PMODE4 1

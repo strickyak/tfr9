@@ -49,6 +49,9 @@ var TETHER_LOG_USB = flag.Bool("tether_log_usb", false, "Log USB COBS and RPC tr
 var JUST_PING = flag.Int("just-ping", -1, "Just mode: connect, send a PicoRPC ping with this uint32 payload, print result, and exit")
 var JUST_RESTART = flag.Uint("just-restart", 0, "Just mode: connect and restart the Pico firmware with this boot_mode")
 var BOOTMODE = flag.Uint("bootmode", 0, "Restart firmware in this mode and then run tether console as usual")
+var PAK = flag.String("pak", "", "Path to a .pak archive (or unpacked pak directory) to mount at /pak and boot")
+var PAK_STATE_DIR = flag.String("pak-state", "", "Persistent directory for writable disk copies staged from immutable .pak files")
+var JUST_BOOT_PAK = flag.String("just-boot-pak", "", "Just mode: send boot-pak PicoRPC for this VFS pak path (with remaining args as argv) and exit")
 var JUST_REFLASH = flag.String("just-reflash", "", "Just mode: reboot Pico into BOOTSEL and copy this UF2 file to it")
 var JUST_REFORMAT = flag.Bool("just-reformat", false, "Just mode: connect and reformat the Pico's LittleFS flash filesystem")
 var JUST_INJECT = flag.String("just-inject", "", "Just mode: connect and inject a Tcl command to the Pico's REPL")
@@ -478,7 +481,9 @@ func main() {
 	var doJustRestart bool
 	var doBootMode bool
 	var explicitBind bool
+	explicitFlags := make(map[string]bool)
 	flag.Visit(func(f *flag.Flag) {
+		explicitFlags[f.Name] = true
 		if f.Name == "just-restart" {
 			doJustRestart = true
 		}
@@ -489,6 +494,28 @@ func main() {
 			explicitBind = true
 		}
 	})
+	if *PAK != "" {
+		pm, err := MountPak(*PAK, *PAK_STATE_DIR)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tether: %v\n", err)
+			os.Exit(1)
+		}
+		defer CleanupPak()
+		ApplyPakManifestDefaults(pm.Manifest, explicitFlags)
+		hooks, err := pm.ParsePakHooks(flag.Args())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tether: %v\n", err)
+			os.Exit(1)
+		}
+		pm.ApplyPreBootHooks(hooks)
+		RunBootPak(pm.VfsPath, flag.Args(), 0, false)
+		pm.StartPostBootHooks(hooks)
+		// Do not return, continue to normal console (serving /pak)
+	}
+	if *JUST_BOOT_PAK != "" {
+		RunBootPak(*JUST_BOOT_PAK, flag.Args(), 0, true)
+		return
+	}
 	if doJustRestart {
 		RunJustRestart(uint32(*JUST_RESTART), true)
 		return
@@ -1609,8 +1636,8 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 	}
 
 	loadArgs := flag.Args()
-	if *CENTIPEDE {
-		loadArgs = nil // Centipede does not load over USB yet
+	if *CENTIPEDE || *PAK != "" {
+		loadArgs = nil // Centipede does not load over USB; -pak uses positional args as pak argv
 	}
 
 	var previousPutChar byte
@@ -2444,7 +2471,7 @@ func Run(inkey chan byte, person Personality) {
 		}()
 	}
 
-	if *CENTIPEDE {
+	if *CENTIPEDE && *PAK == "" {
 		// Will load into tether's the_ram
 		PreUploadArgs(flag.Args(), channelToPico)
 	}

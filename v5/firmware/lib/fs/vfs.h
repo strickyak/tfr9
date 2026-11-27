@@ -977,6 +977,7 @@ public:
   
   std::string get_name() const override {
     if (path.empty()) return "pc";
+    if (path == "@pak") return "pak";
     size_t last_slash = path.find_last_of('/');
     if (last_slash == std::string::npos) return path;
     return path.substr(last_slash + 1);
@@ -1008,6 +1009,9 @@ public:
   std::shared_ptr<VfsNode> lookup(const std::string& token) override {
     if (path.empty() && token == "pc") {
       return std::make_shared<TetherFsNode>("");
+    }
+    if (path.empty() && token == "pak") {
+      return std::make_shared<TetherFsNode>("@pak");
     }
     if (path.empty() && token == "lfs") {
       return shared_from_this();

@@ -18,8 +18,19 @@ static void tcl_repl_task(Coro& self) {
   gspoon::g_spoon_coro = &self;  // ls_cmd etc. call coro_yield(g_spoon_coro)
   cobs_printf("\nTFR911 TCL SHELL.  To exit TCL and launch 6809, type  bye \n");
 
+  BootRequest boot_req;
+  bool has_boot_req = boot_req_take(&boot_req);
+
   bool booted_via_rpc = false;
-  if (::boot_mode_check == ::boot_mode + BOOT_MODE_CHECKER) {
+  if (has_boot_req) {
+    ::boot_mode = 0;
+    ::boot_mode_check = 0;
+    booted_via_rpc = (boot_req.flags & BOOT_REQ_FLAG_BOOTED_VIA_RPC) != 0 ||
+                     strncmp(boot_req.pak_path, "/pc", 3) == 0 ||
+                     strncmp(boot_req.pak_path, "/pak", 4) == 0;
+    cobs_printf("boot_req: pak=%s flags=0x%02x argv_len=%u\n",
+                boot_req.pak_path, (unsigned)boot_req.flags, (unsigned)boot_req.argv_len);
+  } else if (::boot_mode_check == ::boot_mode + BOOT_MODE_CHECKER) {
     ::boot_mode_check = 0;
     booted_via_rpc = true;
   } else {
@@ -41,7 +52,33 @@ static void tcl_repl_task(Coro& self) {
     cobs_printf("booted_via_rpc: tether connected after %u ms\n", (unsigned)waited_ms);
   }
 
-  if (boot_mode != 27) {  // Source RC files, unless BREAK (27 / ESC)
+  if (has_boot_req) {
+    if ((boot_req.flags & BOOT_REQ_FLAG_STAY_IN_REPL) == 0) {
+      struct vfs_info st;
+      if (vfs_stat("/rc/init.tcl", &st) == 0) {
+        cobs_printf("[Sourcing /rc/init.tcl]\n");
+        int init_result = Tcl_Eval(global_tcl_interp, const_cast<char*>("source /rc/init.tcl"), 0, (char**)0);
+        if (init_result == TCL_ERROR) {
+          const char* output = global_tcl_interp->result;
+          if (output && output[0]) cobs_printf("?%s\n", output);
+        } else if (init_result == TCL_BYE) {
+          cobs_printf("[BYE]\n");
+          goto BYE;
+        }
+      }
+      if (boot_req.pak_path[0] != '\0') {
+        cobs_printf("[Booting pak %s]\n", boot_req.pak_path);
+        int pak_result = boot_pak_from_request(global_tcl_interp, boot_req);
+        if (pak_result == TCL_ERROR) {
+          const char* output = global_tcl_interp->result;
+          if (output && output[0]) cobs_printf("?%s\n", output);
+        } else if (pak_result == TCL_BYE) {
+          cobs_printf("[BYE]\n");
+          goto BYE;
+        }
+      }
+    }
+  } else if (boot_mode != 27) {  // Source RC files, unless BREAK (27 / ESC)
     // First SOURCE /rc/init.tcl if it exists
     struct vfs_info st;
     if (vfs_stat("/rc/init.tcl", &st) == 0) {

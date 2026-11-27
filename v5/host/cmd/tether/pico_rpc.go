@@ -400,6 +400,63 @@ func RunJustRestart(bootMode uint32, shouldExit bool) {
 	}
 }
 
+// RunBootPak sends a "boot-pak" PicoRPC (populating BootRequest in
+// __uninitialized_ram and rebooting the RP2350B) and waits for USB
+// re-enumeration before either exiting or returning into the console.
+func RunBootPak(vfsPakPath string, argv []string, flags int, shouldExit bool) {
+	label := "boot-pak"
+	ch, disconnect := justConnect(label)
+
+	if !shouldExit {
+		if lResp, lErr := PicoRpcCall(ch, "get-label", nil, 1*time.Second); lErr == nil && lResp.Status == 0 {
+			setBoardLabel(string(lResp.Data))
+		}
+	}
+
+	var argvBuf bytes.Buffer
+	for _, a := range argv {
+		argvBuf.WriteString(a)
+		argvBuf.WriteByte(0)
+	}
+
+	resp, err := PicoRpcCallReq(ch, RpcRequest{
+		Method: "boot-pak",
+		Path:   vfsPakPath,
+		Flags:  flags,
+		Data:   argvBuf.Bytes(),
+	}, 5*time.Second)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: FAIL: %v\n", label, err)
+		if shouldExit {
+			os.Exit(1)
+		}
+		return
+	}
+	if resp.Status != 0 {
+		fmt.Fprintf(os.Stderr, "%s: FAIL: status=%d %s\n", label, resp.Status, resp.Message)
+		if shouldExit {
+			os.Exit(1)
+		}
+		return
+	}
+
+	orig, _ := os.Stat(*WIRE)
+	disconnect()
+	time.Sleep(500 * time.Millisecond)
+	if !waitForDeviceReplaced(*WIRE, orig, 8*time.Second) {
+		log.Printf("%s: the device node did not change within 8 s (fast reset?); reopening anyway", label)
+	}
+	if strings.HasPrefix(*WIRE, "/dev/serial/by-id/") {
+		// Keep stable by-id path.
+	} else if matches, _ := filepath.Glob("/dev/ttyACM*"); len(matches) > 0 {
+		*WIRE = matches[len(matches)-1]
+	}
+	fmt.Printf("%s: OK (%s)\n", label, vfsPakPath)
+	if shouldExit {
+		os.Exit(0)
+	}
+}
+
 // findBootselMounts locates mounted RP2040/RP2350 BOOTSEL volumes (verified by INFO_UF2.TXT)
 // across Linux (/media, /run/media) and macOS (/Volumes) without invoking a shell (spec S40).
 func findBootselMounts() []string {

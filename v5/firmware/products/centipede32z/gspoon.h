@@ -424,8 +424,20 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
 
   tcl_io::emit_string("COPICO CENTIPEDE 32Z CONSOLE (V5)\n");
 
+  BootRequest boot_req;
+  bool has_boot_req = boot_req_take(&boot_req);
+
   bool booted_via_rpc = false;
-  if (::boot_mode_check == ::boot_mode + BOOT_MODE_CHECKER) {
+  if (has_boot_req) {
+    ::boot_mode = 0;
+    ::boot_mode_check = 0;
+    booted_via_rpc = (boot_req.flags & BOOT_REQ_FLAG_BOOTED_VIA_RPC) != 0 ||
+                     strncmp(boot_req.pak_path, "/pc", 3) == 0 ||
+                     strncmp(boot_req.pak_path, "/pak", 4) == 0;
+    cobs_printf("boot_req: pak=%s flags=0x%02x argv_len=%u (e_clock=%d)\n",
+                boot_req.pak_path, (unsigned)boot_req.flags, (unsigned)boot_req.argv_len,
+                ::startup_e_clock_detected ? 1 : 0);
+  } else if (::boot_mode_check == ::boot_mode + BOOT_MODE_CHECKER) {
     ::boot_mode_check = 0;
     booted_via_rpc = true;
   } else {
@@ -460,7 +472,7 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
   if (booted_via_rpc) {
     cobs_printf("booted_via_rpc: waiting for tether USB...\n");
     uint32_t waited_ms = 0;
-    while (!usb_tether_ok() && waited_ms < 5000) {
+    while (!usb_tether_ok() && waited_ms < 20000) {
       SleepMillis(coro_self, 50);
       waited_ms += 50;
     }
@@ -468,48 +480,83 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
     rtc_poll_walltime();
   }
 
-  if (boot_mode == 70 || boot_mode == 1170) {
-    g_config.fuzix = true;
-    g_config.trace_writes = (boot_mode == 1170);
-    goto BYE;
-  }
-
-  if (boot_mode != 27) {
-    struct vfs_info st;
-    if (vfs_stat("/rc/init.tcl", &st) == 0) {
-      int init_result = Tcl_Eval(global_tcl_interp, const_cast<char*>("source /rc/init.tcl"), 0, (char**)0);
-      if (init_result == TCL_ERROR) {
-        const char* output = global_tcl_interp->result;
-        if (output && output[0]) {
-          tcl_io::emit('?');
-          tcl_io::emit_string(output);
-          tcl_io::emit('\n');
+  if (has_boot_req) {
+    if ((boot_req.flags & BOOT_REQ_FLAG_STAY_IN_REPL) == 0) {
+      struct vfs_info st;
+      if (vfs_stat("/rc/init.tcl", &st) == 0) {
+        int init_result = Tcl_Eval(global_tcl_interp, const_cast<char*>("source /rc/init.tcl"), 0, (char**)0);
+        if (init_result == TCL_ERROR) {
+          const char* output = global_tcl_interp->result;
+          if (output && output[0]) {
+            tcl_io::emit('?');
+            tcl_io::emit_string(output);
+            tcl_io::emit('\n');
+          }
+        } else if (init_result == TCL_BYE) {
+          tcl_io::emit_string("[BYE]\n");
+          goto BYE;
         }
-      } else if (init_result == TCL_BYE) {
-        tcl_io::emit_string("[BYE]\n");
-        goto BYE;
+      }
+      if (boot_req.pak_path[0] != '\0') {
+        cobs_printf("[Booting pak %s]\n", boot_req.pak_path);
+        int pak_result = boot_pak_from_request(global_tcl_interp, boot_req);
+        if (pak_result == TCL_ERROR) {
+          const char* output = global_tcl_interp->result;
+          if (output && output[0]) {
+            tcl_io::emit('?');
+            tcl_io::emit_string(output);
+            tcl_io::emit('\n');
+          }
+        } else if (pak_result == TCL_BYE) {
+          tcl_io::emit_string("[BYE]\n");
+          goto BYE;
+        }
       }
     }
-
-    char path_buf[40];
-    snprintf(path_buf, sizeof(path_buf), "/rc/mode%u.tcl", (unsigned)boot_mode);
-    if (vfs_stat(path_buf, &st) != 0 && usb_tether_ok()) {
-      snprintf(path_buf, sizeof(path_buf), "/pc/mode%u.tcl", (unsigned)boot_mode);
+  } else {
+    if (boot_mode == 70 || boot_mode == 1170) {
+      g_config.fuzix = true;
+      g_config.trace_writes = (boot_mode == 1170);
+      goto BYE;
     }
-    if (vfs_stat(path_buf, &st) == 0) {
-      char cmd_buf[56];
-      snprintf(cmd_buf, sizeof(cmd_buf), "source %s", path_buf);
-      int mode_result = Tcl_Eval(global_tcl_interp, cmd_buf, 0, (char**)0);
-      if (mode_result == TCL_ERROR) {
-        const char* output = global_tcl_interp->result;
-        if (output && output[0]) {
-          tcl_io::emit('?');
-          tcl_io::emit_string(output);
-          tcl_io::emit('\n');
+
+    if (boot_mode != 27) {
+      struct vfs_info st;
+      if (vfs_stat("/rc/init.tcl", &st) == 0) {
+        int init_result = Tcl_Eval(global_tcl_interp, const_cast<char*>("source /rc/init.tcl"), 0, (char**)0);
+        if (init_result == TCL_ERROR) {
+          const char* output = global_tcl_interp->result;
+          if (output && output[0]) {
+            tcl_io::emit('?');
+            tcl_io::emit_string(output);
+            tcl_io::emit('\n');
+          }
+        } else if (init_result == TCL_BYE) {
+          tcl_io::emit_string("[BYE]\n");
+          goto BYE;
         }
-      } else if (mode_result == TCL_BYE) {
-        tcl_io::emit_string("[BYE]\n");
-        goto BYE;
+      }
+
+      char path_buf[40];
+      snprintf(path_buf, sizeof(path_buf), "/rc/mode%u.tcl", (unsigned)boot_mode);
+      if (vfs_stat(path_buf, &st) != 0 && usb_tether_ok()) {
+        snprintf(path_buf, sizeof(path_buf), "/pc/mode%u.tcl", (unsigned)boot_mode);
+      }
+      if (vfs_stat(path_buf, &st) == 0) {
+        char cmd_buf[56];
+        snprintf(cmd_buf, sizeof(cmd_buf), "source %s", path_buf);
+        int mode_result = Tcl_Eval(global_tcl_interp, cmd_buf, 0, (char**)0);
+        if (mode_result == TCL_ERROR) {
+          const char* output = global_tcl_interp->result;
+          if (output && output[0]) {
+            tcl_io::emit('?');
+            tcl_io::emit_string(output);
+            tcl_io::emit('\n');
+          }
+        } else if (mode_result == TCL_BYE) {
+          tcl_io::emit_string("[BYE]\n");
+          goto BYE;
+        }
       }
     }
   }
