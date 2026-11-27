@@ -242,6 +242,7 @@ inline uint DiagBitbangTransact(uint tx_pin, uint rx_pin, uint32_t baud, bool tx
 constexpr byte kOpTime = 0x23;
 constexpr byte kOpDwInit = 0x5A;
 constexpr byte kOpFuji = 0xE2;
+constexpr byte kOpNet = 0xE3;
 constexpr byte kFujiGetResponse = 0x01, kFujiGetError = 0x02;
 constexpr byte kFujiGetAdapterConfig = 0xE8;
 constexpr byte kFujiReadDeviceSlots = 0xF2, kFujiReadHostSlots = 0xF4;
@@ -599,6 +600,315 @@ inline bool AppendStatusReport(Tcl_Interp* interp) {
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// OP_NET (0xE3) helpers + verbose `fujinet ping80 <hostname>`
+// ---------------------------------------------------------------------------
+inline bool NetCmd(byte unit, byte cmd, byte aux1, byte aux2,
+                   const byte* payload, uint payload_len,
+                   uint timeout_ms = 8000, byte* out_err = nullptr) {
+  EnsureInit();
+  Flush();
+  byte hdr[5] = {kOpNet, unit, cmd, aux1, aux2};
+  for (uint i = 0; i < 5; i++) { uart_putc_raw(uart0, hdr[i]); stat_tx_bytes++; }
+  for (uint i = 0; i < payload_len; i++) { uart_putc_raw(uart0, payload[i]); stat_tx_bytes++; }
+  uart_tx_wait_blocking(uart0);
+  // Wait briefly for ESP32 to finish consuming the command before polling error.
+  busy_wait_ms(20);
+  const byte get_err[5] = {kOpNet, unit, kFujiGetError, 0, 0};
+  byte status = 0;
+  uint got = Transact(get_err, 5, &status, 1, timeout_ms);
+  if (out_err) *out_err = status;
+  return got == 1 && status == kFujiOk;
+}
+
+inline uint NetGetResponse(byte unit, byte* out, uint n, uint timeout_ms = 2000) {
+  const byte get_resp[5] = {kOpNet, unit, kFujiGetResponse, (byte)(n >> 8), (byte)(n & 0xFF)};
+  return Transact(get_resp, 5, out, n, timeout_ms);
+}
+
+inline bool NetStatus(byte unit, uint16_t* avail, byte* conn, byte* err_code) {
+  byte st_err = 0;
+  if (!NetCmd(unit, 'S', 0, 0, nullptr, 0, 2000, &st_err)) return false;
+  byte st[4] = {0, 0, 0, 0};
+  if (NetGetResponse(unit, st, 4, 1500) < 4) return false;
+  if (avail) *avail = ((uint16_t)st[0] << 8) | st[1];
+  if (conn) *conn = st[2];
+  if (err_code) *err_code = st[3];
+  return true;
+}
+
+inline void NetClose(byte unit) {
+  (void)NetCmd(unit, 'C', 0, 0, nullptr, 0, 2000);
+}
+
+inline void AppendHexBlock(Tcl_Interp* interp, const byte* data, uint len) {
+  char line[96];
+  for (uint off = 0; off < len; off += 16) {
+    int n = snprintf(line, sizeof line, "  %04x:", off);
+    for (uint j = 0; j < 16 && off + j < len; j++) {
+      n += snprintf(line + n, sizeof line - n, " %02x", data[off + j]);
+    }
+    snprintf(line + n, sizeof line - n, "\n");
+    Tcl_AppendResult(interp, line, (char*)NULL);
+  }
+}
+
+inline bool ParseIPv4(const char* s, byte ip[4]) {
+  uint a, b, c, d;
+  char extra = 0;
+  if (sscanf(s, "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) == 4 &&
+      a <= 255 && b <= 255 && c <= 255 && d <= 255) {
+    ip[0] = (byte)a; ip[1] = (byte)b; ip[2] = (byte)c; ip[3] = (byte)d;
+    return true;
+  }
+  return false;
+}
+
+// Decode a DNS name at offset `off` (handling compression pointers 0xC0..),
+// returning the offset immediately after the name in the original stream.
+inline uint DecodeDnsName(const byte* pkt, uint pkt_len, uint off, char* out, uint out_sz) {
+  uint out_pos = 0;
+  uint cur = off;
+  uint end_off = 0;
+  bool jumped = false;
+  for (int guard = 0; guard < 32 && cur < pkt_len; guard++) {
+    byte len = pkt[cur];
+    if (len == 0) {
+      if (!jumped) end_off = cur + 1;
+      break;
+    }
+    if ((len & 0xC0) == 0xC0) {
+      if (cur + 1 >= pkt_len) break;
+      if (!jumped) end_off = cur + 2;
+      jumped = true;
+      cur = ((uint)(len & 0x3F) << 8) | pkt[cur + 1];
+      continue;
+    }
+    cur++;
+    if (cur + len > pkt_len) break;
+    if (out_pos > 0 && out_pos + 1 < out_sz) out[out_pos++] = '.';
+    for (uint i = 0; i < len && out_pos + 1 < out_sz; i++) {
+      out[out_pos++] = (char)pkt[cur + i];
+    }
+    cur += len;
+  }
+  if (out_sz > 0) out[out_pos] = '\0';
+  return jumped ? end_off : (end_off ? end_off : cur);
+}
+
+inline bool Ping80(Tcl_Interp* interp, const char* hostname) {
+  char line[192];
+  uint64_t t_start = time_us_64();
+
+  // 1. Read adapter config to discover local IP and DNS resolver IP.
+  byte dns_ip[4] = {8, 8, 8, 8};
+  const byte get_cfg[2] = {kOpFuji, kFujiGetAdapterConfig};
+  const byte get_resp[2] = {kOpFuji, kFujiGetResponse};
+  if (FujiCmd(get_cfg, 2, 2000)) {
+    byte cfg[kAdapterConfigSize + 1];
+    memset(cfg, 0, sizeof cfg);
+    if (Transact(get_resp, 2, cfg, kAdapterConfigSize, 2000) == kAdapterConfigSize) {
+      const byte* ip  = cfg + 97;
+      const byte* gw  = cfg + 101;
+      const byte* dns = cfg + 109;
+      snprintf(line, sizeof line,
+               "Adapter: IP=%u.%u.%u.%u  GW=%u.%u.%u.%u  DNS=%u.%u.%u.%u\n",
+               ip[0], ip[1], ip[2], ip[3],
+               gw[0], gw[1], gw[2], gw[3],
+               dns[0], dns[1], dns[2], dns[3]);
+      Tcl_AppendResult(interp, line, (char*)NULL);
+      if (dns[0] || dns[1] || dns[2] || dns[3]) {
+        memcpy(dns_ip, dns, 4);
+      } else {
+        Tcl_AppendResult(interp, "  (DNS is 0.0.0.0; falling back to 8.8.8.8)\n", (char*)NULL);
+      }
+    }
+  } else {
+    Tcl_AppendResult(interp, "Error: FujiNet did not answer GetAdapterConfig\n", (char*)NULL);
+    return false;
+  }
+
+  // 2. Resolve hostname to IPv4 A record via raw DNS-over-UDP to dns_ip:53.
+  byte target_ip[4] = {0, 0, 0, 0};
+  bool resolved = ParseIPv4(hostname, target_ip);
+  if (resolved) {
+    snprintf(line, sizeof line, "Target is literal IPv4: %u.%u.%u.%u (skipping DNS)\n",
+             target_ip[0], target_ip[1], target_ip[2], target_ip[3]);
+    Tcl_AppendResult(interp, line, (char*)NULL);
+  } else {
+    byte qpkt[256];
+    memset(qpkt, 0, sizeof qpkt);
+    uint16_t txid = (uint16_t)(time_us_32() & 0xFFFFu);
+    qpkt[0] = (byte)(txid >> 8);
+    qpkt[1] = (byte)(txid & 0xFF);
+    qpkt[2] = 0x01;  // RD=1 (recursion desired)
+    qpkt[3] = 0x00;
+    qpkt[5] = 0x01;  // QDCOUNT=1
+    uint qlen = 12;
+    const char* p = hostname;
+    while (*p && qlen + 66 < sizeof qpkt) {
+      const char* dot = strchr(p, '.');
+      uint lab_len = dot ? (uint)(dot - p) : (uint)strlen(p);
+      if (lab_len == 0 || lab_len > 63) break;
+      qpkt[qlen++] = (byte)lab_len;
+      memcpy(qpkt + qlen, p, lab_len);
+      qlen += lab_len;
+      if (!dot) break;
+      p = dot + 1;
+    }
+    qpkt[qlen++] = 0x00;  // root label
+    qpkt[qlen++] = 0x00; qpkt[qlen++] = 0x01;  // QTYPE = A (1)
+    qpkt[qlen++] = 0x00; qpkt[qlen++] = 0x01;  // QCLASS = IN (1)
+
+    snprintf(line, sizeof line,
+             "=== DNS Query -> %u.%u.%u.%u:53 (TXID=0x%04x, %s IN A, %u bytes) ===\n",
+             dns_ip[0], dns_ip[1], dns_ip[2], dns_ip[3], txid, hostname, qlen);
+    Tcl_AppendResult(interp, line, (char*)NULL);
+    AppendHexBlock(interp, qpkt, qlen);
+
+    byte spec[256];
+    memset(spec, 0, sizeof spec);
+    snprintf((char*)spec, sizeof spec, "N:UDP://%u.%u.%u.%u:53/",
+             dns_ip[0], dns_ip[1], dns_ip[2], dns_ip[3]);
+
+    uint64_t t_dns0 = time_us_64();
+    byte err_code = 0;
+    if (!NetCmd(1, 'O', 12, 0, spec, 256, 3000, &err_code)) {
+      snprintf(line, sizeof line, "DNS error: OPEN %s failed (err=0x%02x)\n", (char*)spec, err_code);
+      Tcl_AppendResult(interp, line, (char*)NULL);
+      return false;
+    }
+    if (!NetCmd(1, 'W', (byte)(qlen >> 8), (byte)(qlen & 0xFF), qpkt, qlen, 3000, &err_code)) {
+      NetClose(1);
+      snprintf(line, sizeof line, "DNS error: WRITE failed (err=0x%02x)\n", err_code);
+      Tcl_AppendResult(interp, line, (char*)NULL);
+      return false;
+    }
+
+    uint16_t avail = 0;
+    byte conn = 0, st_err = 0;
+    uint64_t dns_deadline = t_dns0 + 4000000ULL;
+    while (time_us_64() < dns_deadline) {
+      if (NetStatus(1, &avail, &conn, &st_err) && avail > 0) break;
+      busy_wait_ms(50);
+    }
+    if (avail == 0) {
+      NetClose(1);
+      Tcl_AppendResult(interp, "DNS error: timed out waiting for UDP reply from resolver\n", (char*)NULL);
+      return false;
+    }
+    uint to_read = (avail > 512) ? 512 : avail;
+    byte rpkt[512];
+    memset(rpkt, 0, sizeof rpkt);
+    uint got = 0;
+    if (NetCmd(1, 'R', (byte)(to_read >> 8), (byte)(to_read & 0xFF), nullptr, 0, 2000, &err_code)) {
+      got = NetGetResponse(1, rpkt, to_read, 2000);
+    }
+    NetClose(1);
+    uint32_t dns_ms = (uint32_t)((time_us_64() - t_dns0) / 1000ULL);
+
+    if (got < 12) {
+      snprintf(line, sizeof line, "DNS error: short reply (%u bytes)\n", got);
+      Tcl_AppendResult(interp, line, (char*)NULL);
+      return false;
+    }
+
+    uint16_t r_id    = ((uint16_t)rpkt[0] << 8) | rpkt[1];
+    uint16_t r_flags = ((uint16_t)rpkt[2] << 8) | rpkt[3];
+    uint16_t r_qd    = ((uint16_t)rpkt[4] << 8) | rpkt[5];
+    uint16_t r_an    = ((uint16_t)rpkt[6] << 8) | rpkt[7];
+    uint     rcode   = r_flags & 0x0Fu;
+
+    snprintf(line, sizeof line,
+             "=== DNS Reply (%u bytes in %lu ms: ID=0x%04x RCODE=%u QD=%u AN=%u) ===\n",
+             got, (unsigned long)dns_ms, r_id, rcode, r_qd, r_an);
+    Tcl_AppendResult(interp, line, (char*)NULL);
+    AppendHexBlock(interp, rpkt, got);
+
+    // Skip Question section
+    uint pos = 12;
+    char name_buf[128];
+    for (uint q = 0; q < r_qd && pos < got; q++) {
+      pos = DecodeDnsName(rpkt, got, pos, name_buf, sizeof name_buf);
+      pos += 4;  // QTYPE + QCLASS
+    }
+    // Parse Answer records
+    for (uint a = 0; a < r_an && pos + 12 <= got; a++) {
+      pos = DecodeDnsName(rpkt, got, pos, name_buf, sizeof name_buf);
+      if (pos + 10 > got) break;
+      uint16_t rtype  = ((uint16_t)rpkt[pos] << 8) | rpkt[pos + 1];
+      uint32_t ttl    = ((uint32_t)rpkt[pos + 4] << 24) | ((uint32_t)rpkt[pos + 5] << 16) |
+                        ((uint32_t)rpkt[pos + 6] << 8)  | rpkt[pos + 7];
+      uint16_t rdlen  = ((uint16_t)rpkt[pos + 8] << 8) | rpkt[pos + 9];
+      pos += 10;
+      if (pos + rdlen > got) break;
+      if (rtype == 1 && rdlen == 4) {  // A record
+        snprintf(line, sizeof line, "  Answer: %s  IN A  %u.%u.%u.%u  (TTL %lus)\n",
+                 name_buf, rpkt[pos], rpkt[pos + 1], rpkt[pos + 2], rpkt[pos + 3], (unsigned long)ttl);
+        Tcl_AppendResult(interp, line, (char*)NULL);
+        if (!resolved) {
+          memcpy(target_ip, rpkt + pos, 4);
+          resolved = true;
+        }
+      } else if (rtype == 5) {  // CNAME
+        char cname[128];
+        DecodeDnsName(rpkt, got, pos, cname, sizeof cname);
+        snprintf(line, sizeof line, "  Answer: %s  IN CNAME  %s  (TTL %lus)\n",
+                 name_buf, cname, (unsigned long)ttl);
+        Tcl_AppendResult(interp, line, (char*)NULL);
+      } else {
+        snprintf(line, sizeof line, "  Answer: %s  TYPE=%u (%u bytes, TTL %lus)\n",
+                 name_buf, rtype, rdlen, (unsigned long)ttl);
+        Tcl_AppendResult(interp, line, (char*)NULL);
+      }
+      pos += rdlen;
+    }
+    if (!resolved) {
+      Tcl_AppendResult(interp, "DNS error: no IPv4 A record in reply\n", (char*)NULL);
+      return false;
+    }
+  }
+
+  // 3. Connect once to TCP port 80, report RTT, and hang up immediately.
+  byte tcp_spec[256];
+  memset(tcp_spec, 0, sizeof tcp_spec);
+  snprintf((char*)tcp_spec, sizeof tcp_spec, "N:TCP://%u.%u.%u.%u:80/",
+           target_ip[0], target_ip[1], target_ip[2], target_ip[3]);
+
+  snprintf(line, sizeof line, "=== TCP Connect -> %s ===\n", (char*)tcp_spec);
+  Tcl_AppendResult(interp, line, (char*)NULL);
+
+  uint64_t t_tcp0 = time_us_64();
+  byte err_code = 0;
+  bool ok = NetCmd(1, 'O', 12, 0, tcp_spec, 256, 8000, &err_code);
+  uint64_t t_tcp_us = time_us_64() - t_tcp0;
+
+  if (!ok) {
+    snprintf(line, sizeof line, "  FAILED to connect to %u.%u.%u.%u:80 after %lu.%lu ms (err=0x%02x)\n",
+             target_ip[0], target_ip[1], target_ip[2], target_ip[3],
+             (unsigned long)(t_tcp_us / 1000ULL), (unsigned long)((t_tcp_us % 1000ULL) / 100ULL),
+             err_code);
+    Tcl_AppendResult(interp, line, (char*)NULL);
+    return false;
+  }
+
+  uint16_t avail = 0;
+  byte conn = 0, st_err = 0;
+  bool got_st = NetStatus(1, &avail, &conn, &st_err);
+  NetClose(1);
+  uint64_t t_total_us = time_us_64() - t_start;
+
+  snprintf(line, sizeof line,
+           "  CONNECTED to %u.%u.%u.%u:80 in %lu.%lu ms (status: conn=%u err=0x%02x, ok=%d)\n"
+           "  Closed immediately. Total elapsed: %lu.%lu ms\n",
+           target_ip[0], target_ip[1], target_ip[2], target_ip[3],
+           (unsigned long)(t_tcp_us / 1000ULL), (unsigned long)((t_tcp_us % 1000ULL) / 100ULL),
+           (unsigned)conn, (unsigned)st_err, got_st ? 1 : 0,
+           (unsigned long)(t_total_us / 1000ULL), (unsigned long)((t_total_us % 1000ULL) / 100ULL));
+  Tcl_AppendResult(interp, line, (char*)NULL);
+  return true;
+}
+
 }  // namespace becker
 
 byte IN_RAM becker_read_status(uint) {
@@ -667,6 +977,7 @@ inline int fujinet_cmd(ClientData, Tcl_Interp* interp, int argc, char* argv[]) {
         "fujinet scan             sweep pin pairs, polarities (normal/dragon/invert) & bauds\n"
         "fujinet status           show FujiNet version, WiFi, IP, host slots & device slots\n"
         "fujinet wifi <ssid> ?password?  configure FujiNet WiFi SSID & password\n"
+        "fujinet ping80 <host>    verbose DNS-over-UDP lookup + single TCP port 80 connect\n"
         "fujinet config ?baud? ?normal|dragon|invert|rx_invert? ?tx rx?  show/set UART0\n"
         "fujinet mount ?1..4?     mount FujiNet device slot N (default 1)\n"
         "fujinet raw <hex> ?want? ?ms?  send hex bytes and return hex reply\n"
@@ -892,6 +1203,13 @@ inline int fujinet_cmd(ClientData, Tcl_Interp* interp, int argc, char* argv[]) {
     snprintf(result, sizeof result, "FujiNet WiFi configured for SSID \"%s\" (run 'fujinet status' to check IP)", argv[2]);
     Tcl_SetResult(interp, result, TCL_STATIC);
     return TCL_OK;
+  }
+  if (argc > 1 && !strcmp(argv[1], "ping80")) {
+    if (argc != 3) {
+      Tcl_SetResult(interp, (char*)"usage: fujinet ping80 <hostname>", TCL_STATIC);
+      return TCL_ERROR;
+    }
+    return becker::Ping80(interp, argv[2]) ? TCL_OK : TCL_ERROR;
   }
   if (argc > 1 && !strcmp(argv[1], "stats")) {
     snprintf(result, sizeof result,
