@@ -5,6 +5,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 V5_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+. "$V5_ROOT/scripts/env.sh"
 OUT_DIR=${1:-"$V5_ROOT/build/paks"}
 STAGE_ROOT="$V5_ROOT/build/pak-stage"
 
@@ -77,13 +78,19 @@ pack_dir turbolab "$d"
 
 # 3. flat65280-nitros9-l1.pak (universal: TFR/911H + Centipede 32z)
 FLAT_IMG=$(find_first \
+  "${V5_IMG_FLAT_BOOT:-}" \
   "${V5_IMG_FLAT65280:-}" \
+  "$V5_ROOT/images/flat65280/flat65280.img" \
   "$V5_ROOT/images/flat65280.img" \
+  "$SHELF/nitros9/recipes/flat65280/flat65280.img" \
   "$V5_ROOT/build/flat65280.img" \
   "$V5_ROOT/build/demo-pc/tfr911h-flat65280/flat65280.img" || true)
 FLAT_DSK=$(find_first \
+  "${V5_IMG_FLAT_DISK:-}" \
   "${V5_DSK_FLAT0:-}" \
+  "$V5_ROOT/images/flat65280/flat0.dsk" \
   "$V5_ROOT/images/flat0.dsk" \
+  "$SHELF/nitros9/recipes/flat65280/flat0.dsk" \
   "$V5_ROOT/build/flat0.dsk" \
   "$V5_ROOT/build/demo-pc/tfr911h-flat65280/flat0.dsk" || true)
 if [ -n "$FLAT_IMG" ] && [ -n "$FLAT_DSK" ]; then
@@ -115,13 +122,19 @@ fi
 
 # 4. deep65280-nitros9-l2.pak (universal: TFR/911H + Centipede 32z)
 DEEP_IMG=$(find_first \
+  "${V5_IMG_DEEP_BOOT:-}" \
   "${V5_IMG_DEEP65280:-}" \
+  "$V5_ROOT/images/deep65280/deep65280.img" \
   "$V5_ROOT/images/deep65280.img" \
+  "$SHELF/nitros9/recipes/deep65280/deep65280.img" \
   "$V5_ROOT/build/deep65280.img" \
   "$V5_ROOT/build/demo-pc/tfr911h-deep65280/deep65280.img" || true)
 DEEP_DSK=$(find_first \
+  "${V5_IMG_DEEP_DISK:-}" \
   "${V5_DSK_DEEP0:-}" \
+  "$V5_ROOT/images/deep65280/deep0.dsk" \
   "$V5_ROOT/images/deep0.dsk" \
+  "$SHELF/nitros9/recipes/deep65280/deep0.dsk" \
   "$V5_ROOT/build/deep0.dsk" \
   "$V5_ROOT/build/demo-pc/tfr911h-deep65280/deep0.dsk" || true)
 if [ -n "$DEEP_IMG" ] && [ -n "$DEEP_DSK" ]; then
