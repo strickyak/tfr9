@@ -15,9 +15,14 @@ set -eu
 V5=$(cd "$(dirname "$0")/.." && pwd)
 . "$V5/scripts/env.sh"
 
+TS=$(date +%Y-%m-%d-%H%M)
 REL="$V5_BUILD/release"
-ZIP_OUT="$V5_BUILD/tfr9-release.zip"
+ZIP_OUT="$V5_BUILD/tfr9-release-$TS.zip"
 PAKS_DIR="$V5_BUILD/paks"
+FN_DIR=${FUJINET_FIRMWARE_DIR:-$SHELF/fujinet-firmware}
+FN_BUILD_DIR="$FN_DIR/.pio/build/fujinet-coco-devkitc-centipede"
+ESPTOOL_BIN=${ESPTOOL_BIN:-$HOME/.platformio/packages/tool-esptool/esptool}
+ESPTOOL_LICENSE=${ESPTOOL_LICENSE:-$HOME/.platformio/packages/tool-esptool/LICENSE}
 
 TETHER_BINS="
 tether.linux-amd64.exe
@@ -45,6 +50,12 @@ need_file "$V5_BUILD/centipede32z.uf2" "run: make centipede32z"
 for tb in $TETHER_BINS; do
   need_file "$V5_BUILD/$tb" "run: make tethers"
 done
+need_file "$FN_BUILD_DIR/bootloader.bin" "FujiNet bootloader.bin"
+need_file "$FN_BUILD_DIR/partitions.bin" "FujiNet partitions.bin"
+need_file "$FN_BUILD_DIR/firmware.bin"   "FujiNet firmware.bin"
+need_file "$FN_BUILD_DIR/littlefs.bin"   "FujiNet littlefs.bin"
+need_file "$FN_DIR/LICENSE"              "FujiNet GPLv3 LICENSE"
+need_file "$ESPTOOL_BIN"                 "esptool Linux x86_64 binary"
 
 pak_count=0
 for pf in "$PAKS_DIR"/*.pak; do
@@ -62,7 +73,7 @@ if ! command -v zip >/dev/null 2>&1; then
 fi
 
 rm -rf "$REL" "$ZIP_OUT" "$V5_BUILD/tfr9-release"
-mkdir -p "$REL/bin"
+mkdir -p "$REL/bin" "$REL/contrib/fujinet"
 
 # Documentation
 cp "$V5/doc/release-tfr911h-README.md" "$REL/README.md"
@@ -91,13 +102,41 @@ for tb in $TETHER_BINS; do
   chmod 0755 "$REL/bin/$tb"
 done
 
-# Create build/tfr9-release.zip with top-level directory `tfr9-release/`
-ln -s release "$V5_BUILD/tfr9-release"
+# Third-party FujiNet ESP32-DevKitC images + esptool (Linux x86_64) + GPL COPYING
+cp "$FN_BUILD_DIR/bootloader.bin" "$REL/contrib/fujinet/bootloader.bin"
+cp "$FN_BUILD_DIR/partitions.bin" "$REL/contrib/fujinet/partitions.bin"
+cp "$FN_BUILD_DIR/firmware.bin"   "$REL/contrib/fujinet/firmware.bin"
+cp "$FN_BUILD_DIR/littlefs.bin"   "$REL/contrib/fujinet/littlefs.bin"
+cp "$FN_DIR/LICENSE"              "$REL/contrib/fujinet/COPYING"
+cp "$ESPTOOL_BIN"                 "$REL/contrib/fujinet/esptool"
+chmod 0644 "$REL/contrib/fujinet/"*.bin "$REL/contrib/fujinet/COPYING"
+chmod 0755 "$REL/contrib/fujinet/esptool"
+if [ -f "$ESPTOOL_LICENSE" ]; then
+  cp "$ESPTOOL_LICENSE" "$REL/contrib/fujinet/COPYING.esptool"
+  chmod 0644 "$REL/contrib/fujinet/COPYING.esptool"
+fi
+cat > "$REL/contrib/fujinet/NOTICE.txt" <<'EOF'
+This directory contains unmodified third-party binaries for flashing a
+FujiNet CoCo ESP32-DevKitC hat (Linux x86_64/amd64):
+
+  - bootloader.bin, partitions.bin, firmware.bin, littlefs.bin
+    Built from fujinet-firmware (GNU General Public License v3; see COPYING).
+    Source: https://github.com/FujiNetWIFI/fujinet-firmware
+
+  - esptool
+    Espressif esptool standalone Linux x86_64 binary (GNU General Public
+    License v2 or later; see COPYING.esptool and COPYING).
+    Source: https://github.com/espressif/esptool
+EOF
+chmod 0644 "$REL/contrib/fujinet/NOTICE.txt"
+
+# Create build/tfr9-release-$TS.zip with top-level directory `tfr9-release-$TS/`
+ln -s release "$V5_BUILD/tfr9-release-$TS"
 (
   cd "$V5_BUILD"
-  zip -r -q tfr9-release.zip tfr9-release
+  zip -r -q tfr9-release-$TS.zip tfr9-release-$TS
 )
-rm -f "$V5_BUILD/tfr9-release"
+rm -f "$V5_BUILD/tfr9-release-$TS"
 
 echo "staged: $REL"
 ls -lh "$ZIP_OUT"

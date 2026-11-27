@@ -19,6 +19,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -237,5 +238,214 @@ func RunJustColdInitCentipede32z(id string, explicitWire bool) {
 	}
 
 	fmt.Printf("[%s] COMPLETE — board %q (%s) is ready!\n", tag, id, *WIRE)
+	os.Exit(0)
+}
+
+func findFujinetContribAssets() (esptoolPath string, binDir string, err error) {
+	var exeDir string
+	if exe, e := os.Executable(); e == nil {
+		exeDir = filepath.Dir(exe)
+	}
+
+	// 1. Locate esptool binary
+	esptoolCands := []string{
+		"contrib/fujinet/esptool",
+	}
+	if exeDir != "" {
+		esptoolCands = append(esptoolCands,
+			filepath.Join(exeDir, "..", "contrib", "fujinet", "esptool"),
+			filepath.Join(exeDir, "contrib", "fujinet", "esptool"),
+		)
+	}
+	if home, e := os.UserHomeDir(); e == nil {
+		esptoolCands = append(esptoolCands, filepath.Join(home, ".platformio", "packages", "tool-esptool", "esptool"))
+	}
+	for _, c := range esptoolCands {
+		if st, e := os.Stat(c); e == nil && !st.IsDir() {
+			esptoolPath = c
+			break
+		}
+	}
+	if esptoolPath == "" {
+		if p, e := exec.LookPath("esptool"); e == nil {
+			esptoolPath = p
+		}
+	}
+	if esptoolPath == "" {
+		return "", "", fmt.Errorf("esptool not found (checked contrib/fujinet/esptool, ~/.platformio, PATH)")
+	}
+
+	// 2. Locate directory containing the 4 FujiNet .bin files
+	requiredBins := []string{"bootloader.bin", "partitions.bin", "firmware.bin", "littlefs.bin"}
+	hasAllBins := func(dir string) bool {
+		for _, f := range requiredBins {
+			if st, e := os.Stat(filepath.Join(dir, f)); e != nil || st.IsDir() || st.Size() == 0 {
+				return false
+			}
+		}
+		return true
+	}
+
+	dirCands := []string{
+		"contrib/fujinet",
+		"../../fujinet-firmware/.pio/build/fujinet-coco-devkitc-centipede",
+	}
+	if exeDir != "" {
+		dirCands = append(dirCands,
+			filepath.Join(exeDir, "..", "contrib", "fujinet"),
+			filepath.Join(exeDir, "contrib", "fujinet"),
+			filepath.Join(exeDir, "..", "..", "..", "fujinet-firmware", ".pio", "build", "fujinet-coco-devkitc-centipede"),
+		)
+	}
+	if fnDir := os.Getenv("FUJINET_FIRMWARE_DIR"); fnDir != "" {
+		dirCands = append(dirCands, filepath.Join(fnDir, ".pio", "build", "fujinet-coco-devkitc-centipede"))
+	}
+	for _, d := range dirCands {
+		if hasAllBins(d) {
+			binDir = d
+			break
+		}
+	}
+	if binDir == "" {
+		return "", "", fmt.Errorf("FujiNet .bin images (bootloader/partitions/firmware/littlefs) not found in contrib/fujinet/ or fujinet-firmware/.pio/build/fujinet-coco-devkitc-centipede")
+	}
+	return esptoolPath, binDir, nil
+}
+
+// tclBrace safely wraps s in Tcl braces if it contains no unbalanced braces or trailing backslash;
+// otherwise uses double-quoted escaping.
+func tclEscapeArg(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\', '"', '$', '[':
+			b.WriteByte('\\')
+		}
+		b.WriteByte(s[i])
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// RunJustColdInitFujinetEsp32Devkitc flashes a brand-new ESP32-DevKitC FujiNet hat
+// from contrib/fujinet/, verifies the 921600-baud link via -wire, configures WiFi,
+// and runs `fujinet ping80 google.com`.
+func RunJustColdInitFujinetEsp32Devkitc(ssidPass string, explicitWire bool, esp32Wire string) {
+	const tag = "just-cold-init-fujinet-esp32-devkitc"
+
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		fmt.Fprintf(os.Stderr, "%s: supported on Linux x86_64/amd64 only (current: %s/%s)\n", tag, runtime.GOOS, runtime.GOARCH)
+		os.Exit(1)
+	}
+	if !explicitWire || *WIRE == "" {
+		fmt.Fprintf(os.Stderr, "%s: you MUST explicitly pass -wire=/dev/ttyACM... (or -wire=id=...)\n", tag)
+		os.Exit(1)
+	}
+	if esp32Wire == "" {
+		fmt.Fprintf(os.Stderr, "%s: you MUST explicitly pass -esp32wire=/dev/ttyUSB...\n", tag)
+		os.Exit(1)
+	}
+	if _, err := os.Stat(esp32Wire); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: ESP32 serial device %q not found: %v\n", tag, esp32Wire, err)
+		os.Exit(1)
+	}
+
+	var ssid, pass string
+	if idx := strings.IndexByte(ssidPass, ':'); idx >= 0 {
+		ssid = ssidPass[:idx]
+		pass = ssidPass[idx+1:]
+	} else {
+		ssid = ssidPass
+	}
+	if ssid == "" {
+		fmt.Fprintf(os.Stderr, "%s: SSID cannot be empty (expected 'ssid:password')\n", tag)
+		os.Exit(1)
+	}
+
+	esptoolPath, binDir, err := findFujinetContribAssets()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", tag, err)
+		os.Exit(1)
+	}
+
+	// Step 1: Flash all 4 images via esptool
+	fmt.Printf("[%s] Step 1/5: Flashing ESP32 on %s using %s...\n", tag, esp32Wire, esptoolPath)
+	cmd := exec.Command(esptoolPath,
+		"--port", esp32Wire,
+		"--baud", "460800",
+		"write-flash",
+		"0x1000", filepath.Join(binDir, "bootloader.bin"),
+		"0x8000", filepath.Join(binDir, "partitions.bin"),
+		"0x10000", filepath.Join(binDir, "firmware.bin"),
+		"0x570000", filepath.Join(binDir, "littlefs.bin"),
+	)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "%s: esptool flash failed: %v\n", tag, err)
+		os.Exit(1)
+	}
+	fmt.Println("  ESP32 flash complete; waiting 3s for FujiNet boot...")
+	time.Sleep(3 * time.Second)
+
+	// Step 2: Verify 921600-baud FujiNet link & LittleFS via -wire
+	fmt.Printf("[%s] Step 2/5: Verifying FujiNet hat link on %s...\n", tag, *WIRE)
+	if !diagnoseOneFujinet(*WIRE) {
+		fmt.Fprintf(os.Stderr, "%s: FujiNet hardware/link diagnostic failed on %s\n", tag, *WIRE)
+		os.Exit(1)
+	}
+
+	// Step 3: Configure WiFi SSID & password (never print password!)
+	fmt.Printf("[%s] Step 3/5: Configuring FujiNet WiFi SSID %q...\n", tag, ssid)
+	ch, disconnect := justConnect(tag)
+	defer disconnect()
+
+	wifiCmd := fmt.Sprintf("fujinet wifi %s %s", tclEscapeArg(ssid), tclEscapeArg(pass))
+	wResp, wErr := PicoRpcCall(ch, "inject", []byte(wifiCmd), 20*time.Second)
+	if wErr != nil || wResp.Status != 0 {
+		fmt.Fprintf(os.Stderr, "%s: fujinet wifi failed: status=%d msg=%q err=%v\n", tag, wResp.Status, wResp.Message, wErr)
+		os.Exit(1)
+	}
+	fmt.Printf("  %s\n", strings.TrimSpace(string(wResp.Data)))
+
+	// Step 4: Wait for WiFi CONNECTED (code 3)
+	fmt.Printf("[%s] Step 4/5: Waiting for WiFi connection...\n", tag)
+	connected := false
+	var lastStatus string
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(1500 * time.Millisecond)
+		sResp, sErr := PicoRpcCall(ch, "inject", []byte("fujinet status"), 10*time.Second)
+		if sErr == nil && sResp.Status == 0 {
+			lastStatus = string(sResp.Data)
+			if strings.Contains(lastStatus, "CONNECTED (code 3)") {
+				connected = true
+				break
+			}
+		}
+	}
+	fmt.Print(lastStatus)
+	if !strings.HasSuffix(lastStatus, "\n") {
+		fmt.Println()
+	}
+	if !connected {
+		fmt.Fprintf(os.Stderr, "%s: WiFi did not reach CONNECTED (code 3) within 20s\n", tag)
+		os.Exit(1)
+	}
+
+	// Step 5: End-to-end DNS + TCP:80 smoke test
+	fmt.Printf("[%s] Step 5/5: Running 'fujinet ping80 google.com'...\n", tag)
+	pResp, pErr := PicoRpcCall(ch, "inject", []byte("fujinet ping80 google.com"), 15*time.Second)
+	if pErr != nil || pResp.Status != 0 {
+		fmt.Fprintf(os.Stderr, "%s: fujinet ping80 failed: status=%d msg=%q err=%v\n", tag, pResp.Status, pResp.Message, pErr)
+		os.Exit(1)
+	}
+	fmt.Print(string(pResp.Data))
+	if !strings.HasSuffix(string(pResp.Data), "\n") {
+		fmt.Println()
+	}
+
+	fmt.Printf("[%s] COMPLETE — FujiNet hat on %s is flashed, verified, and online!\n", tag, *WIRE)
 	os.Exit(0)
 }
