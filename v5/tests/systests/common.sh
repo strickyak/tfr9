@@ -59,7 +59,7 @@ run_tether() {
   # run from a script or tool pipe could hang until killed.
   _offline=0
   case " $* " in
-    *" --exit"* | *" -exit"* | *" --just-label-data"* | *" -just-label-data"* | *" --quick-"* | *" -quick-"*)
+    *" --exit"* | *" -exit"* | *" --quick-"* | *" -quick-"*)
       _offline=1 ;;
   esac
   if [ "$_offline" = 0 ] && [ "$WIRE_AUTO" = 1 ] && [ -z "${WIRE:-}" ]; then

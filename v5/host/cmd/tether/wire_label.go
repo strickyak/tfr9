@@ -18,6 +18,29 @@ import (
 	"github.com/strickyak/tfr9/v5/host/internal/cobs"
 )
 
+const LABEL_PAYLOAD_SIZE = 256
+
+func ValidateLabelString(label string) error {
+	if !strings.HasPrefix(label, "p=1,") {
+		return fmt.Errorf("Label must begin with %q but is %q", "p=1,", label)
+	}
+	if len(label) > LABEL_PAYLOAD_SIZE {
+		return fmt.Errorf("Label is %d bytes, max is %d", len(label), LABEL_PAYLOAD_SIZE)
+	}
+	for i := 0; i < len(label); i++ {
+		if label[i] < 0x20 || label[i] > 0x7E {
+			return fmt.Errorf("Label contains non-printable ASCII byte 0x%02X at index %d", label[i], i)
+		}
+	}
+	for _, seg := range strings.Split(label, ",") {
+		eq := strings.IndexByte(seg, '=')
+		if eq <= 0 || strings.IndexByte(seg[eq+1:], '=') >= 0 {
+			return fmt.Errorf("Invalid key=value segment in label: %q", seg)
+		}
+	}
+	return nil
+}
+
 // isLabelSelector reports whether a --wire value should be interpreted as a
 // board label selector (key=val[,key=val...]) rather than a device path or URI.
 func isLabelSelector(wire string) bool {

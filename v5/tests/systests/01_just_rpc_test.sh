@@ -13,23 +13,6 @@ run_tether --quick-ping=1
 if [ "$TETHER_EXIT" -ne 0 ]; then pass "Rejected removed --quick-ping flag"
 else fail "Unexpectedly accepted removed --quick-ping flag"; fi
 
-log_test "Offline UF2 label generation (--just-label-data)"
-TMP_UF2=$(mktemp "${TMPDIR:-/tmp}/test_label.XXXXXX")
-LABEL_STR="p=1,b=tfr9,v=911h,mhz=250,id=systest"
-run_tether --just-label-data="$LABEL_STR" --just-label-filename="$TMP_UF2"
-assert_exit_code 0 "$TETHER_EXIT" "MakeUf2Label exited cleanly"
-assert_contains "$TETHER_STDOUT" "Target Address: 0x10FFF000" "UF2 target address is 0x10FFF000"
-if [ -f "$TMP_UF2" ] && [ "$(size_of "$TMP_UF2")" -eq 512 ]; then pass "Generated UF2 file is 512 bytes"
-else fail "Generated UF2 file missing or not 512 bytes"; fi
-rm -f "$TMP_UF2"
-
-log_test "Reject UF2 label not starting with 'p=1,'"
-TMP_UF2=$(mktemp "${TMPDIR:-/tmp}/test_bad_label.XXXXXX")
-run_tether --just-label-data="b=tfr9,v=911h" --just-label-filename="$TMP_UF2"
-assert_contains "$TETHER_STDERR" "Label must begin with" "Reported missing p=1, prefix"
-if [ "$TETHER_EXIT" -ne 0 ]; then pass "Rejected invalid label with non-zero exit code"; else fail "Unexpectedly succeeded on invalid label prefix"; fi
-rm -f "$TMP_UF2"
-
 log_test "PicoRPC board restart into mode 0 (--just-restart=0)"
 if need_board "restart RPC"; then
   run_tether --just-restart=0

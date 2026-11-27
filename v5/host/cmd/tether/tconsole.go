@@ -60,8 +60,6 @@ var JUST_REFORMAT = flag.Bool("just-reformat", false, "Just mode: connect and re
 var JUST_INJECT = flag.String("just-inject", "", "Just mode: connect and inject a Tcl command to the Pico's REPL")
 var TCL_INPUT = flag.String("tcl_input", "", "Inject Tcl commands before entering interactive console")
 var JUST_UPLOAD = flag.String("just-upload", "", "Just mode: upload the Pico's flash from this zip file")
-var JUST_LABEL_DATA = flag.String("just-label-data", "", "Just mode: create a uf2 file with this data for the label. Must begin with `p=1,`")
-var JUST_LABEL_FILENAME = flag.String("just-label-filename", "_metadata.uf2", "Where to write the uf2 file for assigning a label")
 var JUST_SET_LABEL = flag.String("just-set-label", "", "Just mode: write flash label at 0x10FFF000 via PicoRPC (Phase 1 TCL> only; must begin with `p=1,`)")
 var JUST_GET_LABEL = flag.Bool("just-get-label", false, "Just mode: get the label from the highest sector of flash memory and print it")
 var JUST_GET_RAM = flag.String("just-get-ram", "", "Just mode: get raw ram[] from Pico and save to filename")
@@ -415,10 +413,6 @@ func main() {
 		RunJustScan()
 		return
 	}
-	if *JUST_LABEL_DATA != "" {
-		MakeUf2Label(*JUST_LABEL_DATA, *JUST_LABEL_FILENAME)
-		return
-	}
 
 	// Resolve --wire=<label selector> (e.g. --wire=id=yksi, --wire=b=tfr9,v=911h)
 	// before any board-contacting command runs.
@@ -552,10 +546,6 @@ func main() {
 	if doBootMode {
 		RunJustRestart(uint32(*BOOTMODE), false)
 		// Do not return, continue to normal console
-	}
-	if *JUST_LABEL_DATA != "" {
-		MakeUf2Label(*JUST_LABEL_DATA, *JUST_LABEL_FILENAME)
-		return
 	}
 	if *JUST_SET_LABEL != "" {
 		RunJustSetLabel(*JUST_SET_LABEL)

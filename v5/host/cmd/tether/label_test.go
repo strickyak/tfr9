@@ -1,9 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,32 +34,5 @@ func TestValidateLabelString(t *testing.T) {
 		if err := ValidateLabelString(s); err == nil {
 			t.Errorf("ValidateLabelString(%q) expected error, got nil", s)
 		}
-	}
-}
-
-func TestMakeUf2Label(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "_metadata.uf2")
-	lbl := "p=1,b=tfr9,v=911h,mhz=250,id=test1,name=Desk911"
-	MakeUf2Label(lbl, out)
-
-	b, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-	if len(b) != LABEL_BLOCK_SIZE {
-		t.Fatalf("len = %d, want %d", len(b), LABEL_BLOCK_SIZE)
-	}
-	if got := binary.LittleEndian.Uint32(b[12:16]); got != LABEL_TARGET_ADDR {
-		t.Fatalf("targetAddr = 0x%08X, want 0x%08X", got, LABEL_TARGET_ADDR)
-	}
-	if got := binary.LittleEndian.Uint32(b[28:32]); got != RP2350_ARM_FAMILY_ID {
-		t.Fatalf("familyID = 0x%08X, want 0x%08X", got, RP2350_ARM_FAMILY_ID)
-	}
-	payload := string(b[32 : 32+len(lbl)])
-	if payload != lbl {
-		t.Fatalf("payload = %q, want %q", payload, lbl)
-	}
-	if b[32+len(lbl)] != 0 {
-		t.Fatalf("expected NUL padding after payload, got 0x%02X", b[32+len(lbl)])
 	}
 }
