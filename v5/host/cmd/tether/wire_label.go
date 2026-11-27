@@ -266,3 +266,42 @@ func ResolveWireFlag() {
 	log.Printf("wire: %q -> %s (%s)", selector, dev, lbl)
 	*WIRE = dev
 }
+
+// RunJustScan probes all platform candidate serial devices in parallel and
+// prints each attached board's device path and flash label.
+func RunJustScan() {
+	candidates, supported := discoverCandidateWires()
+	if !supported {
+		fmt.Fprintf(os.Stderr, "just-scan: scanning serial devices is not supported on %s\n", runtime.GOOS)
+		os.Exit(1)
+	}
+	if len(candidates) == 0 {
+		os.Exit(1)
+	}
+
+	results := make([]wireProbeEntry, len(candidates))
+	var wg sync.WaitGroup
+	for i, dev := range candidates {
+		wg.Add(1)
+		go func(idx int, d string) {
+			defer wg.Done()
+			lbl, perr := probeWireLabel(d, 1500*time.Millisecond)
+			results[idx] = wireProbeEntry{dev: d, label: lbl, err: perr}
+		}(i, dev)
+	}
+	wg.Wait()
+
+	found := 0
+	for _, r := range results {
+		if r.err == nil && r.label != "" {
+			fmt.Printf("%s  %s\n", r.dev, r.label)
+			found++
+		} else if r.err != nil && isSerialBusy(r.err) {
+			fmt.Fprintf(os.Stderr, "%s  (busy)\n", r.dev)
+		}
+	}
+	if found == 0 {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
