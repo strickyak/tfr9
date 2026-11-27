@@ -803,8 +803,9 @@ const CONTENT = `
         const ctx = canvas.getContext('2d', { alpha: false }); 
         const statusDiv = document.getElementById('status');
         
-        const socket = new WebSocket("ws://" + window.location.host + "/ws");
-        socket.binaryType = "arraybuffer";
+        let socket = null;
+        let reconnectTimer = null;
+        const canAutoReconnect = (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 
         function isValidToken(s) {
             return typeof s === "string" && s !== "." && /^[!-~]+$/.test(s);
@@ -817,35 +818,30 @@ const CONTENT = `
         }
         let sessionTag = "";
         function updateOnlineStatus() {
-            if (socket.readyState === WebSocket.OPEN) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
                 statusDiv.innerText = sessionTag ? ("System Online [" + sessionTag + "]") : "System Online";
                 statusDiv.style.color = "#0f0";
             }
         }
-        fetch("/session", { cache: "no-store" })
-            .then((resp) => resp.ok ? resp.text() : "")
-            .then((txt) => {
-                const parts = txt.trim().split(/\s+/);
-                if (parts.length >= 6) {
-                    document.title = chooseTitle(parts[1], parts[5], parts[4]);
-                    const tags = parts.slice(1, 6).filter(isValidToken);
-                    sessionTag = tags.join(" ");
-                }
-                updateOnlineStatus();
-            })
-            .catch(() => {});
-
-        socket.onopen = () => { 
-            updateOnlineStatus();
-        };
-
-        socket.onclose = () => {
-            statusDiv.innerText = "Connection Lost";
-            statusDiv.style.color = "#f00";
-        };
+        function refreshSession() {
+            fetch("/session", { cache: "no-store" })
+                .then((resp) => resp.ok ? resp.text() : "")
+                .then((txt) => {
+                    const parts = txt.trim().split(/\s+/);
+                    if (parts.length >= 6) {
+                        document.title = chooseTitle(parts[1], parts[5], parts[4]);
+                        const tags = parts.slice(1, 6).filter(isValidToken);
+                        sessionTag = tags.join(" ");
+                    } else {
+                        sessionTag = "";
+                    }
+                    updateOnlineStatus();
+                })
+                .catch(() => {});
+        }
 
         // --- PART 1: INCOMING GRAPHICS (Binary) ---
-        socket.onmessage = (event) => {
+        function handleMessage(event) {
             const buffer = event.data;
             const view = new DataView(buffer);
             let offset = 0;
@@ -926,13 +922,60 @@ const CONTENT = `
                         offset = buffer.byteLength; 
                 }
             }
-        };
+        }
+
+        function scheduleReconnect() {
+            if (!canAutoReconnect || reconnectTimer !== null) return;
+            reconnectTimer = setTimeout(() => {
+                reconnectTimer = null;
+                connectWebSocket();
+            }, 1000);
+        }
+
+        function connectWebSocket() {
+            if (reconnectTimer !== null) {
+                clearTimeout(reconnectTimer);
+                reconnectTimer = null;
+            }
+            const proto = (window.location.protocol === "https:") ? "wss://" : "ws://";
+            const ws = new WebSocket(proto + window.location.host + "/ws");
+            ws.binaryType = "arraybuffer";
+            socket = ws;
+
+            ws.onopen = () => {
+                if (ws !== socket) return;
+                updateOnlineStatus();
+                refreshSession();
+            };
+
+            ws.onmessage = handleMessage;
+
+            ws.onerror = () => {
+                if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                    ws.close();
+                }
+            };
+
+            ws.onclose = () => {
+                if (ws !== socket) return;
+                if (canAutoReconnect) {
+                    statusDiv.innerText = "Connection Lost — Reconnecting...";
+                    statusDiv.style.color = "#f90";
+                    scheduleReconnect();
+                } else {
+                    statusDiv.innerText = "Connection Lost";
+                    statusDiv.style.color = "#f00";
+                }
+            };
+        }
+
+        connectWebSocket();
 
         // --- PART 2: OUTGOING INPUTS (JSON) ---
 
         // 1. Keyboard Events
         window.addEventListener('keydown', (e) => {
-            if (socket.readyState === WebSocket.OPEN) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
                 if (e.ctrlKey && (e.key === 'r' || e.key === 'R' || e.key === 'l' || e.key === 'L' || e.key === 'w' || e.key === 'W')) {
                     return; // Allow standard browser reload/location shortcuts
                 }
@@ -955,7 +998,7 @@ const CONTENT = `
 
         // 2. Mouse Movement
         canvas.addEventListener('mousemove', (e) => {
-            if (socket.readyState === WebSocket.OPEN) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
                 const rect = canvas.getBoundingClientRect();
                 socket.send(JSON.stringify({
                     type: "mousemove",
@@ -967,7 +1010,7 @@ const CONTENT = `
 
         // 3. Mouse Clicks
         canvas.addEventListener('mousedown', (e) => {
-             if (socket.readyState === WebSocket.OPEN) {
+             if (socket && socket.readyState === WebSocket.OPEN) {
                 socket.send(JSON.stringify({
                     type: "mousedown",
                     key: "mouse_left",
@@ -977,7 +1020,7 @@ const CONTENT = `
             }
         });
         canvas.addEventListener('mouseup', (e) => {
-             if (socket.readyState === WebSocket.OPEN) {
+             if (socket && socket.readyState === WebSocket.OPEN) {
                 socket.send(JSON.stringify({
                     type: "mouseup",
                     key: "mouse_left",
