@@ -217,7 +217,7 @@ EOF
   pack_dir coco2-basic "$d"
 fi
 
-# 7. coco3-basic.pak (Centipede 32z Become-CoCo-3)
+# 7. coco3-basic.pak (universal: TFR/911H + Centipede 32z)
 C3_DSK=$(find_first \
   "$V5_ROOT/build/coco3_basic.dsk" \
   "$V5_ROOT/images/coco3_basic.dsk" || true)
@@ -228,13 +228,14 @@ if [ -n "$C3_DSK" ]; then
   cat > "$d/manifest.txt" <<'EOF'
 name = coco3-basic
 version = v5
-description = CoCo 3 Super Extended Color BASIC 2.1 (Become-CoCo-3)
-boards = centipede32z
+description = CoCo 3 Super Extended Color BASIC 2.1 (TFR/911H & Centipede 32z)
+boards = tfr911h, centipede32z
 coco3_display = true
 rw = coco3_basic.dsk
 EOF
   cat > "$d/run.tcl" <<'EOF'
-on coco2 run rsbasic for coco3 with e1 with info with rtc
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+on $host run rsbasic for coco3 with e1 with info with rtc
 set Config(floppy_pc) 1
 set Config(floppy_fd) 0
 set Config(drive0) [which-file /pak/rw/coco3_basic.dsk "$pak_dir/coco3_basic.dsk"]

@@ -630,6 +630,10 @@ func SyncLiveScreenRam(addr uint, size int) {
 			}
 		}
 
+		if isCoco3 {
+			refreshVideoStateFromPico(ch, false)
+		}
+
 		data, err := fetchRamRange(ch, int(addr), size)
 		if err == nil && len(data) == size && the_ram != nil {
 			raw := the_ram.GetTrackRam()

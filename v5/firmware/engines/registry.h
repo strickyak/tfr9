@@ -24,6 +24,7 @@ static const TargetLauncher kLaunchers[] = {
   {"hatvan",    "coco2",       setup_hatvan_coco2},
   {"fuzix",     "multicomp09", setup_multicomp09},
   {"rsbasic",   "coco2",       setup_coco2_basic},
+  {"rsbasic",   "coco3",       setup_coco3_basic},
 };
 
 static inline const TargetLauncher* FindLauncher(const char* run_os, const char* for_hw) {

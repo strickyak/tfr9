@@ -239,6 +239,46 @@ struct HamsterCoco2Policy {
   }
 };
 
+// 6. hamster_coco3: 128 KB CoCo 3 GIME/MMU RAM + SRAM-cached CoCo 3 / Disk 1.1 ROM + PIA/SAM/WD1773.
+//    Serves `rsbasic for coco3` on TFR/911H.
+struct HamsterCoco3Policy {
+  static FORCE_INLINE bool IrqNeeded()  { return coco2_irq_needed() || gime_irq_needed(); }
+  static FORCE_INLINE bool FirqNeeded() { return coco2_firq_needed(); }
+  static FORCE_INLINE uint32_t TranslateAddr(uint addr) {
+    if (unlikely(addr >= 0xFE00u && (g_gime_init0 & 0x08u) != 0)) {
+      return 0x1E000u | (addr & 0x1FFFu);
+    }
+    return task_mmu_base[(addr >> 13) & 7u] | (addr & 0x1FFFu);
+  }
+  static FORCE_INLINE byte Read(uint addr) {
+    if (likely(addr < 0xFF00u)) {
+      uint32_t atrans = TranslateAddr(addr);
+      if (!coco2_sam_ty && 0x18000u <= atrans && atrans < 0x1FE00u) {
+        if ((g_gime_init0 & 0x02u) == 0 && 0x1C000u <= atrans && atrans < 0x1E000u) {
+          return ram[kCoco3Disk11SramBase + (atrans - 0x1C000u)];
+        }
+        return ram[kCoco3RomSramBase + (atrans - 0x18000u)];
+      }
+      return ram[atrans];
+    }
+    IOReader fn = IOReaders[addr & 0xFFu];
+    return fn ? fn(addr) : 0xFFu;
+  }
+  static FORCE_INLINE void Write(uint addr, byte value) {
+    if (likely(addr < 0xFF00u)) {
+      uint32_t atrans = TranslateAddr(addr);
+      ram[atrans] = value;
+      // Mirror CoCo 3 32x16 text writes in Block 8 ($10400..$105FF) to $0400..$05FF when BP=0.
+      if ((g_gime_regs[8] & 0x80u) == 0 && 0x0400u <= addr && addr < 0x0600u && (atrans >> 13) == 8u) {
+        ram[addr] = value;
+      }
+      return;
+    }
+    IOWriter fn = IOWriters[addr & 0xFFu];
+    if (fn) fn(addr, value);
+  }
+};
+
 // ═══════════════════════════════════════════════════════════════════
 // Shared Hamster PIO Bus Loop Template
 // ═══════════════════════════════════════════════════════════════════
@@ -412,8 +452,9 @@ void IN_RAM hamster_gep9_foreground()      { HamsterForegroundLoop<HamsterGep9Po
 void IN_RAM hamster_multicomp_foreground() { HamsterForegroundLoop<HamsterMulticompPolicy>(); }
 void IN_RAM hamster_turbolab_foreground();
 
-// CoCo 2 foreground loop: keeps E/Q running continuously during VFS floppy HALT and pulses NMI for 8 cycles.
-void IN_RAM hamster_coco2_foreground() {
+// CoCo 2 / CoCo 3 foreground loop: keeps E/Q running continuously during VFS floppy HALT and pulses NMI for 8 cycles.
+template <class Policy>
+FORCE_INLINE void HamsterCocoForegroundLoop() {
   volatile sio_hw_t* hw = (volatile sio_hw_t*)sio_hw;
   bool actually_halted = false;
   bool prev_firq_needed = false;
@@ -430,12 +471,12 @@ void IN_RAM hamster_coco2_foreground() {
   }
 
   while (true) {
-    irq_needed = HamsterCoco2Policy::IrqNeeded();
+    irq_needed = Policy::IrqNeeded();
     if (irq_needed != prev_irq_needed) {
       ChangeInterruptPin(irq_needed);
       prev_irq_needed = irq_needed;
     }
-    bool firq_needed = HamsterCoco2Policy::FirqNeeded();
+    bool firq_needed = Policy::FirqNeeded();
     if (firq_needed != prev_firq_needed) {
       ChangeFirqPin(firq_needed);
       prev_firq_needed = firq_needed;
@@ -457,12 +498,12 @@ void IN_RAM hamster_coco2_foreground() {
       const bool reading = 0 != (early_pins & (1 << R_W));
 
       if (likely(reading)) {
-        byte value = HamsterCoco2Policy::Read(addr);
+        byte value = Policy::Read(addr);
         pio_sm_put(pio0, 0, value);
         (void)pio_sm_get_blocking(pio0, 0);
       } else {
         uint late_pins = pio_sm_get_blocking(pio0, 0);
-        HamsterCoco2Policy::Write(addr, (byte)late_pins);
+        Policy::Write(addr, (byte)late_pins);
       }
 
       if (unlikely(nmi_fuse > 0)) {
@@ -473,6 +514,9 @@ void IN_RAM hamster_coco2_foreground() {
     }
   }
 }
+
+void IN_RAM hamster_coco2_foreground() { HamsterCocoForegroundLoop<HamsterCoco2Policy>(); }
+void IN_RAM hamster_coco3_foreground() { HamsterCocoForegroundLoop<HamsterCoco3Policy>(); }
 
 using ForegroundFn = void (*)();
 
@@ -487,6 +531,7 @@ static const HamsterEngineEntry kHamsterEngines[] = {
   {"hamster_gep9",      hamster_gep9_foreground},
   {"hamster_multicomp", hamster_multicomp_foreground},
   {"hamster_coco2",     hamster_coco2_foreground},
+  {"hamster_coco3",     hamster_coco3_foreground},
   {"hamster_turbolab",  hamster_turbolab_foreground},
 };
 

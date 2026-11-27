@@ -460,10 +460,42 @@ void PollTermInput() {
 #include "multicomp09.h"   // Engine multicomp09: Fuzix 6809 support
 #include "disk11_rom.h"   // Disk Extended Color BASIC 1.1 ROM ($C000..$DFFF)
 #include "coco2_rom.h"   // Extended Color BASIC 1.1 + Color BASIC 1.3 ROMs ($8000..$BFFF)
+#include "coco3_rom.h"   // CoCo 3 Super Extended Color BASIC 2.1 ROM (32 KB)
 #include "coco2_mb.h"   // Emulated CoCo 2 PIA0, PIA1, SAM, and SRAM ROM window
-#include "coco2_tfr911h.h"   // Engine hamster_coco2 setup & I/O installers
+#include "coco2_tfr911h.h"   // Engines hamster_coco2 / hamster_coco3 setup & I/O installers
 
 static bool tfr911h_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& resp) {
+  if (req.method == "get-video-state") {
+    resp.status = 0;
+    resp.data.resize(54);
+    uint8_t flags = 0;
+    if (coco3_basic_active) flags |= 0x01u | 0x08u;
+    if (coco2_sam_ty) flags |= 0x02u;
+    if (coco2_sam_p1_offset != 0) flags |= 0x04u;
+    if (coco2_active) flags |= 0x20u;
+    uint16_t sam = coco2_sam_bits;
+    resp.data[0] = (char)flags;
+    resp.data[1] = (char)coco2_pia1_outb();
+    resp.data[2] = (char)coco2_pia1.crb;
+    resp.data[3] = (char)(sam & 0xFFu);
+    resp.data[4] = (char)((sam >> 8) & 0xFFu);
+    resp.data[5] = 0;
+    resp.data[6] = (char)g_gime_init0;
+    resp.data[7] = (char)g_gime_init1;
+    resp.data[8] = (char)g_gime_irqenr;
+    resp.data[9] = (char)g_gime_firqenr;
+    for (int i = 4; i < 16; i++) {
+      resp.data[6 + i] = (char)g_gime_regs[i];
+    }
+    for (int s = 0; s < 8; s++) {
+      resp.data[22 + s] = (char)deep65280_mmu[0][s];
+      resp.data[30 + s] = (char)deep65280_mmu[1][s];
+    }
+    for (int i = 0; i < 16; i++) {
+      resp.data[38 + i] = (char)g_gime_palette[i];
+    }
+    return true;
+  }
   if (req.method == "get-coco2-video") {
     if (!coco2_active || g_timer_60hz_fn != coco2_60hz_tick) {
       resp.status = -1;

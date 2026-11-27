@@ -1504,6 +1504,54 @@ func SyncBoardLabelFromPico(ch chan []byte, timeout time.Duration) {
 	}
 }
 
+// refreshVideoStateFromPico queries get-video-state via PicoRPC and updates
+// SamBits + CoCo 3 GIME/MMU/Palette/PIA1 state in the_ram.
+func refreshVideoStateFromPico(ch chan []byte, verbose bool) bool {
+	vsResp, vsErr := PicoRpcCall(ch, "get-video-state", nil, 1500*time.Millisecond)
+	if vsErr != nil || vsResp.Status != 0 || len(vsResp.Data) < 54 {
+		return false
+	}
+	flags := vsResp.Data[0]
+	p1b := vsResp.Data[1]
+	crb := vsResp.Data[2]
+	sam := uint(vsResp.Data[3]) | (uint(vsResp.Data[4]) << 8)
+	SamBits = sam
+
+	if (flags&0x09) != 0 {
+		if _, isCoco3 := the_ram.(*Coco3Ram); !isCoco3 {
+			the_ram = new(Coco3Ram)
+		}
+	}
+
+	if c3, ok := the_ram.(*Coco3Ram); ok {
+		c3.gimeRomMode = (flags & 0x01) != 0
+		c3.mmu256K = (flags&0x10) != 0 && (flags&0x01) == 0
+		c3.pia1Crb = crb
+		c3.pia1CrbValid = true
+		io := c3.IoPhys()
+		c3.trackRam[io+0x22] = p1b
+		c3.trackRam[io+0x23] = crb
+		if (flags & 0x09) != 0 {
+			copy(c3.trackRam[io+0x90:io+0xA0], vsResp.Data[6:22])
+			copy(c3.trackRam[io+0xA0:io+0xB0], vsResp.Data[22:38])
+			copy(c3.trackRam[io+0xB0:io+0xC0], vsResp.Data[38:54])
+		}
+		if verbose {
+			log.Printf("SyncInitialRamFromPico: video-state flags=$%02x SAM=$%04x P1B=$%02x INIT0=$%02x VMODE=$%02x VRES=$%02x VOFF=$%02x%02x",
+				flags, sam, p1b, c3.trackRam[io+0x90], c3.trackRam[io+0x98], c3.trackRam[io+0x99], c3.trackRam[io+0x9D], c3.trackRam[io+0x9E])
+		}
+	} else if c1, ok := the_ram.(*Coco1Ram); ok {
+		c1.pia1Crb = crb
+		c1.pia1CrbValid = true
+		c1.trackRam[0xFF22] = p1b
+		c1.trackRam[0xFF23] = crb
+		if verbose {
+			log.Printf("SyncInitialRamFromPico: video-state flags=$%02x SAM=$%04x P1B=$%02x", flags, sam, p1b)
+		}
+	}
+	return true
+}
+
 func SyncInitialRamFromPico(ch chan []byte) {
 	if the_ram == nil || ch == nil || strings.HasPrefix(*WIRE, "exec:") {
 		return
@@ -1517,43 +1565,7 @@ func SyncInitialRamFromPico(ch chan []byte) {
 
 	// Query live GIME/MMU/Palette/SAM/PIA1 state first so CoCo 3 MMU mappings and video registers
 	// are known even when tether attaches after CoCo 3 BASIC has already cold-booted.
-	vsResp, vsErr := PicoRpcCall(ch, "get-video-state", nil, 1500*time.Millisecond)
-	if vsErr == nil && vsResp.Status == 0 && len(vsResp.Data) >= 54 {
-		flags := vsResp.Data[0]
-		p1b := vsResp.Data[1]
-		crb := vsResp.Data[2]
-		sam := uint(vsResp.Data[3]) | (uint(vsResp.Data[4]) << 8)
-		SamBits = sam
-
-		if (flags&0x09) != 0 {
-			if _, isCoco3 := the_ram.(*Coco3Ram); !isCoco3 {
-				the_ram = new(Coco3Ram)
-			}
-		}
-
-		if c3, ok := the_ram.(*Coco3Ram); ok {
-			c3.gimeRomMode = (flags & 0x01) != 0
-			c3.mmu256K = (flags&0x10) != 0 && (flags&0x01) == 0
-			c3.pia1Crb = crb
-			c3.pia1CrbValid = true
-			io := c3.IoPhys()
-			c3.trackRam[io+0x22] = p1b
-			c3.trackRam[io+0x23] = crb
-			if (flags & 0x09) != 0 {
-				copy(c3.trackRam[io+0x90:io+0xA0], vsResp.Data[6:22])
-				copy(c3.trackRam[io+0xA0:io+0xB0], vsResp.Data[22:38])
-				copy(c3.trackRam[io+0xB0:io+0xC0], vsResp.Data[38:54])
-			}
-			log.Printf("SyncInitialRamFromPico: video-state flags=$%02x SAM=$%04x P1B=$%02x INIT0=$%02x VMODE=$%02x VRES=$%02x VOFF=$%02x%02x",
-				flags, sam, p1b, c3.trackRam[io+0x90], c3.trackRam[io+0x98], c3.trackRam[io+0x99], c3.trackRam[io+0x9D], c3.trackRam[io+0x9E])
-		} else if c1, ok := the_ram.(*Coco1Ram); ok {
-			c1.pia1Crb = crb
-			c1.pia1CrbValid = true
-			c1.trackRam[0xFF22] = p1b
-			c1.trackRam[0xFF23] = crb
-			log.Printf("SyncInitialRamFromPico: video-state flags=$%02x SAM=$%04x P1B=$%02x", flags, sam, p1b)
-		}
-	}
+	refreshVideoStateFromPico(ch, true)
 
 	if c3, ok := the_ram.(*Coco3Ram); ok && !c3.mmu256K && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
 		// Sync all 128 KB of CoCo 3 physical RAM ($00000..$1FEFF: Blocks 0..15 incl. HSCREEN at $00000,
