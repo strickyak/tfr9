@@ -245,7 +245,7 @@ constexpr byte kOpFuji = 0xE2;
 constexpr byte kFujiGetResponse = 0x01, kFujiGetError = 0x02;
 constexpr byte kFujiGetAdapterConfig = 0xE8;
 constexpr byte kFujiReadDeviceSlots = 0xF2, kFujiReadHostSlots = 0xF4;
-constexpr byte kFujiMountImage = 0xF8, kFujiMountHost = 0xF9, kFujiGetWifiStatus = 0xFA;
+constexpr byte kFujiMountImage = 0xF8, kFujiMountHost = 0xF9, kFujiGetWifiStatus = 0xFA, kFujiSetSsid = 0xFB;
 constexpr byte kFujiOk = 0x01;
 constexpr uint kDeviceSlotSize = 38;
 constexpr uint kDeviceSlots = 4;
@@ -666,6 +666,7 @@ inline int fujinet_cmd(ClientData, Tcl_Interp* interp, int argc, char* argv[]) {
         "fujinet pins             probe hat GPIO electrical states (HIGH/LOW/FLOAT/TOGGLE)\n"
         "fujinet scan             sweep pin pairs, polarities (normal/dragon/invert) & bauds\n"
         "fujinet status           show FujiNet version, WiFi, IP, host slots & device slots\n"
+        "fujinet wifi <ssid> ?password?  configure FujiNet WiFi SSID & password\n"
         "fujinet config ?baud? ?normal|dragon|invert|rx_invert? ?tx rx?  show/set UART0\n"
         "fujinet mount ?1..4?     mount FujiNet device slot N (default 1)\n"
         "fujinet raw <hex> ?want? ?ms?  send hex bytes and return hex reply\n"
@@ -868,6 +869,27 @@ inline int fujinet_cmd(ClientData, Tcl_Interp* interp, int argc, char* argv[]) {
       Tcl_SetResult(interp, (char*)"mode must be 0, 1, or z", TCL_STATIC);
       return TCL_ERROR;
     }
+    Tcl_SetResult(interp, result, TCL_STATIC);
+    return TCL_OK;
+  }
+  if (argc > 1 && !strcmp(argv[1], "wifi")) {
+    if (argc < 3 || argc > 4) {
+      Tcl_SetResult(interp, (char*)"usage: fujinet wifi <ssid> ?password?", TCL_STATIC);
+      return TCL_ERROR;
+    }
+    byte req[2 + 33 + 64];
+    memset(req, 0, sizeof req);
+    req[0] = becker::kOpFuji;
+    req[1] = becker::kFujiSetSsid;
+    strncpy((char*)(req + 2), argv[2], 32);
+    if (argc == 4) {
+      strncpy((char*)(req + 2 + 33), argv[3], 63);
+    }
+    if (!becker::FujiCmd(req, sizeof req, 15000)) {
+      Tcl_SetResult(interp, (char*)"FujiNet rejected SET_SSID (or timed out)", TCL_STATIC);
+      return TCL_ERROR;
+    }
+    snprintf(result, sizeof result, "FujiNet WiFi configured for SSID \"%s\" (run 'fujinet status' to check IP)", argv[2]);
     Tcl_SetResult(interp, result, TCL_STATIC);
     return TCL_OK;
   }
