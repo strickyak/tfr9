@@ -32,7 +32,7 @@ var EXIT = flag.Bool("exit", false, "immediately exit(0) without doing anything"
 var OMIT_STDERR = flag.Bool("omit_stderr", false, "send stderr to nowhere")
 var NO_KEYBOARD = flag.Bool("n", false, "disable keyboard input")
 var CURLY_DEC = flag.Bool("curly_dec", false, "Show nonprintable 7-bit output codes with curly decimal numbers")
-var WIRE = flag.String("wire", "/dev/ttyACM0", "serial device connected by USB to Pi Pico")
+var WIRE = flag.String("wire", "/dev/ttyACM0", "serial device, transport URI (exec:/tcp:///unix://), or board label selector (e.g. id=yksi, b=tfr9,v=911h)")
 var BAUD = flag.Uint("baud", 115200, "serial device baud rate")
 var NONEXCLUSIVE = flag.Bool("nonexclusive", false, "do not set TIOCEXCL exclusive lock when opening serial device")
 var DISKS = flag.String("disks", "", "Comma-separated filepaths to disk files, in order of drive number")
@@ -408,6 +408,14 @@ func main() {
 		RunJustListSessions()
 		return
 	}
+	if *JUST_LABEL_DATA != "" {
+		MakeUf2Label(*JUST_LABEL_DATA, *JUST_LABEL_FILENAME)
+		return
+	}
+
+	// Resolve --wire=<label selector> (e.g. --wire=id=yksi, --wire=b=tfr9,v=911h)
+	// before any board-contacting command runs.
+	ResolveWireFlag()
 
 	if *JUST_UPLOAD != "" {
 		tmp, err := os.MkdirTemp("", "just-upload-*")
