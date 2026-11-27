@@ -351,6 +351,47 @@ func RunJustAction(method string) {
 
 // RunJustRestart opens the USB serial with retries, sends a PicoRPC
 // restart request with the boot_mode payload, prints the result, and optionally exits.
+// pinWireToById upgrades a volatile Linux path like /dev/ttyACM0 to its stable
+// /dev/serial/by-id/... symlink before rebooting, so waitForDeviceReplaced and
+// reconnect always follow the exact same physical board when multiple boards are attached.
+func pinWireToById() {
+	if WIRE == nil || strings.HasPrefix(*WIRE, "/dev/serial/by-id/") {
+		return
+	}
+	targetReal, err := filepath.EvalSymlinks(*WIRE)
+	if err != nil {
+		return
+	}
+	links, err := filepath.Glob("/dev/serial/by-id/*")
+	if err != nil {
+		return
+	}
+	for _, link := range links {
+		if r, err := filepath.EvalSymlinks(link); err == nil && r == targetReal {
+			*WIRE = link
+			return
+		}
+	}
+}
+
+func reconnectWireAfterReboot(label string, disconnect func()) {
+	pinWireToById()
+	orig, _ := os.Stat(*WIRE)
+	disconnect()
+	// The board resets 100 ms after its reply. Often the host re-enumerates it (the device node is replaced);
+	// sometimes the reset is so quick the host never notices. Either way the port must be closed (done above,
+	// and Close() is now interruptible) and reopened, which raises DTR for the new firmware.
+	time.Sleep(500 * time.Millisecond)
+	if !waitForDeviceReplaced(*WIRE, orig, 8*time.Second) {
+		log.Printf("%s: the device node did not change within 8 s (fast reset?); reopening anyway", label)
+	}
+	if _, err := os.Stat(*WIRE); err != nil && !strings.HasPrefix(*WIRE, "/dev/serial/by-id/") {
+		if matches, _ := filepath.Glob("/dev/ttyACM*"); len(matches) == 1 {
+			*WIRE = matches[0]
+		}
+	}
+}
+
 func RunJustRestart(bootMode uint32, shouldExit bool) {
 	label := "just-restart"
 	ch, disconnect := justConnect(label)
@@ -376,24 +417,7 @@ func RunJustRestart(bootMode uint32, shouldExit bool) {
 		fmt.Fprintf(os.Stderr, "%s: FAIL: status=%d %s\n", label, resp.Status, resp.Message)
 		if shouldExit { os.Exit(1) } else { return }
 	}
-	// Close the serial port so Linux can cleanly re-enumerate
-	// /dev/ttyACM0 if the Pico reboots.
-	orig, _ := os.Stat(*WIRE)
-	disconnect()
-	// The board resets 100 ms after its reply.  Often the host re-enumerates it (the device node is replaced);
-	// sometimes the reset is so quick the host never notices.  Either way the port must be closed (done above,
-	// and Close() is now interruptible) and reopened, which raises DTR for the new firmware.  Wait for the
-	// node to be replaced, but not forever, and never less than 2 s.
-	time.Sleep(500 * time.Millisecond)
-	if !waitForDeviceReplaced(*WIRE, orig, 8*time.Second) {
-		log.Printf("%s: the device node did not change within 8 s (fast reset?); reopening anyway", label)
-	}
-	if strings.HasPrefix(*WIRE, "/dev/serial/by-id/") {
-		// A by-id name follows the board through re-enumeration: keep it, never guess another device.
-	} else if matches, _ := filepath.Glob("/dev/ttyACM*"); len(matches) > 0 {
-		// Legacy guess ("the last /dev/ttyACM*") -- wrong when more than one board is attached.
-		*WIRE = matches[len(matches)-1]
-	}
+	reconnectWireAfterReboot(label, disconnect)
 	fmt.Printf("%s: OK\n", label)
 	if shouldExit {
 		os.Exit(0)
@@ -440,17 +464,7 @@ func RunBootPak(vfsPakPath string, argv []string, flags int, shouldExit bool) {
 		return
 	}
 
-	orig, _ := os.Stat(*WIRE)
-	disconnect()
-	time.Sleep(500 * time.Millisecond)
-	if !waitForDeviceReplaced(*WIRE, orig, 8*time.Second) {
-		log.Printf("%s: the device node did not change within 8 s (fast reset?); reopening anyway", label)
-	}
-	if strings.HasPrefix(*WIRE, "/dev/serial/by-id/") {
-		// Keep stable by-id path.
-	} else if matches, _ := filepath.Glob("/dev/ttyACM*"); len(matches) > 0 {
-		*WIRE = matches[len(matches)-1]
-	}
+	reconnectWireAfterReboot(label, disconnect)
 	fmt.Printf("%s: OK (%s)\n", label, vfsPakPath)
 	if shouldExit {
 		os.Exit(0)
