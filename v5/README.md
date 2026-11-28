@@ -27,6 +27,7 @@ A packaged release (`tfr9-release-YYYY-MM-DD-HHMM.zip`) is self-contained and re
 tfr9-release-YYYY-MM-DD-HHMM/
   README.md                    # quick-start release notes
   jamesbrown-fujinet-guide.md  # FujiNet networking & apps guide
+  jamesbrown-manual.pdf        # JamesBrown user manual
   io-map.md                    # generated $FFxx hardware I/O map
   tether.sh                    # self-contained POSIX launcher
   *.pak                        # software packs (stored ZIPs; unzip to inspect images)

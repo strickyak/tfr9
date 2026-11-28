@@ -3,7 +3,7 @@
 #
 # Layout:
 #   tfr9-release/
-#     README.md, jamesbrown-fujinet-guide.md, io-map.md
+#     README.md, jamesbrown-fujinet-guide.md, jamesbrown-manual.pdf, io-map.md
 #     tether.sh          (self-contained POSIX launcher; no scripts/ dir needed)
 #     *.pak              (stored-ZIP software packs; unzip any .pak for raw images)
 #     bin/
@@ -49,6 +49,7 @@ need_file() {
 
 need_file "$V5/doc/release-tfr911h-README.md" "release README"
 need_file "$V5/doc/jamesbrown-fujinet-guide.md" "jamesbrown FujiNet guide"
+need_file "$V5/doc/jamesbrown-manual.pdf" "jamesbrown manual PDF"
 need_file "$V5_BUILD/generated/io-map.md" "run: make gen-ports"
 need_file "$V5_BUILD/tfr911h.uf2" "run: make tfr911h"
 need_file "$V5_BUILD/centipede32z.uf2" "run: make centipede32z"
@@ -83,8 +84,9 @@ mkdir -p "$REL/bin" "$REL/contrib/fujinet"
 # Documentation
 cp "$V5/doc/release-tfr911h-README.md" "$REL/README.md"
 cp "$V5/doc/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-fujinet-guide.md"
+cp "$V5/doc/jamesbrown-manual.pdf" "$REL/jamesbrown-manual.pdf"
 cp "$V5_BUILD/generated/io-map.md" "$REL/io-map.md"
-chmod 0644 "$REL/README.md" "$REL/jamesbrown-fujinet-guide.md" "$REL/io-map.md"
+chmod 0644 "$REL/README.md" "$REL/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-manual.pdf" "$REL/io-map.md"
 
 # Self-contained top-level launcher (no scripts/ directory needed)
 cp "$V5/tether.sh" "$REL/tether.sh"
