@@ -309,6 +309,86 @@ EOF
   pack_dir coco2-nitros9-l1 "$d"
 fi
 
+# 8b. coco3-nitros9-l2.pak (universal: TFR/911H + Centipede 32z CoCo 3 floppy boot with autotype DOS)
+L2_COCO3=$(find_first \
+  "${V5_IMG_COCO3_L2_FLOPPY:-}" \
+  "${V5_DSK_COCO3_L2:-}" \
+  "$V5_ROOT/images/l2_coco3.dsk" \
+  "$SHELF/nitros9/recipes/coco3/floppy/l2_coco3.dsk" || true)
+if [ -n "$L2_COCO3" ]; then
+  d="$STAGE_ROOT/coco3-nitros9-l2"
+  mkdir -p "$d"
+  cp "$L2_COCO3" "$d/l2_coco3.dsk"
+  # Patch Track 34 REL (`stb >$FFD9` -> `stb >$FFD8`) and recompute REL's OS-9 24-bit CRC so
+  # Centipede 32z on a real CoCo 2 stays at 0.895 MHz (harmless on TFR/911H, which runs full speed).
+  python3 - "$d/l2_coco3.dsk" <<'PY'
+import sys
+p = sys.argv[1]
+buf = bytearray(open(p, "rb").read())
+trk34_off = (34 * 2) * 18 * 256
+if len(buf) >= trk34_off + 18 * 256 and buf[trk34_off:trk34_off+2] == b"OS" and buf[trk34_off+6:trk34_off+8] == b"\x87\xcd":
+    mod_off = trk34_off + 6
+    mod_sz = (buf[mod_off + 2] << 8) | buf[mod_off + 3]
+    rel = buf[mod_off:mod_off + mod_sz]
+    idx = rel.find(b"\xf7\xff\xd9")
+    if idx >= 0:
+        rel[idx + 2] = 0xD8
+        # Recompute OS-9 24-bit CRC (poly 0x800063, init 0xFFFFFF, inverted output)
+        crc = 0xFFFFFF
+        for b in rel[:-3]:
+            crc ^= b << 16
+            for _ in range(8):
+                crc <<= 1
+                if crc & 0x1000000:
+                    crc ^= 0x1800063
+        crc ^= 0xFFFFFF
+        rel[-3] = (crc >> 16) & 0xFF
+        rel[-2] = (crc >> 8) & 0xFF
+        rel[-1] = crc & 0xFF
+        buf[mod_off:mod_off + mod_sz] = rel
+        open(p, "wb").write(buf)
+PY
+  # Ensure 6809 Basic09 and RunB are present in CMDS/ (runs on both Centipede 32z 6809E and TFR/911H 6309).
+  if command -v os9 >/dev/null 2>&1; then
+    L2_BASIC09=$(find_first \
+      "$V5_ROOT/os/nitros9/cmds/basic09" \
+      "$SHELF/nitros9-languages/basic09/basic09_6809" || true)
+    L2_RUNB=$(find_first \
+      "$V5_ROOT/os/nitros9/cmds/runb" \
+      "$SHELF/@nitros9~modoc/level1/coco1/cmds/runb" \
+      "$SHELF/nitros9-languages/basic09/runb_6809" || true)
+    if [ -n "$L2_BASIC09" ] && ! os9 attr "$d/l2_coco3.dsk,CMDS/basic09" >/dev/null 2>&1; then
+      os9 copy -r "$L2_BASIC09" "$d/l2_coco3.dsk,CMDS/basic09"
+      os9 attr -q -r -e -pr -pe -nw -npw -ns "$d/l2_coco3.dsk,CMDS/basic09"
+    fi
+    if [ -n "$L2_RUNB" ] && ! os9 attr "$d/l2_coco3.dsk,CMDS/runb" >/dev/null 2>&1; then
+      os9 copy -r "$L2_RUNB" "$d/l2_coco3.dsk,CMDS/runb"
+      os9 attr -q -r -e -pr -pe -nw -npw -ns "$d/l2_coco3.dsk,CMDS/runb"
+    fi
+  fi
+  cat > "$d/manifest.txt" <<'EOF'
+name = coco3-nitros9-l2
+version = v5
+description = NitrOS-9 Level 2 (CoCo 3) via Super Extended BASIC 2.1 floppy boot (auto-types DOS)
+boards = tfr911h, centipede32z
+coco3_display = true
+rw = l2_coco3.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+foreach arg $argv {
+  if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+}
+on $host run rsbasic for coco3 with e1 with info with rtc
+set Config(floppy_pc) 1
+set Config(floppy_fd) 0
+set Config(drive0) [which-file /pak/rw/l2_coco3.dsk "$pak_dir/l2_coco3.dsk"]
+autotype -delay 2500 "DOS\r"
+bye
+EOF
+  pack_dir coco3-nitros9-l2 "$d"
+fi
+
 # 9. gep9-hatvan.pak (TFR/911H)
 HV_KERN=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/kernel_6809.decb" "${V5_IMG_HATVAN_KERNEL:-}" || true)
 HV_RBF=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/rbf_6809.decb" "${V5_IMG_HATVAN_RBF:-}" || true)
