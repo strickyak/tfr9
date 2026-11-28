@@ -185,33 +185,30 @@ tether -pak paks/jamesbrown.pak -- coco2 ram=512k
 1. `tether` opens `paks/jamesbrown.pak` (either a `.pak` archive or an unpacked directory) directly on the host **without copying 10 MB disk images into `/tmp/pc`**, and exposes it to the firmware's VFS under a dedicated read-only root **`/pak`** (e.g. `/pak/jamesbrown.pak`), while `/pc` remains available for the user's normal `-pc` directory.
 2. `tether` reads optional `manifest.txt` from the `.pak` to pick the matching board (`b=tfr9` vs `b=centipede`) if `-wire` was not specified, and applies host defaults (`-pass_ctrl_c`, `-level`, `-coco3`).
 3. `tether` sends a new PicoRPC **`boot-pak`** (payload: `flags`, `pak_path`, `argv[]`) which populates `BootRequest` and calls `rp2350_reset_standard()`.
-4. After USB re-enumeration (~2 s), firmware runs `boot /pak/jamesbrown.pak coco2 ram=512k`, sourcing `/pak/jamesbrown.pak!/run.tcl` with `pak_filepath`, `pak_dir`, and `argv` set!
+4. After USB re-enumeration (~2 s), firmware runs `launch /pak/jamesbrown.pak coco2 ram=512k`, sourcing `/pak/jamesbrown.pak!/run.tcl` with `pak_filepath`, `pak_dir`, and `argv` set!
 
-### 4.3 Interactive Tcl `boot` Command & `/rc/modeN.tcl` Integration
+### 4.3 Interactive Tcl `launch` Command & `/rc/modeN.tcl` Integration
 - From `TCL>`, a user (or any `/rc/modeN.tcl` script) can run:
   ```tcl
-  boot jamesbrown coco2
-  boot /lfs/paks/coco3-basic.pak startup.bas=HSCREEN2.BAS
+  launch jamesbrown.pak coco2
+  launch /coco3-basic.pak startup.bas=HSCREEN2.BAS
   ```
-- **Search order** when `<name>` does not start with `/`:
-  1. `/pak/<name>.pak` (and `/pak/<name>`) if `/pak` is mounted
-  2. `/lfs/paks/<name>.pak` (and `/lfs/paks/<name>`)
-  3. `/pc/paks/<name>.pak`, then `/pc/<name>.pak`
+- Relative paths (no leading `/`) are resolved directly against the current working directory (`pwd`, which defaults to `/`) via `vfs_normalize_path` — there is no implicit search path.
 - **Standalone Centipede 32z cold boot (numeric `boot_mode` + `/rc/modeN.tcl` kept):**
   - Holding down a key while booting the CoCo continues to select numeric `boot_mode` and run `/rc/modeN.tcl` (and `27` / `BREAK` continues to enter `TCL>`).
-  - Any `/rc/modeN.tcl` script can directly invoke `boot <pak> ?argv?` — either unconditionally or as the action of an interactive Tcl `menu`:
+  - Any `/rc/modeN.tcl` script can directly invoke `launch <pak> ?argv?` — either unconditionally or as the action of an interactive Tcl `menu`:
     ```tcl
     # Example /rc/mode1.tcl: direct .pak launch
-    boot /lfs/paks/coco3-basic.pak
+    launch /coco3-basic.pak
 
     # Example /rc/mode2.tcl: Tcl menu launching .pak files with argv
     set choice [menu choose "Select Pack" {
-      {"CoCo 2 BASIC"        "/lfs/paks/coco2-basic.pak"}
-      {"CoCo 3 BASIC (512K)" "/lfs/paks/coco3-basic.pak ram=512k"}
-      {"JamesBrown NitrOS-9" "/lfs/paks/jamesbrown.pak coco2"}
+      {"CoCo 2 BASIC"        "/coco2-basic.pak"}
+      {"CoCo 3 BASIC (512K)" "/coco3-basic.pak ram=512k"}
+      {"JamesBrown NitrOS-9" "/jamesbrown.pak coco2"}
     }]
     if {$choice ne ""} {
-      eval [concat [list boot] $choice]
+      eval [concat [list launch] $choice]
     }
     ```
   - `restart <N>` (numeric `boot_mode`) remains permanently supported alongside `boot <pak> ?argv?` and `tether -pak`.

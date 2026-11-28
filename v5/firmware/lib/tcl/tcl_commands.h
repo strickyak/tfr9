@@ -1181,44 +1181,21 @@ int sleep_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[])
   return TCL_OK;
 }
 
-// Resolve a .pak path or bare name (doc/pak-design.md §4.3).
+// Resolve a .pak file or unpacked directory relative to CWD (or absolute path).
 static bool resolve_pak_path(const char* name, std::string* out_filepath, std::string* out_dir) {
-  auto try_candidate = [&](const std::string& cand) -> bool {
-    struct vfs_info st;
-    if (vfs_stat(cand, &st) != 0) return false;
-    std::string dir = (st.type == LFS_TYPE_DIR) ? cand : (cand + "!");
-    struct vfs_info run_st;
-    if (vfs_stat(dir + "/run.tcl", &run_st) != 0) return false;
-    *out_filepath = cand;
-    *out_dir = dir;
-    return true;
-  };
-
   if (!name || !name[0]) return false;
-  if (name[0] == '/') {
-    return try_candidate(name);
-  }
-
-  std::string base(name);
-  bool has_ext = (base.size() > 4 && base.compare(base.size() - 4, 4, ".pak") == 0);
-  if (usb_tether_ok()) {
-    if (!has_ext && try_candidate("/pak/" + base + ".pak")) return true;
-    if (try_candidate("/pak/" + base)) return true;
-  }
-  if (!has_ext && try_candidate("/" + base + ".pak")) return true;
-  if (try_candidate("/" + base)) return true;
-  if (!has_ext && try_candidate("/lfs/paks/" + base + ".pak")) return true;
-  if (try_candidate("/lfs/paks/" + base)) return true;
-  if (usb_tether_ok()) {
-    if (!has_ext && try_candidate("/pc/paks/" + base + ".pak")) return true;
-    if (try_candidate("/pc/paks/" + base)) return true;
-    if (!has_ext && try_candidate("/pc/" + base + ".pak")) return true;
-    if (try_candidate("/pc/" + base)) return true;
-  }
-  return false;
+  std::string cand = vfs_normalize_path(name);
+  struct vfs_info st;
+  if (vfs_stat(cand, &st) != 0) return false;
+  std::string dir = (st.type == LFS_TYPE_DIR) ? cand : (cand + "!");
+  struct vfs_info run_st;
+  if (vfs_stat(dir + "/run.tcl", &run_st) != 0) return false;
+  *out_filepath = cand;
+  *out_dir = dir;
+  return true;
 }
 
-int boot_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) {
+int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) {
   if (argc < 2) {
     Tcl_AppendResult(interp, "wrong # args: should be \"", argv[0],
                      " pak ?arg ...?\"", (char*)NULL);
@@ -1315,7 +1292,7 @@ int autotype_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv
 
 inline int boot_pak_from_request(Tcl_Interp* interp, const BootRequest& req) {
   std::vector<std::string> args;
-  args.push_back("boot");
+  args.push_back("launch");
   args.push_back(req.pak_path);
   uint16_t pos = 0;
   while (pos < req.argv_len) {
@@ -1329,7 +1306,7 @@ inline int boot_pak_from_request(Tcl_Interp* interp, const BootRequest& req) {
   std::vector<char*> c_argv;
   c_argv.reserve(args.size());
   for (auto& s : args) c_argv.push_back(const_cast<char*>(s.c_str()));
-  return boot_cmd(NULL, interp, (int)c_argv.size(), c_argv.data());
+  return launch_cmd(NULL, interp, (int)c_argv.size(), c_argv.data());
 }
 
 void register_tcl_commands(Tcl_Interp* interp) {
@@ -1378,8 +1355,7 @@ void register_tcl_commands(Tcl_Interp* interp) {
   Tcl_CreateCommand(interp, (char*)"centipede", centipede_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"bye", bye_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"sleep", sleep_cmd, NULL, NULL);
-  Tcl_CreateCommand(interp, (char*)"boot", boot_cmd, NULL, NULL);
-  Tcl_CreateCommand(interp, (char*)"launch", boot_cmd, NULL, NULL);
+  Tcl_CreateCommand(interp, (char*)"launch", launch_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"autotype", autotype_cmd, NULL, NULL);
 
   // Global board identifier for .pak run.tcl and /rc/modeN.tcl scripts

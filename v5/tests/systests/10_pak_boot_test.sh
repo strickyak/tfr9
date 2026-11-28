@@ -37,9 +37,9 @@ run_tether --just-restart=27
 assert_exit_code 0 "$TETHER_EXIT" "Tether --just-restart=27 exited 0"
 assert_contains "$TETHER_STDOUT" "just-restart: OK" "Pico acknowledged numeric restart RPC"
 
-log_test "Test 3: Interactive Tcl 'boot' command works from TCL> REPL (and /rc/modeN.tcl)"
-run_tether -pc="$TMP_PAK_DIR" --just-inject='boot /pc/probe.pak hello world'
-assert_exit_code 0 "$TETHER_EXIT" "Tcl boot command exited 0"
-assert_contains "$TETHER_STDOUT" "argc=2 argv=hello world" "Interactive boot passed argv to run.tcl"
+log_test "Test 3: Interactive Tcl 'launch' command works from TCL> REPL (and /rc/modeN.tcl)"
+run_tether -pc="$TMP_PAK_DIR" --just-inject='launch /pc/probe.pak hello world'
+assert_exit_code 0 "$TETHER_EXIT" "Tcl launch command exited 0"
+assert_contains "$TETHER_STDOUT" "argc=2 argv=hello world" "Interactive launch passed argv to run.tcl"
 
 print_summary "Suite 10: .pak Archive Boot"
