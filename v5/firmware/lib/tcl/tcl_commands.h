@@ -1205,6 +1205,8 @@ static bool resolve_pak_path(const char* name, std::string* out_filepath, std::s
     if (!has_ext && try_candidate("/pak/" + base + ".pak")) return true;
     if (try_candidate("/pak/" + base)) return true;
   }
+  if (!has_ext && try_candidate("/" + base + ".pak")) return true;
+  if (try_candidate("/" + base)) return true;
   if (!has_ext && try_candidate("/lfs/paks/" + base + ".pak")) return true;
   if (try_candidate("/lfs/paks/" + base)) return true;
   if (usb_tether_ok()) {
@@ -1225,7 +1227,7 @@ int boot_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
 
   std::string pak_filepath, pak_dir;
   if (!resolve_pak_path(argv[1], &pak_filepath, &pak_dir)) {
-    Tcl_AppendResult(interp, "boot: cannot find pak \"", argv[1],
+    Tcl_AppendResult(interp, argv[0], ": cannot find pak \"", argv[1],
                      "\" (or missing run.tcl)", (char*)NULL);
     return TCL_ERROR;
   }
@@ -1377,6 +1379,7 @@ void register_tcl_commands(Tcl_Interp* interp) {
   Tcl_CreateCommand(interp, (char*)"bye", bye_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"sleep", sleep_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"boot", boot_cmd, NULL, NULL);
+  Tcl_CreateCommand(interp, (char*)"launch", boot_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"autotype", autotype_cmd, NULL, NULL);
 
   // Global board identifier for .pak run.tcl and /rc/modeN.tcl scripts
