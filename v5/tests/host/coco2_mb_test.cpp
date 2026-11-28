@@ -57,7 +57,7 @@ static void TestSamMemoryAndVectors() {
   coco2_sam_writer(0xFFD4, 0);
   CHECK(coco2_sam_p1_offset == 0u && coco2_mem_read(0x0400) == 0x60, "FFD4 clears P1=0");
 
-  // 3. Set TY=1 ($FFDF = bit 15 odd): full 64K all-RAM mode (even if P1=1), $FFF0..$FFFF aliases to ram[$BFF0..$BFFF]
+  // 3. Set TY=1 ($FFDF = bit 15 odd): full 64K all-RAM mode (even if P1=1), while $FFF0..$FFFF stays in Color BASIC ROM
   coco2_sam_writer(0xFFD5, 0);  // P1=1 should be ignored when TY=1
   coco2_sam_writer(0xFFDF, 0);  // TY=1
   CHECK(coco2_sam_ty, "FFDF sets TY=1");
@@ -68,8 +68,8 @@ static void TestSamMemoryAndVectors() {
   CHECK(ram[kCoco2RomSramBase + 0x0000] == 'E', "TY=1 RAM writes do not corrupt cached ROM");
   coco2_vector_writer(0xFFFE, 0x12);
   coco2_vector_writer(0xFFFF, 0x34);
-  CHECK(ram[0xBFFE] == 0x12 && ram[0xBFFF] == 0x34, "TY=1 vector writes alias to ram[$BFFE/$BFFF]");
-  CHECK(coco2_vector_reader(0xFFFE) == 0x12 && coco2_vector_reader(0xFFFF) == 0x34, "TY=1 vector reads alias to RAM");
+  CHECK(ram[0xBFFE] == 0 && ram[0xBFFF] == 0, "TY=1 vector writes do not clobber ram[$BFFE/$BFFF]");
+  CHECK(coco2_vector_reader(0xFFFE) == 0xA0 && coco2_vector_reader(0xFFFF) == 0x27, "TY=1 vector reads stay in Color BASIC ROM");
 
   // Clear TY=0 ($FFDE): ROM reappears immediately!
   coco2_sam_writer(0xFFD4, 0);

@@ -257,10 +257,13 @@ EOF
   pack_dir coco3-basic "$d"
 fi
 
-# 8. coco2-nitros9-l1.pak (Centipede 32z floppy boot with autotype DOS)
+# 8. coco2-nitros9-l1.pak (universal: TFR/911H + Centipede 32z floppy boot with autotype DOS)
 L1_COCO=$(find_first \
+  "${V5_IMG_COCO2_L1_FLOPPY:-}" \
   "${V5_DSK_COCO2_L1:-}" \
   "$V5_ROOT/images/l1_coco.dsk" \
+  "$SHELF/nitros9/recipes/coco/floppy/l1_coco.dsk" \
+  "$V5_ROOT/build/demo-pc/coco2_nitros9_l1/f0" \
   "$V5_ROOT/build/demo-pc/centipede32z-coco2-nitros9-l1/f0" || true)
 if [ -n "$L1_COCO" ]; then
   d="$STAGE_ROOT/coco2-nitros9-l1"
@@ -270,11 +273,12 @@ if [ -n "$L1_COCO" ]; then
 name = coco2-nitros9-l1
 version = v5
 description = NitrOS-9 Level 1 via Disk BASIC 1.1 floppy boot (auto-types DOS)
-boards = centipede32z
+boards = tfr911h, centipede32z
 rw = l1_coco.dsk
 EOF
   cat > "$d/run.tcl" <<'EOF'
-on coco2 run rsbasic for coco2 with e1 with info with rtc
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+on $host run rsbasic for coco2 with e1 with info with rtc
 set Config(ram_64k) 1
 set Config(rom_disk11) 1
 set Config(floppy_pc) 1

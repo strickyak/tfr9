@@ -122,8 +122,6 @@ static void setup_coco2_basic() {
   floppy_data = 0;
   floppy_status.store(0, std::memory_order_relaxed);
   floppy_w256_busy_mask.store(0, std::memory_order_relaxed);
-  keyboard_injector::active = false;
-  keyboard_injector::queued_string.clear();
   set_floppy_names();
 
   // 3. Install CoCo 2 motherboard + Disk 1.1 I/O ports and user enhancements.
@@ -215,8 +213,6 @@ static void setup_coco3_basic() {
   floppy_data = 0;
   floppy_status.store(0, std::memory_order_relaxed);
   floppy_w256_busy_mask.store(0, std::memory_order_relaxed);
-  keyboard_injector::active = false;
-  keyboard_injector::queued_string.clear();
   set_floppy_names();
 
   // 4. Install CoCo 3 GIME/MMU/Palette + PIA/SAM + Disk 1.1 I/O ports.

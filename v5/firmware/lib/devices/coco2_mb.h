@@ -235,19 +235,13 @@ static void IN_RAM coco2_sam_writer(unsigned int addr, unsigned char) {
   coco2_sam_p1_offset = (bits & (1u << 10)) ? 0x8000u : 0u;
 }
 
-// MC6883 SAM aliases $FFF0..$FFFF to $BFF0..$BFFF (Color BASIC ROM when TY=0, RAM when TY=1).
+// MC6883 SAM vectors ($FFF0..$FFFF): always routed to Color BASIC ROM ($BFF0..$BFFF) in BOTH TY=0 and TY=1
+// (this is why CoCo 1/2 OS-9 Level 1 installs its vector jump table at $0100..$0111 in RAM).
 static unsigned char IN_RAM coco2_vector_reader(unsigned int addr) {
-  const uint32_t off = addr & 0x0Fu;
-  if (coco2_sam_ty) {
-    return ram[0xBFF0u + off];
-  }
-  return ram[kCoco2RomSramBase + 0x3FF0u + off];
+  return ram[kCoco2RomSramBase + 0x3FF0u + (addr & 0x0Fu)];
 }
 
-static void IN_RAM coco2_vector_writer(unsigned int addr, unsigned char val) {
-  if (coco2_sam_ty) {
-    ram[0xBFF0u + (addr & 0x0Fu)] = val;
-  }
+static void IN_RAM coco2_vector_writer(unsigned int, unsigned char) {
 }
 
 // Fast Core-1 memory bus decode below $FF00:

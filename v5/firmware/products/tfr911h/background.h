@@ -165,6 +165,7 @@ void IN_RAM tfr911_background() {
 #endif
         last_status_time = time_us_64();
         g_guest_boot_us = last_status_time;
+        keyboard_injector::start_if_queued();
         cobs_printf("[bye: Phase 2 started]\n");
         phase2 = true;
       }
