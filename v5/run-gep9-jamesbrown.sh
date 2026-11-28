@@ -54,6 +54,7 @@ fi
 exec "$TETHER" \
   -wire="exec:'$GEP9_BIN' --jamesbrown --tether-stdio -disk0 '$WORK_DISK'" \
   -pc "$PC_DIR" \
+  -foggynet \
   -pass_ctrl_c \
   -level=2 \
   "$@"

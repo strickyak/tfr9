@@ -85,7 +85,7 @@ var PASS_CTRL_C = flag.Bool("pass_ctrl_c", false, "send ^C (and ^\\, ^Z) to the 
 var BOOT = flag.String("boot", "", "Tcl command to run at the TCL> prompt, e.g. l2 (ignored if the 6309 is already running)")
 var COCO3 = flag.Bool("coco3", false, "Start with CoCo 3 128K RAM enabled")
 var COBS_CHECKSUMS = flag.Bool("cobs_checksums", true, "Enable COBS packet checksums")
-var FOGGYNET = flag.Bool("foggynet", true, "Enable foggynet simulated FujiNet server over COBS tunnel")
+var FOGGYNET = flag.Bool("foggynet", false, "Enable foggynet simulated FujiNet server over COBS tunnel")
 var FOGGYNET_DIR = flag.String("foggynet-dir", "", "State directory for foggynet (default: <pc>/foggynet)")
 var FOGGYNET_LOG = flag.Bool("foggynet-log", false, "Log foggynet FujiNet/DriveWire requests")
 
