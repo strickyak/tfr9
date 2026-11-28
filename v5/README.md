@@ -97,8 +97,9 @@ Writable copies are stored under `<dir>/<pak-name>/` and automatically reused on
 ./tether.sh -just-reflash=bin/tfr911h.uf2
 ./tether.sh -just-reflash=bin/centipede32z.uf2
 
-# Cold-initialize a brand-new Centipede 32z in BOOTSEL mode (Linux):
+# Cold-initialize a brand-new Centipede 32z or TFR/911H in BOOTSEL mode (Linux):
 ./tether.sh -just-cold-init-centipede32z=z10 -wire=/dev/ttyACM0
+./tether.sh -just-cold-init-tfr911h=t1 -wire=/dev/ttyACM0
 
 # Cold-initialize a raw FujiNet ESP32-DevKitC hat (Linux amd64; both boards on USB):
 ./tether.sh -just-cold-init-fujinet-esp32-devkitc='ssid:password' -wire=/dev/ttyACM0 -esp32wire=/dev/ttyUSB0

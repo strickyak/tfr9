@@ -97,15 +97,19 @@ Choose **Case 1 (Cold Install)** or **Case 2 (Upgrade Install)** below depending
 
 Use **Cold Install** when a board has never been programmed, has uninitialized flash, or previously held unrelated firmware/files. Cold Install flashes the UF2, formats a clean 11 MB LittleFS filesystem, and writes the **Board Flash Label** so `./tether.sh` can automatically find your board by type, ID (`--id=...`), or name (`-wire=name=...`).
 
-### Automated Cold Install for Centipede 32z (Ubuntu Linux, AMD64 / Intel x86_64)
+### Automated Cold Install for Centipede 32z or TFR/911H (Ubuntu Linux, AMD64 / Intel x86_64)
 
-Put the Centipede 32z into BOOTSEL mode (hold `BOOTSEL`/`FLASH`, press and release `RESET`, release `BOOTSEL` so `RP2350` mounts), then run:
+Put the board into BOOTSEL mode (hold `BOOTSEL`/`FLASH`, press and release `RESET`, release `BOOTSEL` so `RP2350` mounts), then run:
 
 ```sh
+# For Centipede 32z:
 ./tether.sh -just-cold-init-centipede32z=z10 -wire=/dev/ttyACM0
+
+# For TFR/911H:
+./tether.sh -just-cold-init-tfr911h=t1 -wire=/dev/ttyACM0
 ```
 
-This flashes `bin/centipede32z.uf2`, waits for the board to enumerate on `/dev/ttyACM0`, formats LittleFS, writes the board label (`id=z10`), and verifies it.
+This flashes `bin/centipede32z.uf2` (or `bin/tfr911h.uf2`), waits for the board to enumerate on `/dev/ttyACM0`, formats LittleFS, writes the board label (`id=z10` or `id=t1`), and verifies it.
 
 ### Step-by-Step Cold Install (TFR/911H, or Any OS)
 

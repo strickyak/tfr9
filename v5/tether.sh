@@ -109,6 +109,8 @@ while [ "$i" -lt "$n" ]; do
     -just-diagnose-fujinet|--just-diagnose-fujinet|\
     -just-cold-init-centipede32z|--just-cold-init-centipede32z|\
     -just-cold-init-centipede32z=*|--just-cold-init-centipede32z=*|\
+    -just-cold-init-tfr911h|--just-cold-init-tfr911h|\
+    -just-cold-init-tfr911h=*|--just-cold-init-tfr911h=*|\
     -just-cold-init-fujinet-esp32-devkitc|--just-cold-init-fujinet-esp32-devkitc|\
     -just-cold-init-fujinet-esp32-devkitc=*|--just-cold-init-fujinet-esp32-devkitc=*)
       is_passthrough=1

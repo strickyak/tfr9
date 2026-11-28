@@ -1,7 +1,8 @@
 package main
 
-// Cold-initialize a brand-new RP2350B Centipede 32z board on Linux:
-//   tether -just-cold-init-centipede32z=<id> -wire=/dev/ttyACM0 [-uf2=build/centipede32z.uf2]
+// Cold-initialize a brand-new RP2350B Centipede 32z or TFR/911H board on Linux:
+//   tether -just-cold-init-centipede32z=<id> -wire=/dev/ttyACM0 [-uf2=bin/centipede32z.uf2]
+//   tether -just-cold-init-tfr911h=<id>      -wire=/dev/ttyACM0 [-uf2=bin/tfr911h.uf2]
 //
 // Safety:
 //   - Linux only (Intel or Raspberry Pi).
@@ -10,11 +11,11 @@ package main
 //     (/media/$USER/RP* mounted with INFO_UF2.TXT).
 //
 // Steps:
-//   1. Copy centipede32z.uf2 to the mounted /media/$USER/RP* BOOTSEL volume and wait for reboot.
-//   2. Set flash label with 5 keys: p=1,b=centipede,v=32z,id=<id>,name=<id>.
+//   1. Copy <board>.uf2 to the mounted /media/$USER/RP* BOOTSEL volume and wait for reboot.
+//   2. Set flash label (p=1,b=<board>,v=<ver>,...,id=<id>,name=<id>).
 //   3. Reformat the LittleFS (TinyFS) flash filesystem.
 //   4. (No files required in LittleFS now that .pak files are used.)
-//   5. Verify TCL> REPL + LittleFS, and if plugged into a powered CoCo, boot built-in rsbasic (no .pak needed).
+//   5. Verify TCL> REPL + LittleFS, and run a built-in smoke boot (rsbasic on CoCo / turbo9os on TFR/911H).
 
 import (
 	"fmt"
@@ -26,7 +27,7 @@ import (
 	"time"
 )
 
-func findDefaultCentipedeUf2() (string, error) {
+func findDefaultBoardUf2(uf2Name, makeTarget string) (string, error) {
 	if *UF2_PATH != "" {
 		if st, err := os.Stat(*UF2_PATH); err != nil || st.IsDir() || st.Size() == 0 {
 			return "", fmt.Errorf("invalid -uf2 path %q: %v", *UF2_PATH, err)
@@ -34,17 +35,17 @@ func findDefaultCentipedeUf2() (string, error) {
 		return *UF2_PATH, nil
 	}
 	candidates := []string{
-		"bin/centipede32z.uf2",
-		"build/centipede32z.uf2",
-		"centipede32z.uf2",
+		filepath.Join("bin", uf2Name),
+		filepath.Join("build", uf2Name),
+		uf2Name,
 	}
 	if exe, err := os.Executable(); err == nil {
 		exeDir := filepath.Dir(exe)
 		candidates = append(candidates,
-			filepath.Join(exeDir, "centipede32z.uf2"),
-			filepath.Join(exeDir, "..", "bin", "centipede32z.uf2"),
-			filepath.Join(exeDir, "..", "build", "centipede32z.uf2"),
-			filepath.Join(exeDir, "..", "centipede32z.uf2"),
+			filepath.Join(exeDir, uf2Name),
+			filepath.Join(exeDir, "..", "bin", uf2Name),
+			filepath.Join(exeDir, "..", "build", uf2Name),
+			filepath.Join(exeDir, "..", uf2Name),
 		)
 	}
 	for _, p := range candidates {
@@ -52,7 +53,7 @@ func findDefaultCentipedeUf2() (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("could not find centipede32z.uf2 (checked %v; build with 'make centipede32z' or pass -uf2=...)", candidates)
+	return "", fmt.Errorf("could not find %s (checked %v; build with 'make %s' or pass -uf2=...)", uf2Name, candidates, makeTarget)
 }
 
 func findLinuxBootselMounts() []string {
@@ -90,8 +91,14 @@ func findLinuxBootselMounts() []string {
 }
 
 func RunJustColdInitCentipede32z(id string, explicitWire bool) {
-	const tag = "just-cold-init-centipede32z"
+	runJustColdInitBoard("just-cold-init-centipede32z", "centipede", "32z", "centipede32z.uf2", "centipede32z", id, explicitWire)
+}
 
+func RunJustColdInitTfr911h(id string, explicitWire bool) {
+	runJustColdInitBoard("just-cold-init-tfr911h", "tfr9", "911h", "tfr911h.uf2", "tfr911h", id, explicitWire)
+}
+
+func runJustColdInitBoard(tag, board, version, uf2Name, makeTarget, id string, explicitWire bool) {
 	if runtime.GOOS != "linux" {
 		fmt.Fprintf(os.Stderr, "%s: supported on Linux only (current OS: %s)\n", tag, runtime.GOOS)
 		os.Exit(1)
@@ -110,19 +117,19 @@ func RunJustColdInitCentipede32z(id string, explicitWire bool) {
 		fmt.Fprintf(os.Stderr, "%s: invalid board id %q (must be printable non-space ASCII without ',' or '=')\n", tag, id)
 		os.Exit(1)
 	}
-	label := fmt.Sprintf("p=1,b=centipede,v=32z,id=%s,name=%s", id, id)
+	label := fmt.Sprintf("p=1,b=%s,v=%s,mhz=250,id=%s,name=%s", board, version, id, id)
 	if err := ValidateLabelString(label); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", tag, err)
 		os.Exit(1)
 	}
 
-	uf2Path, err := findDefaultCentipedeUf2()
+	uf2Path, err := findDefaultBoardUf2(uf2Name, makeTarget)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", tag, err)
 		os.Exit(1)
 	}
 
-	// Step 1: Copy centipede32z.uf2 to /media/$USER/RP*
+	// Step 1: Copy <board>.uf2 to /media/$USER/RP*
 	fmt.Printf("[%s] Step 1/5: Copying %s to BOOTSEL mount (/media/$USER/RP*)...\n", tag, uf2Path)
 	mounts := findLinuxBootselMounts()
 	if len(mounts) == 0 {
@@ -222,19 +229,29 @@ func RunJustColdInitCentipede32z(id string, explicitWire bool) {
 	}
 	fmt.Printf("  TCL> verified: Label(id)=%s, LittleFS mounted OK\n", id)
 
-	// Check if plugged into a powered CoCo (E-clock active); if so, boot built-in rsbasic (requires no .pak).
-	stResp, stErr := PicoRpcCall(ch, "get-status", nil, 3*time.Second)
-	hasEClock := stErr == nil && stResp.Status == 0 && strings.Contains(string(stResp.Data), "E=ACTIVE")
-	if hasEClock {
-		fmt.Println("  CoCo E-clock detected: launching built-in 'on coco2 run rsbasic for coco2; bye'...")
-		byeResp, byeErr := PicoRpcCall(ch, "inject", []byte("on coco2 run rsbasic for coco2; bye"), 10*time.Second)
+	if board == "tfr9" {
+		fmt.Println("  Launching built-in 'on tfr911h run turbo9os for turbo9sim; bye'...")
+		byeResp, byeErr := PicoRpcCall(ch, "inject", []byte("on tfr911h run turbo9os for turbo9sim; bye"), 10*time.Second)
 		if byeErr != nil || (byeResp.Status != 0 && byeResp.Status != 9 /* TCL_BYE */) {
-			fmt.Fprintf(os.Stderr, "%s: built-in rsbasic launch failed: status=%d msg=%q err=%v\n", tag, byeResp.Status, byeResp.Message, byeErr)
+			fmt.Fprintf(os.Stderr, "%s: built-in turbo9os launch failed: status=%d msg=%q err=%v\n", tag, byeResp.Status, byeResp.Message, byeErr)
 			os.Exit(1)
 		}
-		fmt.Println("  built-in rsbasic launched OK!")
+		fmt.Println("  built-in turbo9os launched OK!")
 	} else {
-		fmt.Println("  No CoCo E-clock detected (board is standalone on USB); staying in TCL>.")
+		// Check if plugged into a powered CoCo (E-clock active); if so, boot built-in rsbasic (requires no .pak).
+		stResp, stErr := PicoRpcCall(ch, "get-status", nil, 3*time.Second)
+		hasEClock := stErr == nil && stResp.Status == 0 && strings.Contains(string(stResp.Data), "E=ACTIVE")
+		if hasEClock {
+			fmt.Println("  CoCo E-clock detected: launching built-in 'on coco2 run rsbasic for coco2; bye'...")
+			byeResp, byeErr := PicoRpcCall(ch, "inject", []byte("on coco2 run rsbasic for coco2; bye"), 10*time.Second)
+			if byeErr != nil || (byeResp.Status != 0 && byeResp.Status != 9 /* TCL_BYE */) {
+				fmt.Fprintf(os.Stderr, "%s: built-in rsbasic launch failed: status=%d msg=%q err=%v\n", tag, byeResp.Status, byeResp.Message, byeErr)
+				os.Exit(1)
+			}
+			fmt.Println("  built-in rsbasic launched OK!")
+		} else {
+			fmt.Println("  No CoCo E-clock detected (board is standalone on USB); staying in TCL>.")
+		}
 	}
 
 	fmt.Printf("[%s] COMPLETE — board %q (%s) is ready!\n", tag, id, *WIRE)
