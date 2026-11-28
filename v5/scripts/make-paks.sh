@@ -5,6 +5,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 V5_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+V5="$V5_ROOT"
 . "$V5_ROOT/scripts/env.sh"
 OUT_DIR=${1:-"$V5_ROOT/build/paks"}
 STAGE_ROOT="$V5_ROOT/build/pak-stage"
@@ -269,6 +270,24 @@ if [ -n "$L1_COCO" ]; then
   d="$STAGE_ROOT/coco2-nitros9-l1"
   mkdir -p "$d"
   cp "$L1_COCO" "$d/l1_coco.dsk"
+  # Install 6809 Basic09 and RunB into CMDS/ (runs on both Centipede 32z 6809E and TFR/911H 6309).
+  L1_BASIC09=$(find_first \
+    "$V5_ROOT/os/nitros9/cmds/basic09" \
+    "$SHELF/nitros9-languages/basic09/basic09_6809" || true)
+  L1_RUNB=$(find_first \
+    "$V5_ROOT/os/nitros9/cmds/runb" \
+    "$SHELF/@nitros9~modoc/level1/coco1/cmds/runb" \
+    "$SHELF/nitros9-languages/basic09/runb_6809" || true)
+  if command -v os9 >/dev/null 2>&1; then
+    if [ -n "$L1_BASIC09" ]; then
+      os9 copy -r "$L1_BASIC09" "$d/l1_coco.dsk,CMDS/basic09"
+      os9 attr -q -r -e -pr -pe -nw -npw -ns "$d/l1_coco.dsk,CMDS/basic09"
+    fi
+    if [ -n "$L1_RUNB" ]; then
+      os9 copy -r "$L1_RUNB" "$d/l1_coco.dsk,CMDS/runb"
+      os9 attr -q -r -e -pr -pe -nw -npw -ns "$d/l1_coco.dsk,CMDS/runb"
+    fi
+  fi
   cat > "$d/manifest.txt" <<'EOF'
 name = coco2-nitros9-l1
 version = v5
