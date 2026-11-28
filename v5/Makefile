@@ -6,7 +6,7 @@ export SHELF
 # parallel jobs: getconf works on Linux and macOS
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
-.PHONY: help doctor check-sh check-io check-core1 clean tfr911h centipede32z test-host systest tether tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk flash-fujinet check-fujinet check-rp2350b release
+.PHONY: help doctor check-sh check-io check-core1 clean tfr911h centipede32z test-host systest tether tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk flash-fujinet check-fujinet check-rp2350b release
 help:
 	@echo "targets:"
 	@echo "  tfr911h      build the TFR/911H firmware -> build/tfr911h.uf2"
@@ -60,10 +60,13 @@ coco2-basic-dsk:
 coco3-basic-dsk:
 	@sh scripts/make-coco3-basic-dsk.sh
 
+coco3-l2-dsk:
+	@sh scripts/make-coco3-l2-dsk.sh
+
 paks:
 	@sh scripts/make-paks.sh
 
-release: tfr911h centipede32z tethers jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk paks gen-ports
+release: tfr911h centipede32z tethers jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk paks gen-ports
 	@sh scripts/make-release.sh
 
 flash-fujinet:

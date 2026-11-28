@@ -313,6 +313,7 @@ fi
 L2_COCO3=$(find_first \
   "${V5_IMG_COCO3_L2_FLOPPY:-}" \
   "${V5_DSK_COCO3_L2:-}" \
+  "$V5_ROOT/build/l2_coco3.dsk" \
   "$V5_ROOT/images/l2_coco3.dsk" \
   "$SHELF/nitros9/recipes/coco3/floppy/l2_coco3.dsk" || true)
 if [ -n "$L2_COCO3" ]; then
