@@ -63,6 +63,7 @@ Plug in a TFR/911H or Centipede 32z over USB and pass any `.pak` file directly t
 | `flat65280-nitros9-l1.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 1 (`flat65280` serial console) |
 | `deep65280-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (`deep65280` serial console) |
 | `jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 + FujiNet + Basic09 (serial console) |
+| `gep9-hatvan.pak` | TFR/911H | Hatvan OS (`gep9` engine, serial console) |
 | `fuzix-multicomp09.pak` | TFR/911H | FUZIX 6809 Unix (`multicomp09`, 32 MB root filesystem) |
 | `turbo9os.pak` | TFR/911H | Built-in Turbo9OS monitor ROM |
 | `turbolab.pak` | TFR/911H | Interactive 6309 bus tracer (accepts `WITH` clauses as extra args) |

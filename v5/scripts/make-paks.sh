@@ -391,10 +391,29 @@ EOF
 fi
 
 # 9. gep9-hatvan.pak (TFR/911H)
-HV_KERN=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/kernel_6809.decb" "${V5_IMG_HATVAN_KERNEL:-}" || true)
-HV_RBF=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/rbf_6809.decb" "${V5_IMG_HATVAN_RBF:-}" || true)
-HV_PROC=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/procfs_6809.decb" "${V5_IMG_HATVAN_PROCFS:-}" || true)
-HV_DSK=$(find_first "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/hatvan0.dsk" "${V5_DSK_HATVAN0:-}" || true)
+HV_BUILD_DIR="${V5_IMG_HATVAN_DIR:-$HOME/github.com/strickyak/hatvan-os/build}"
+HV_KERN=$(find_first \
+  "${V5_IMG_HATVAN_KERNEL:-}" \
+  "$V5_ROOT/images/hatvan/kernel_6809.decb" \
+  "$HV_BUILD_DIR/kernel_6809.decb" \
+  "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/kernel_6809.decb" || true)
+HV_RBF=$(find_first \
+  "${V5_IMG_HATVAN_RBF:-}" \
+  "$V5_ROOT/images/hatvan/rbf_6809.decb" \
+  "$HV_BUILD_DIR/rbf_6809.decb" \
+  "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/rbf_6809.decb" || true)
+HV_PROC=$(find_first \
+  "${V5_IMG_HATVAN_PROCFS:-}" \
+  "$V5_ROOT/images/hatvan/procfs_6809.decb" \
+  "$HV_BUILD_DIR/procfs_6809.decb" \
+  "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/procfs_6809.decb" || true)
+HV_DSK=$(find_first \
+  "${V5_DSK_HATVAN0:-}" \
+  "$V5_ROOT/images/hatvan/disk0.dsk" \
+  "$V5_ROOT/images/hatvan/hatvan0.dsk" \
+  "$HV_BUILD_DIR/disk0.dsk" \
+  "$HV_BUILD_DIR/hatvan0.dsk" \
+  "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/hatvan0.dsk" || true)
 if [ -n "$HV_KERN" ] && [ -n "$HV_RBF" ] && [ -n "$HV_PROC" ] && [ -n "$HV_DSK" ]; then
   d="$STAGE_ROOT/gep9-hatvan"
   mkdir -p "$d"
@@ -420,6 +439,8 @@ set Config(drive1)   ""
 bye
 EOF
   pack_dir gep9-hatvan "$d"
+else
+  echo "make-paks.sh: skipping gep9-hatvan.pak ($HV_BUILD_DIR not found or missing kernel_6809.decb / rbf_6809.decb / procfs_6809.decb / disk0.dsk)" >&2
 fi
 
 # 10. fuzix-multicomp09.pak (TFR/911H)
