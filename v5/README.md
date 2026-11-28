@@ -126,6 +126,7 @@ make tfr911h           # build build/tfr911h.uf2 (+ flash-size & SRAM checks)
 make centipede32z      # build build/centipede32z.uf2 (+ flash-size & SRAM checks)
 make coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk jamesbrown-dsk jamesbrown-32z-dsk
 make paks              # build all build/paks/*.pak bundles
+make amd64-release     # fast release with only tether.linux-amd64.exe
 make release           # full build + stage build/release/ + build/tfr9-release-*.zip
 ```
 

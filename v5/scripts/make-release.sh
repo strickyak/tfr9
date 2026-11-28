@@ -24,7 +24,10 @@ FN_BUILD_DIR="$FN_DIR/.pio/build/fujinet-coco-devkitc-centipede"
 ESPTOOL_BIN=${ESPTOOL_BIN:-$HOME/.platformio/packages/tool-esptool/esptool}
 ESPTOOL_LICENSE=${ESPTOOL_LICENSE:-$HOME/.platformio/packages/tool-esptool/LICENSE}
 
-TETHER_BINS="
+if [ "${1:-}" = "--amd64" ]; then
+  TETHER_BINS="tether.linux-amd64.exe"
+else
+  TETHER_BINS="
 tether.linux-amd64.exe
 tether.linux-386.exe
 tether.linux-arm-7.exe
@@ -34,6 +37,7 @@ tether.win-386.exe
 tether.mac-arm64.exe
 tether.mac-amd64.exe
 "
+fi
 
 need_file() {
   if [ ! -f "$1" ]; then

@@ -6,7 +6,7 @@ export SHELF
 # parallel jobs: getconf works on Linux and macOS
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
-.PHONY: help doctor check-sh check-io check-core1 clean tfr911h centipede32z test-host systest tether tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk flash-fujinet check-fujinet check-rp2350b release
+.PHONY: help doctor check-sh check-io check-core1 clean tfr911h centipede32z test-host systest tether tether-amd64 tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk flash-fujinet check-fujinet check-rp2350b release amd64-release
 help:
 	@echo "targets:"
 	@echo "  tfr911h      build the TFR/911H firmware -> build/tfr911h.uf2"
@@ -15,7 +15,8 @@ help:
 	@echo "  tethers      cross-build the 8 tether binaries -> build/tether.*.exe"
 	@echo "  jamesbrown-dsk     build build/tfr911-jamesbrown.dsk (incl. CMDS/basic09)"
 	@echo "  jamesbrown-32z-dsk build build/centipede32z-jamesbrown.dsk (6809E, CoCo-safe I/O)"
-	@echo "  release      stage build/release/ and package build/tfr911h-release.zip"
+	@echo "  release      stage build/release/ and package build/tfr9-release-*.zip"
+	@echo "  amd64-release fast release with only tether.linux-amd64.exe"
 	@echo "  flash-fujinet  burn FujiNet firmware + LittleFS onto an ESP32 hat over USB"
 	@echo "  check-fujinet  diagnose FujiNet hat pins, bodges, and 921600-baud link"
 	@echo "  check-rp2350b  diagnose all 48 RP2350B GPIOs, clocks, shorts & CPU/CoCo bus"
@@ -45,6 +46,9 @@ gen-ports:
 tether:
 	@sh scripts/build-tethers.sh native
 
+tether-amd64:
+	@sh scripts/build-tethers.sh amd64
+
 tethers:
 	@sh scripts/build-tethers.sh all
 
@@ -68,6 +72,9 @@ paks:
 
 release: tfr911h centipede32z tethers jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk paks gen-ports
 	@sh scripts/make-release.sh
+
+amd64-release: tfr911h centipede32z tether-amd64 jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk paks gen-ports
+	@sh scripts/make-release.sh --amd64
 
 flash-fujinet:
 	@sh scripts/flash-fujinet.sh

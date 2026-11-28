@@ -1,6 +1,7 @@
 #!/bin/sh
-# build-tethers.sh [native|all]   -- build the Go tether into build/ (POSIX sh).
+# build-tethers.sh [native|amd64|all]   -- build the Go tether into build/ (POSIX sh).
 #   native : build/tether                       for this machine
+#   amd64  : build/tether.linux-amd64.exe       static Linux x86_64 build only
 #   all    : build/tether.<os>-<arch>.exe       the 8 static cross builds v4 shipped
 V5=$(cd "$(dirname "$0")/.." && pwd)
 . "$V5/scripts/env.sh"
@@ -15,6 +16,7 @@ build() {   # build GOOS GOARCH [GOARM] OUT
 }
 case $what in
   native) go build -o "$V5_BUILD/tether" ./cmd/tether && echo "built build/tether" ;;
+  amd64)  build linux   amd64 ""  tether.linux-amd64.exe ;;
   all)
     build linux   amd64 ""  tether.linux-amd64.exe
     build linux   386   ""  tether.linux-386.exe
@@ -25,5 +27,5 @@ case $what in
     build darwin  arm64 ""  tether.mac-arm64.exe
     build darwin  amd64 ""  tether.mac-amd64.exe
     ;;
-  *) echo "usage: $0 [native|all]" >&2; exit 2 ;;
+  *) echo "usage: $0 [native|amd64|all]" >&2; exit 2 ;;
 esac
