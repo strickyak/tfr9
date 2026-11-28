@@ -1,6 +1,22 @@
 # TFR/911H & Centipede 32z Pre-Compiled Release (`v5`)
 
-This archive contains everything needed to install, upgrade, and run the **TFR/911H** single-board computer (`RP2350B` + `HD63C09E` / `MC6809E`) and the **Copico Centipede 32z** CoCo 2/3 cartridge from **Linux**, **macOS**, or **Windows** — no compiler, Pico SDK, or Go toolchain required.
+This archive contains everything needed to install, upgrade, and run the **TFR/911H** single-board computer (`RP2350B` + `HD63C09E` / `MC6809E`) and the **Copico Centipede 32z** CoCo 2 cartridge from **Linux**, **macOS**, or **Windows** — no compiler, Pico SDK, or Go toolchain required.
+
+Unfortunately Coco3 hardware is not really supported yet.
+Someone got it working, but that has not been included here yet.
+However some of this firmware makes a Coco2 act more like a Coco3.
+
+This release is now based on *.pak files for distributing software to run on your 6809.
+The *.pak format is the same as a zip file with compression disabled ("zip -0" on Linux).
+You can also unzip a `*.pak` to inspect or modify its files and run the resulting directory directly with `-pak=<dir>` (use `-pak-state=<dir>` to keep disk writes across runs).
+Learning how to use this format will be essential to success with these boards.
+We will need a better tutorial on that, but these notes should get you started.
+See the `-pak-state=<dir>` feature at the end of this document.
+
+NitrOS-9 support for the FujiNet Hat (bodged 40C or bodged 41D version) is in the "JamesBrown" pak.
+It should be in most of the paks, but it's not there yet.
+You can probably copy the OS9 binaries yourself from the CMDS directory
+if you like.
 
 ---
 
@@ -9,7 +25,7 @@ This archive contains everything needed to install, upgrade, and run the **TFR/9
 ```text
 tfr9-release-<date>/
 ├── README.md                     # This guide (Cold Install, Upgrade Install, Guest Systems)
-├── jamesbrown-fujinet-guide.md   # FujiNet / foggynet guide (hosts, /x0-/x3 mounting, apps)
+├── jamesbrown-fujinet-guide.md   # FujiNet guide (hosts, /x0-/x3 mounting, apps)
 ├── jamesbrown-manual.pdf         # JamesBrown NitrOS-9 Level 2 user manual
 ├── io-map.md                     # Hardware $FFxx I/O address map reference
 ├── tether.sh                     # Self-contained POSIX launcher for bin/tether.<os>-<arch>.exe
@@ -39,16 +55,22 @@ tfr9-release-<date>/
 └── contrib/fujinet/              # FujiNet ESP32-DevKitC images + esptool (Linux amd64) + GPL COPYING
 ```
 
-### Host OS Notes (Read Once)
+### Host OS Notes
 
 * **Linux USB serial permissions:** Ensure your user belongs to the serial group (`dialout` on Debian/Ubuntu, `uucp` on Arch/Fedora) so `/dev/ttyACM*` and `/dev/ttyUSB*` open without `sudo`:
   ```sh
   sudo usermod -aG dialout "$USER"   # log out and back in once after adding
   ```
 * **macOS Gatekeeper quarantine:** If macOS blocks unsigned binaries downloaded in a `.zip`, clear the quarantine attribute once after unzipping:
+
   ```sh
   xattr -dr com.apple.quarantine .
   ```
+
+* There is also a way to allow the tether program to run using macOS GUI:
+  `System Settings → Privacy & Security`. Scroll down to the Security section at the bottom. After macOS blocks an unsigned app or binary from running, an "Open Anyway" button appears right beneath the warning message there. (Note: On macOS Monterey and older, this was called System Preferences → Security & Privacy under the General tab.)
+
+
 * **Windows PowerShell / CMD:** Pass flags with a space instead of `=` and quote values containing commas (PowerShell splits unquoted `=` and `,`), for example:
   ```powershell
   .\bin\tether.win-amd64.exe -wire COM5 -just-get-label
@@ -75,7 +97,7 @@ Choose **Case 1 (Cold Install)** or **Case 2 (Upgrade Install)** below depending
 
 Use **Cold Install** when a board has never been programmed, has uninitialized flash, or previously held unrelated firmware/files. Cold Install flashes the UF2, formats a clean 11 MB LittleFS filesystem, and writes the **Board Flash Label** so `./tether.sh` can automatically find your board by type, ID (`--id=...`), or name (`-wire=name=...`).
 
-### Automated Cold Install for Centipede 32z (Linux)
+### Automated Cold Install for Centipede 32z (Ubuntu Linux, AMD64 / Intel x86_64)
 
 Put the Centipede 32z into BOOTSEL mode (hold `BOOTSEL`/`FLASH`, press and release `RESET`, release `BOOTSEL` so `RP2350` mounts), then run:
 
@@ -134,7 +156,7 @@ On **Windows PowerShell / CMD** (replace `COM5` with your board's port):
 > **Why write the label?**
 > USB serial port names (`/dev/ttyACM0`, `/dev/ttyACM1`, `COM5`) can change across reboots or when multiple boards are plugged in. With a flash label written, `./tether.sh -just-scan` lists every attached board and `--id=t1` (or `-wire=name=Desk911`) always finds the right board.
 
-### Cold-Initializing a FujiNet ESP32-DevKitC Hat (Linux x86_64)
+### Cold-Initializing a FujiNet ESP32-DevKitC Hat (Ubuntu Linux AMD64 / Intel x86_64)
 
 If you have a raw FujiNet ESP32-DevKitC hat seated on your TFR/911H or Centipede 32z with **both** the RP2350B (`-wire`) and the ESP32-DevKitC (`-esp32wire`) connected over USB, you can flash the bundled `contrib/fujinet/` images and configure WiFi in one command:
 
@@ -164,8 +186,10 @@ This commands the board into BOOTSEL mode, copies the `.uf2` to the mounted `RP2
 ### Option B — Manual BOOTSEL Upgrade (Windows, macOS, or Headless Linux)
 
 1. Hold down **`FLASH`**, press and release **`RESET`**, then release **`FLASH`**.
-2. Copy the new `bin/tfr911h.uf2` or `bin/centipede32z.uf2` onto the `RP2350` USB drive.
-3. Wait ~3 seconds for the board to reboot. Your LittleFS files and `0x10FFF000` Flash Label remain intact.
+2. The board will magically present a special USB drive to your computer, usually named `RP2350`.
+3. Copy the new `bin/tfr911h.uf2` or `bin/centipede32z.uf2` onto the special `RP2350` USB drive.
+4. The special USB drive will magically vanish.
+5. Wait ~3 seconds for the board to reboot. Your LittleFS files and `0x10FFF000` Flash Label remain intact.
 
 ### Upgrade Note for `v4` Users with Custom `/rc` Scripts in Flash
 
@@ -203,7 +227,7 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
 | `./tether.sh turbolab.pak WITH trigger = r/0xFFFE WITH trace_count = 100` | TFR/911H | **TurboLab Cycle Tracer** — 4-phase cycle-accurate 6309 bus tracer (pass `WITH` clauses as extra args) |
 | `./tether.sh` | Both | **Interactive `TCL>` Shell** — manage LittleFS (`ls`, `cp`, `df`, `cat`, `edit`), inspect `ports list`, or type `bye` |
 
-*(If you run a Centipede 32z plugged into a real **CoCo 3** rather than a CoCo 2, pass `coco3` after the `.pak` name, e.g. `./tether.sh jamesbrown.pak coco3`.)*
+*(COCO3 NOT SUPPORTED YET: If you run a Centipede 32z plugged into a real **CoCo 3** rather than a CoCo 2, pass `coco3` after the `.pak` name, e.g. `./tether.sh jamesbrown.pak coco3`.)*
 
 ### Useful Tips
 
