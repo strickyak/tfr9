@@ -182,11 +182,15 @@ def run_machine():
 # ----------------------------------------------------------------------
 #
 # External-clock 6809E / 6309E processors divide each bus cycle into
-# four equal quadrature phases of Q and E (Q leads E by 90 degrees):
+# four equal quadrature phases of Q and E (50% duty cycle; Q leads E by
+# 90 degrees, so each clock is high for two phases and low for two):
 #
-#        Phase 1     Phase 2     Phase 3     Phase 4     Phase 1
-#   Q   _________------------____________... (rises in P2, falls in P4)
-#   E   _____________________------------___ (rises in P3, falls in P1)
+#         :  Phase 1  :  Phase 2  :  Phase 3  :  Phase 4  :  Phase 1  :
+#         :  E=0 Q=0  :  E=0 Q=1  :  E=1 Q=1  :  E=1 Q=0  :  E=0 Q=0  :
+#                     .-----------------------.                       .-
+#   Q    _____________|                       |_______________________|
+#        -.                       .-----------------------.
+#   E     |_______________________|                       |_____________
 #
 #   - Phase 1 (E=0, Q=0): E falls, ending the previous cycle.  Only
 #     after E is low do we tri-state D0..D7, satisfying the CPU's read
