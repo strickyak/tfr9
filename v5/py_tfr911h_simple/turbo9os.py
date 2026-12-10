@@ -10,11 +10,12 @@
 #
 # After reset, an HD63C09E starts in Motorola 6809E compatibility mode.
 # This program drives the CPU in plain MicroPython on a single core,
-# without RP2350 PIO state machines or native-code tricks, so that each
-# phase of the 6809E bus cycle can be read from top to bottom.
+# without RP2350 PIO state machines or Viper pointer tricks, so that
+# each phase of the 6809E bus cycle can be read from top to bottom.
 
 import binascii
 import gc
+import micropython
 import select
 import sys
 from machine import Pin, mem32
@@ -24,12 +25,11 @@ from machine import Pin, mem32
 # 1. Configuration and Hardware Constants
 # ----------------------------------------------------------------------
 #
-# Turbo9OS is an OS-9 Level 1 ROM image (10,786 bytes) containing the
-# kernel, shell, serial driver, clock driver, and process utilities
-# (mdir, mfree, procs, sleep).  Setting INCLUDE_BASIC09 to True appends
-# the 23,081-byte Basic09 language module (matching the C++ firmware's
-# built-in ROM image; cold boot takes ~18 s with Basic09 or ~17 s
-# without it).
+# Turbo9OS is an OS-9 Level 1 ROM image (~11 KB) containing the kernel,
+# shell, serial driver, clock driver, and process utilities (mdir, mfree,
+# procs, sleep).  Setting INCLUDE_BASIC09 to True appends the Basic09
+# language module (~23 KB, matching the C++ firmware's built-in ROM
+# image; cold boot takes ~15 s with Basic09 or ~13 s without it).
 
 INCLUDE_BASIC09 = True
 
@@ -136,7 +136,7 @@ def main():
     begin, entry = load_rom()
     gc.collect()
     free_kb = gc.mem_free() // 1024
-    print("[tfr911h: ROM $%04X..$FEFF, RESET=$%04X, %dK heap free; booting Turbo9OS (~18s)...]"
+    print("[tfr911h: ROM $%04X..$FEFF, RESET=$%04X, %dK heap free; booting Turbo9OS (~15s)...]"
           % (begin, entry, free_kb))
     reset_cpu()
     run_machine()
@@ -207,7 +207,11 @@ def run_machine():
 #
 # Because each MicroPython statement takes several microseconds, all
 # nanosecond setup and hold times are met without delay loops.
+# `@micropython.native` tells MicroPython to emit ARM Thumb-2 machine
+# code instead of interpreted bytecode for the hot bus functions, while
+# preserving normal Python semantics (~20% faster, ~23 kHz bus clock).
 
+@micropython.native
 def step_cycle():
     # Phase 1: E=0, Q=0
     set_e(0)
@@ -234,12 +238,14 @@ def step_cycle():
 # the top of `ram`, while writes are ignored so the vectors act as ROM.
 # Addresses $FF00..$FFEF belong to memory-mapped I/O.
 
+@micropython.native
 def bus_read(addr):
     if addr < IO_BASE or addr >= VEC_BASE:
         return ram[addr]
     return io_read(addr)
 
 
+@micropython.native
 def bus_write(addr, val):
     if addr < IO_BASE:
         ram[addr] = val
@@ -398,20 +404,14 @@ def load_rom():
     irq_active = False
     prev_cr = False
 
-    turbo = binascii.a2b_base64(TURBO9OS_B64)
-    t_len = len(turbo)
-    b_len = 23081 if INCLUDE_BASIC09 else 0
-    begin = IO_BASE - (t_len + b_len)
-
-    ram[begin : begin + t_len] = turbo
-    turbo = None
-    gc.collect()
-
+    # Pack the selected ROM images contiguously just below IO_BASE ($FF00).
+    # Working downward from $FF00 computes `begin` from the decoded image
+    # lengths directly (no hardcoded sizes) while holding only one decoded
+    # chunk on the heap at a time.
+    cursor = IO_BASE
     if INCLUDE_BASIC09:
-        extra = binascii.a2b_base64(BASIC09_B64)
-        ram[begin + t_len : IO_BASE] = extra
-        extra = None
-        gc.collect()
+        cursor = place_rom_below(cursor, BASIC09_B64)
+    begin = place_rom_below(cursor, TURBO9OS_B64)
 
     # Combine two big-endian bytes (high byte shifted up 8 bits, ORed
     # with low byte) to verify the 16-bit OS-9 module sync code ($87CD).
@@ -428,6 +428,17 @@ def load_rom():
     entry = (begin + entry_offset) & 0xFFFF
     set_vector(7, entry)
     return begin, entry
+
+
+def place_rom_below(top, b64):
+    data = binascii.a2b_base64(b64)
+    base = top - len(data)
+    if base < 0x0200:
+        raise RuntimeError("ROM image too large for 64 KB memory map")
+    ram[base:top] = data
+    data = None
+    gc.collect()
+    return base
 
 
 def set_vector(index, addr):
@@ -526,16 +537,19 @@ def idle_cycle():
     set_q(0)
 
 
+@micropython.native
 def read_addr():
     # Mask off bits 16..31 of Bank 1 to keep GPIO 32..47 (A0..A15).
     return mem32[SIO_HI_IN] & 0xFFFF
 
 
+@micropython.native
 def read_data():
     # Mask off bits 8..31 of Bank 0 to keep GPIO 0..7 (D0..D7).
     return mem32[SIO_IN] & DATA_MASK
 
 
+@micropython.native
 def drive_data(val):
     # Clear all eight D0..D7 output latches to 0, set the 1-bits of the
     # low byte of `val`, and enable all eight output drivers at once.
@@ -544,6 +558,7 @@ def drive_data(val):
     mem32[SIO_OE_SET]  = DATA_MASK
 
 
+@micropython.native
 def release_data():
     # Clear bits 0..7 of output-enable to tri-state D0..D7 back to inputs.
     mem32[SIO_OE_CLR] = DATA_MASK
@@ -555,14 +570,17 @@ def release_data():
 # on every bus cycle, which would trigger garbage-collection pauses that
 # freeze E and Q mid-instruction.
 
+@micropython.native
 def read_rw():
     return pin_rw.value()
 
 
+@micropython.native
 def set_e(val):
     pin_e.value(val)
 
 
+@micropython.native
 def set_q(val):
     pin_q.value(val)
 
@@ -587,11 +605,11 @@ def set_led(val):
 # 9. Embedded ROM Images (Base64)
 # ----------------------------------------------------------------------
 #
-# TURBO9OS_B64 holds `turbo9os.rom.h` (10,786 bytes: kernel, init, tk,
-# ioman, scf, scvt, term, go, shell, mfree, mdir, procs, sleep).
-# BASIC09_B64 holds `basic09.mod.h` (23,081 bytes: Basic09).
+# TURBO9OS_B64 holds `turbo9os.rom.h` (kernel, init, tk, ioman, scf,
+# scvt, term, go, shell, mfree, mdir, procs, sleep).
+# BASIC09_B64 holds `basic09.mod.h` (Basic09 language module).
 
-TURBO9OS_B64 = """\
+TURBO9OS_B64 = """
 h80NTgANwYC6ABQAAGtlcm5l7AGOACAQjgPgT1/tgTE+JvpMTN0gyyDdIssC3UbLcN1EX0zdJp8o
 MokBADCMwJ8kNBAwjQxvEI4BAMYppoCnoFom+TUQEI7/ABcMQDGNDN0wjf+aNBCOACzsoePk7YGM
 ADYj9TJiMI0A8p9xMI0A6Z88MI0BlJ9AMI0BCJ8+nzgwjQGtn0KfLjCNC3ifOjCNAQSfbjGNDDYX
@@ -781,9 +799,10 @@ TScClwkNCSYChvCLMDQQngqngJ8KNZAnEAPoAGQACgAB/zQ2MIzwEI4vIDGpAQCjhCT444E0Bh8g
 bYQrFhCOLzAQgzAgJgYQji8ghiCNvjUGINiNuDJiNbY0JjCEJybsCQ0AJgUQkwcmFzYGpgvm5BCu
 iBI2JqYINgKmhOaIJjYGrg4m2jWmNBa+AGhNJw9fRFZEVqaGHwInBG2kJgFDNZYCLi+HzQBNAA0R
 gGQAEwDIc2xlZfACT1+NEY0PjQ2NC40JHwEQPwpfED8GNAbmhMAwJRjBCSIUMAE0BMYKPedhpmLG
-Cj3r4Knk7eQ1hga+TQ=="""
+Cj3r4Knk7eQ1hga+TQ==
+"""
 
-BASIC09_B64 = """\
+BASIC09_B64 = """
 h81aKQAbEYBMB3UgAADdHHElFzGQO3RP6AAAQmFzaWMwuRYHDCAgICAgICAgICAgIEJBU0lDMDkK
 ICAgICA2ODA5IFZFUlNJT04gMDEuMDEuMDAKQ09QWVJJR0hUIDE5ODAgQlkgTU9UT1JPTEEgSU5D
 LgogIEFORCBNSUNST1dBUkUgU1lTVEVNUyBDT1JQLgogICBSRVBST0RVQ0VEIFVOREVSIExJQ0VO
@@ -1188,7 +1207,8 @@ NY0LF/yHMmpPNdAX/H+Wihf8PBf8StZ5KixQ0YkjAtaJNAQX/FzWieDg14mWi5GJIwKWiSAS1ogW
 /GIX/E+Wihf8DBf8GpaLF/wE1onQiy8LFvwu1oaGKhf8KU85nRaBAicHECT+lxf2hTRQMnYw5Bf5
 zpZ5NAKGAZd5jTo1AtZ5wQEnAUzGAdeKl3mWhoAGKwiQiSsEkIoqBjJqNVAgtJeI1ocnCY2OjZEX
 +3sgBY2KF/t0Fv9PNBCWeZuJJgamhIE1JBdKKzCBByIsMIbmAcE1JSRshOaEwTkjHMYw54QwH6zk
-JO6u5DAIpoKnAazkIviGMaeEDHk1EJZ5KgFPl4pAiwkqAU+RiSMClomXiznGMNc2Qzlsjyc="""
+JO6u5DAIpoKnAazkIviGMaeEDHk1EJZ5KgFPl4pAiwkqAU+RiSMClomXiznGMNc2Qzlsjyc=
+"""
 
 
 if __name__ == "__main__":
