@@ -267,6 +267,8 @@ def io_read(addr):
     if addr == IO_TX:
         return io_tx
     if addr == IO_RX:
+        # Clear the IRQ_RX pending bit (leaving IRQ_TIMER untouched)
+        # because reading the data register consumes the waiting byte.
         io_stat &= ~IRQ_RX
         sync_irq()
         return io_rx
@@ -285,10 +287,15 @@ def io_write(addr, val):
     global io_tx, io_stat, io_ctrl
     if addr == IO_TX:
         io_tx = val
+        # Strip bit 7 to isolate the 7-bit ASCII character (OS-9 often
+        # sets the high bit on the final byte of a string).
         ch = val & 0x7F
         if ch != 0 and ch != 0x0D:
             sys.stdout.write(chr(ch))
     elif addr == IO_STAT:
+        # Write-1-to-clear: any 1-bit the CPU writes in IRQ_TIMER or
+        # IRQ_RX acknowledges and clears that pending flag in io_stat,
+        # while 0-bits leave the corresponding flags unchanged.
         io_stat &= ~(val & (IRQ_TIMER | IRQ_RX))
         sync_irq()
     elif addr == IO_CTRL:
@@ -308,26 +315,29 @@ def tick_timer(cycles):
     tick_count += cycles
     if tick_count >= TICK_CYCLES:
         tick_count -= TICK_CYCLES
+        # Set the timer-pending bit in io_stat without disturbing IRQ_RX.
         io_stat |= IRQ_TIMER
         sync_irq()
+        # Flip led_state between 0 and 1 to blink the onboard heartbeat LED.
         led_state ^= 1
         set_led(led_state)
 
 
 # Read at most one raw byte from USB standard input when the RX buffer
-# is empty.  Gating on `(io_stat & IRQ_RX) == 0` provides flow control
-# when Thonny sends a whole line at once: remaining characters stay in
-# MicroPython's USB buffer until OS-9 reads $FF01.  Checking the POLLIN
-# bit explicitly avoids blocking if poll() reports a USB hangup flag, and
-# reading `sys.stdin.buffer` avoids multi-byte UTF-8 waits.  Because
+# is empty.  Waiting until the previous byte has been read provides flow
+# control when Thonny sends a whole line at once: remaining characters
+# stay in MicroPython's USB buffer until OS-9 reads $FF01.  Because
 # Thonny ends submitted lines with LF (0x0A) whereas OS-9 expects CR
 # (0x0D), LF is translated to CR (and the LF half of CRLF is skipped).
 
 def poll_console():
     global io_rx, io_stat, prev_cr
+    # If IRQ_RX is still set, OS-9 has not read the previous byte yet.
     if io_stat & IRQ_RX:
         return
     events = stdin_poll.poll(0)
+    # Test the POLLIN flag in poll()'s event bitmask (ignoring USB hangup
+    # flags that would otherwise make read(1) block).
     if not events or not (events[0][1] & select.POLLIN):
         return
     data = sys.stdin.buffer.read(1)
@@ -342,17 +352,21 @@ def poll_console():
     else:
         prev_cr = (code == 0x0D)
     io_rx = code
+    # Set the RX-ready bit in io_stat without disturbing IRQ_TIMER.
     io_stat |= IRQ_RX
     sync_irq()
 
 
-# In real hardware, /IRQ is driven combinationally from `(io_stat & io_ctrl)`.
-# Calling sync_irq() whenever io_stat or io_ctrl changes ensures /IRQ
-# releases on the exact bus cycle that acknowledges an interrupt, before
-# the CPU executes RTI.
+# In real hardware, an AND gate pairs each pending flag in IO_STAT with
+# its interrupt-enable bit in IO_CTRL, and an OR gate combines them to
+# drive the active-low /IRQ pin.  Updating /IRQ whenever io_stat or
+# io_ctrl changes releases the pin on the exact bus cycle that
+# acknowledges an interrupt, before the CPU executes RTI.
 
 def sync_irq():
     global irq_active
+    # Request an IRQ if at least one bit is both pending (1 in io_stat)
+    # and enabled (1 in io_ctrl).
     want = (io_stat & io_ctrl) != 0
     if want != irq_active:
         if want:
@@ -399,6 +413,8 @@ def load_rom():
         extra = None
         gc.collect()
 
+    # Combine two big-endian bytes (high byte shifted up 8 bits, ORed
+    # with low byte) to verify the 16-bit OS-9 module sync code ($87CD).
     magic = (ram[begin] << 8) | ram[begin + 1]
     if magic != 0x87CD:
         raise RuntimeError("bad OS-9 module magic: $%04X" % magic)
@@ -406,6 +422,8 @@ def load_rom():
     for idx, target in enumerate(OS9_VECTORS):
         set_vector(idx, target)
 
+    # Unpack the big-endian 16-bit entry offset at module bytes +9..+10
+    # and mask the sum to 16 bits for the 6809 RESET vector.
     entry_offset = (ram[begin + 9] << 8) | ram[begin + 10]
     entry = (begin + entry_offset) & 0xFFFF
     set_vector(7, entry)
@@ -414,6 +432,8 @@ def load_rom():
 
 def set_vector(index, addr):
     slot = VEC_BASE + 2 * index
+    # Split the 16-bit address into big-endian high and low bytes,
+    # matching the 6809 vector layout at $FFF0..$FFFF.
     ram[slot]     = (addr >> 8) & 0xFF
     ram[slot + 1] = addr & 0xFF
 
@@ -443,7 +463,11 @@ def init_gpio():
     od_mask = 0
     for g in OPEN_DRAIN_PINS:
         pins.append(Pin(g, Pin.IN, Pin.PULL_UP))
+        # Set bit `g` in od_mask so all five open-drain pins can be
+        # cleared together in one 32-bit register write.
         od_mask |= (1 << g)
+    # Disable output drivers and clear output latches to 0 across both
+    # the 8-bit data bus (bits 0..7) and the open-drain control pins.
     mem32[SIO_OE_CLR]  = DATA_MASK | od_mask
     mem32[SIO_OUT_CLR] = DATA_MASK | od_mask
     assert_low(G_RESET)
@@ -503,20 +527,25 @@ def idle_cycle():
 
 
 def read_addr():
+    # Mask off bits 16..31 of Bank 1 to keep GPIO 32..47 (A0..A15).
     return mem32[SIO_HI_IN] & 0xFFFF
 
 
 def read_data():
+    # Mask off bits 8..31 of Bank 0 to keep GPIO 0..7 (D0..D7).
     return mem32[SIO_IN] & DATA_MASK
 
 
 def drive_data(val):
+    # Clear all eight D0..D7 output latches to 0, set the 1-bits of the
+    # low byte of `val`, and enable all eight output drivers at once.
     mem32[SIO_OUT_CLR] = DATA_MASK
     mem32[SIO_OUT_SET] = val & DATA_MASK
     mem32[SIO_OE_SET]  = DATA_MASK
 
 
 def release_data():
+    # Clear bits 0..7 of output-enable to tri-state D0..D7 back to inputs.
     mem32[SIO_OE_CLR] = DATA_MASK
 
 
@@ -539,10 +568,14 @@ def set_q(val):
 
 
 def assert_low(pin):
+    # Write a 1 to bit `pin` of OE_SET to turn on that pin's output
+    # driver; because its latch is 0, this pulls the open-drain line low.
     mem32[SIO_OE_SET] = 1 << pin
 
 
 def release_high(pin):
+    # Write a 1 to bit `pin` of OE_CLR to turn off that pin's output
+    # driver, letting the pull-up resistor return the line high.
     mem32[SIO_OE_CLR] = 1 << pin
 
 
