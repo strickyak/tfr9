@@ -90,8 +90,7 @@ IRQ_RX    = 0x02    # Bit 1 of IO_STAT / IO_CTRL: console character ready
 
 BURST        = 128   # Bus cycles executed between timer and console checks
 TICK_CYCLES  = 4096  # Bus cycles per timer tick (keeps ISR overhead < 7%)
-RESET_CYCLES = 1024  # E/Q cycles (~40 ms) with RESET + HALT held low
-HALT_CYCLES  = 128   # E/Q cycles (~5 ms) after RESET release before HALT release
+RESET_CYCLES = 256   # E/Q cycles clocked with RESET and HALT held low
 
 # Fixed OS-9 Level 1 interrupt vectors placed at $FFF0..$FFFD:
 # (Reserved, SWI3, SWI2, FIRQ, IRQ, SWI, NMI).  The eighth vector,
@@ -469,8 +468,8 @@ def init_gpio():
         pins.append(Pin(g, Pin.IN, Pin.PULL_UP))
 
     # Active-low open-drain control lines (GPIO 20..24): pre-clear output
-    # latches to 0, hold RESET and HALT asserted low during setup, and leave
-    # NMI, IRQ, and FIRQ released high.
+    # latches to 0, hold RESET and HALT asserted low during setup, and
+    # leave NMI, IRQ, and FIRQ released high via internal pull-ups.
     od_mask = 0
     for g in OPEN_DRAIN_PINS:
         pins.append(Pin(g, Pin.IN, Pin.PULL_UP))
@@ -502,17 +501,14 @@ def init_gpio():
     stdin_poll.register(sys.stdin, select.POLLIN)
 
 
-# The HD63C09E is CMOS, not fully static: while clocks are stopped (for
-# instance, while editing code in Thonny), internal dynamic nodes lose
-# charge, and asserting RESET without clocks does nothing.  Following the
-# TFR/911H hardware bring-up sequence, we:
-#   1. Hold both RESET and HALT low for RESET_CYCLES (~40 ms) of E/Q
-#      clocks without servicing bus writes.
-#   2. Release RESET while keeping HALT low for HALT_CYCLES (~5 ms) so
-#      the CPU synchronizes RESET de-assertion while halted, never
-#      fetching $FFFE during an unserviced idle cycle.
-#   3. Begin serviced bus cycles and release HALT so the very next cycle
-#      serves the $FFFE..$FFFF reset vector cleanly in 6809E mode.
+# The following includes conjectures supported by experimentation:
+# The HD63C09E is CMOS, not fully static: asserting /RESET while E and Q
+# are stopped does not reset the chip.  Furthermore, OS-9 idles in CWAI
+# ("Wait for Interrupt"); if E and Q stop for several seconds while the
+# CPU is inside CWAI, internal dynamic latches decay into a wedged state
+# that /RESET alone fails to clear unless /HALT is asserted with it.
+# Holding both /RESET and /HALT low for RESET_CYCLES of E/Q clocks and
+# releasing them together resets the CPU cleanly into 6809E mode.
 
 def reset_cpu():
     release_data()
@@ -523,10 +519,6 @@ def reset_cpu():
     for _ in range(RESET_CYCLES):
         idle_cycle()
     release_high(G_RESET)
-    for _ in range(HALT_CYCLES):
-        idle_cycle()
-    for _ in range(4):
-        step_cycle()
     release_high(G_HALT)
 
 
