@@ -71,9 +71,6 @@ SIO_OE_SET  = 0xD0000038  # Bank 0 atomic output-enable set   (drive pin)
 SIO_OE_CLR  = 0xD0000040  # Bank 0 atomic output-enable clear (tri-state)
 
 DATA_MASK   = 0xFF
-BIT_E       = 1 << G_E
-BIT_Q       = 1 << G_Q
-BIT_LED     = 1 << G_LED
 
 # 6809E 64 KB memory map for Turbo9OS:
 #   $0000..$FEFF : RAM (with ROM modules preloaded just below $FF00)
@@ -93,7 +90,8 @@ IRQ_RX    = 0x02    # Bit 1 of IO_STAT / IO_CTRL: console character ready
 
 BURST        = 128   # Bus cycles executed between timer and console checks
 TICK_CYCLES  = 4096  # Bus cycles per timer tick (keeps ISR overhead < 7%)
-RESET_CYCLES = 64    # Dummy E/Q cycles clocked while RESET is held low
+RESET_CYCLES = 1024  # E/Q cycles (~40 ms) with RESET + HALT held low
+HALT_CYCLES  = 128   # E/Q cycles (~5 ms) after RESET release before HALT release
 
 # Fixed OS-9 Level 1 interrupt vectors placed at $FFF0..$FFFD:
 # (Reserved, SWI3, SWI2, FIRQ, IRQ, SWI, NMI).  The eighth vector,
@@ -113,8 +111,13 @@ io_stat    = 0
 io_ctrl    = 0
 irq_active = False
 tick_count = 0
+led_state  = 1
 prev_cr    = False
 stdin_poll = None
+pin_e      = None
+pin_q      = None
+pin_rw     = None
+pin_led    = None
 pins       = []
 
 
@@ -123,16 +126,19 @@ pins       = []
 # ----------------------------------------------------------------------
 #
 # Booting the computer proceeds in four steps: configure the 48 RP2350B
-# GPIO pins, load the Turbo9OS ROM image and 6809 vectors into the 64 KB
-# memory array, clock the HD63C09E through a hardware reset so it enters
-# 6809E mode cleanly, and run the supervisor bus loop.
+# GPIO pins (holding RESET and HALT low), load the Turbo9OS ROM image and
+# 6809 vectors into the 64 KB memory array, clock the HD63C09E through a
+# hardware reset so it wakes into 6809E mode cleanly, and enter the
+# supervisor bus loop immediately without pausing the clocks.
 
 def main():
     init_gpio()
     begin, entry = load_rom()
     gc.collect()
+    free_kb = gc.mem_free() // 1024
+    print("[tfr911h: ROM $%04X..$FEFF, RESET=$%04X, %dK heap free; booting Turbo9OS (~18s)...]"
+          % (begin, entry, free_kb))
     reset_cpu()
-    print("[tfr911h: ROM $%04X..$FEFF, RESET=$%04X; booting Turbo9OS...]" % (begin, entry))
     run_machine()
 
 
@@ -140,28 +146,30 @@ def main():
 # 4. The Supervisor Loop
 # ----------------------------------------------------------------------
 #
-# Polling the wall-clock timer and USB serial port on every bus cycle
-# would spend more time in host housekeeping than in clocking the CPU.
-# Instead, the supervisor checks the 60 Hz timer, polls standard input,
-# and then runs a short burst of bus cycles.
+# Polling the timer and USB serial port on every bus cycle would spend
+# more time in host housekeeping than in clocking the CPU.  Instead, the
+# supervisor runs a burst of bus cycles and then updates the tick timer
+# (blinking the onboard LED as a heartbeat) and polls standard input.
 #
 # Pressing Ctrl-C (or clicking Stop in Thonny) raises KeyboardInterrupt.
-# The cleanup handler tri-states the data bus and asserts RESET so the
-# dynamic-CMOS 6309E rests safely while clocks are stopped.
+# The cleanup handler tri-states the data bus and asserts HALT and RESET
+# so the dynamic-CMOS 6309E rests safely while clocks are stopped.
 
 def run_machine():
-    global tick_count
+    global tick_count, led_state
     tick_count = 0
+    led_state = 1
     set_led(1)
     try:
         while True:
-            tick_timer(BURST)
-            poll_console()
             for _ in range(BURST):
                 step_cycle()
+            tick_timer(BURST)
+            poll_console()
     except KeyboardInterrupt:
         release_data()
         release_high(G_IRQ)
+        assert_low(G_HALT)
         assert_low(G_RESET)
         set_e(0)
         set_q(0)
@@ -292,31 +300,36 @@ def io_write(addr, val):
 # preserving preemptive timeslicing.
 
 def tick_timer(cycles):
-    global io_stat, tick_count
+    global io_stat, tick_count, led_state
     tick_count += cycles
     if tick_count >= TICK_CYCLES:
         tick_count -= TICK_CYCLES
         io_stat |= IRQ_TIMER
         sync_irq()
+        led_state ^= 1
+        set_led(led_state)
 
 
-# Read at most one character from USB standard input when the RX buffer
+# Read at most one raw byte from USB standard input when the RX buffer
 # is empty.  Gating on `(io_stat & IRQ_RX) == 0` provides flow control
 # when Thonny sends a whole line at once: remaining characters stay in
-# MicroPython's USB buffer until OS-9 reads $FF01.  Because Thonny ends
-# submitted lines with LF (0x0A) whereas OS-9 expects CR (0x0D), LF is
-# translated to CR (and the LF half of a CRLF pair is skipped).
+# MicroPython's USB buffer until OS-9 reads $FF01.  Checking the POLLIN
+# bit explicitly avoids blocking if poll() reports a USB hangup flag, and
+# reading `sys.stdin.buffer` avoids multi-byte UTF-8 waits.  Because
+# Thonny ends submitted lines with LF (0x0A) whereas OS-9 expects CR
+# (0x0D), LF is translated to CR (and the LF half of CRLF is skipped).
 
 def poll_console():
     global io_rx, io_stat, prev_cr
     if io_stat & IRQ_RX:
         return
-    if not stdin_poll.poll(0):
+    events = stdin_poll.poll(0)
+    if not events or not (events[0][1] & select.POLLIN):
         return
-    ch = sys.stdin.read(1)
-    if not ch:
+    data = sys.stdin.buffer.read(1)
+    if not data:
         return
-    code = ord(ch)
+    code = data[0]
     if code == 0x0A:
         if prev_cr:
             prev_cr = False
@@ -413,54 +426,69 @@ def set_vector(index, addr):
 # return the wire to 3.3 V without ever actively driving high).
 
 def init_gpio():
-    global stdin_poll
+    global stdin_poll, pin_e, pin_q, pin_rw, pin_led
     pins.clear()
 
     # Data bus D0..D7 (GPIO 0..7) and unused Bank 0 pins: inputs with pull-ups.
     for g in range(20):
         pins.append(Pin(g, Pin.IN, Pin.PULL_UP))
 
-    # Active-low open-drain control lines (GPIO 20..24): start released (high),
-    # with output latches pre-cleared to 0 for open-drain assertion.
+    # Active-low open-drain control lines (GPIO 20..24): pre-clear output
+    # latches to 0, hold RESET and HALT asserted low during setup, and leave
+    # NMI, IRQ, and FIRQ released high.
     od_mask = 0
     for g in OPEN_DRAIN_PINS:
         pins.append(Pin(g, Pin.IN, Pin.PULL_UP))
         od_mask |= (1 << g)
-    mem32[SIO_OE_CLR]  = od_mask
-    mem32[SIO_OUT_CLR] = od_mask
+    mem32[SIO_OE_CLR]  = DATA_MASK | od_mask
+    mem32[SIO_OUT_CLR] = DATA_MASK | od_mask
+    assert_low(G_RESET)
+    assert_low(G_HALT)
 
     # Push-pull outputs: onboard LED, E clock, and Q clock.
-    pins.append(Pin(G_LED, Pin.OUT, value=0))
-    pins.append(Pin(G_E,   Pin.OUT, value=0))
-    pins.append(Pin(G_Q,   Pin.OUT, value=0))
+    pin_led = Pin(G_LED, Pin.OUT, value=0)
+    pin_e   = Pin(G_E,   Pin.OUT, value=0)
+    pin_q   = Pin(G_Q,   Pin.OUT, value=0)
+    pins.extend((pin_led, pin_e, pin_q))
 
     # CPU status lines (LIC, AVMA, BS, R/W) and address bus A0..A15 (GPIO 32..47).
-    for g in (G_LIC, G_AVMA, G_BS, G_RW):
+    for g in (G_LIC, G_AVMA, G_BS):
         pins.append(Pin(g, Pin.IN, Pin.PULL_UP))
+    pin_rw = Pin(G_RW, Pin.IN, Pin.PULL_UP)
+    pins.append(pin_rw)
     for g in range(32, 48):
         pins.append(Pin(g, Pin.IN, Pin.PULL_UP))
-
-    release_data()
 
     stdin_poll = select.poll()
     stdin_poll.register(sys.stdin, select.POLLIN)
 
 
-# The HD63C09E has dynamic internal logic: asserting RESET while the
-# clocks are stopped does not reset the chip.  We must pump clean E/Q
-# quadrature cycles while holding RESET low (without servicing bus
-# writes) and then release RESET so the CPU fetches $FFFE..$FFFF in
-# 6809E compatibility mode.
+# The HD63C09E is CMOS, not fully static: while clocks are stopped (for
+# instance, while editing code in Thonny), internal dynamic nodes lose
+# charge, and asserting RESET without clocks does nothing.  Following the
+# TFR/911H hardware bring-up sequence, we:
+#   1. Hold both RESET and HALT low for RESET_CYCLES (~40 ms) of E/Q
+#      clocks without servicing bus writes.
+#   2. Release RESET while keeping HALT low for HALT_CYCLES (~5 ms) so
+#      the CPU synchronizes RESET de-assertion while halted, never
+#      fetching $FFFE during an unserviced idle cycle.
+#   3. Begin serviced bus cycles and release HALT so the very next cycle
+#      serves the $FFFE..$FFFF reset vector cleanly in 6809E mode.
 
 def reset_cpu():
     release_data()
-    for g in (G_NMI, G_IRQ, G_FIRQ, G_HALT):
+    for g in (G_NMI, G_IRQ, G_FIRQ):
         release_high(g)
     assert_low(G_RESET)
+    assert_low(G_HALT)
     for _ in range(RESET_CYCLES):
         idle_cycle()
     release_high(G_RESET)
-    idle_cycle()
+    for _ in range(HALT_CYCLES):
+        idle_cycle()
+    for _ in range(4):
+        step_cycle()
+    release_high(G_HALT)
 
 
 def idle_cycle():
@@ -488,22 +516,22 @@ def release_data():
     mem32[SIO_OE_CLR] = DATA_MASK
 
 
+# Reading R/W and driving E, Q, and LED via Pin.value() avoids reading
+# bit 30 or bit 31 through `mem32[SIO_IN]`: on 32-bit MicroPython, values
+# >= 0x40000000 overflow a 31-bit small integer and allocate a heap object
+# on every bus cycle, which would trigger garbage-collection pauses that
+# freeze E and Q mid-instruction.
+
 def read_rw():
-    return (mem32[SIO_IN] >> G_RW) & 1
+    return pin_rw.value()
 
 
 def set_e(val):
-    if val:
-        mem32[SIO_OUT_SET] = BIT_E
-    else:
-        mem32[SIO_OUT_CLR] = BIT_E
+    pin_e.value(val)
 
 
 def set_q(val):
-    if val:
-        mem32[SIO_OUT_SET] = BIT_Q
-    else:
-        mem32[SIO_OUT_CLR] = BIT_Q
+    pin_q.value(val)
 
 
 def assert_low(pin):
@@ -515,10 +543,7 @@ def release_high(pin):
 
 
 def set_led(val):
-    if val:
-        mem32[SIO_OUT_SET] = BIT_LED
-    else:
-        mem32[SIO_OUT_CLR] = BIT_LED
+    pin_led.value(val)
 
 
 # ----------------------------------------------------------------------
