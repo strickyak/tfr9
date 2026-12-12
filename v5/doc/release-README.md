@@ -31,9 +31,9 @@ tfr9-release-<date>/
 ├── tether.sh                     # Self-contained POSIX launcher for bin/tether.<os>-<arch>.exe
 ├── *.pak                         # Immutable stored-ZIP software packs (unzip any .pak for raw images):
 │   ├── coco2-basic.pak           #   CoCo 2 64 KB Disk Extended Color BASIC 1.1 (TFR/911H & Centipede 32z)
-│   ├── coco3-basic.pak           #   CoCo 3 128 KB Super Extended Color BASIC 2.1 (TFR/911H & Centipede 32z)
+│   ├── coco3-basic.pak           #   CoCo 3 256 KB Super Extended Color BASIC 2.1 (TFR/911H & Centipede 32z)
 │   ├── coco2-nitros9-l1.pak      #   NitrOS-9 Level 1 via CoCo 2 floppy boot + basic09/runb (both boards)
-│   ├── coco3-nitros9-l2.pak      #   NitrOS-9 Level 2 via CoCo 3 floppy boot + basic09/runb (both boards)
+│   ├── coco3-nitros9-l2.pak      #   NitrOS-9 Level 2 (256 KB CoCo 3 80T floppy boot + basic09/runb, both boards)
 │   ├── flat65280-nitros9-l1.pak  #   NitrOS-9 Level 1 (flat65280 serial console, both boards)
 │   ├── deep65280-nitros9-l2.pak  #   NitrOS-9 Level 2 (deep65280 serial console, both boards)
 │   ├── jamesbrown.pak            #   NitrOS-9 Level 2 + FujiNet (ESP32 hat) + Unix tools + Basic09 (both boards)
@@ -220,9 +220,9 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
 | Command | Boards | Guest System / Tool & Notes |
 |---|---|---|
 | `./tether.sh coco2-basic.pak` | Both | **CoCo 2 Disk Extended Color BASIC 1.1** — 64 KB RAM + Drive 0 demos (`LOADER.BAS`, `HELLO.BAS`, `PMODE1..4.BAS`) + browser screen & keyboard on `http://localhost:8080/` |
-| `./tether.sh coco3-basic.pak` | Both | **CoCo 3 Super Extended Color BASIC 2.1** — 128 KB RAM + GIME display (`WIDTH 40`/`80`, `HSCREEN`) + browser screen & keyboard |
+| `./tether.sh coco3-basic.pak` | Both | **CoCo 3 Super Extended Color BASIC 2.1** — 256 KB RAM + GIME display (`WIDTH 40`/`80`, `HSCREEN`) + browser screen & keyboard |
 | `./tether.sh coco2-nitros9-l1.pak` | Both | **NitrOS-9 Level 1 (CoCo 2)** — floppy boot (auto-types `DOS`), includes `CMDS/basic09` and `CMDS/runb` |
-| `./tether.sh coco3-nitros9-l2.pak` | Both | **NitrOS-9 Level 2 (CoCo 3)** — floppy boot (auto-types `DOS`), 80-col CoCo 3 display, includes `CMDS/basic09` and `CMDS/runb` |
+| `./tether.sh coco3-nitros9-l2.pak` | Both | **NitrOS-9 Level 2 (256 KB CoCo 3)** — 80T floppy boot (auto-types `DOS`), 80-col CoCo 3 display, includes `CMDS/basic09` and `CMDS/runb` |
 | `./tether.sh flat65280-nitros9-l1.pak` | Both | **NitrOS-9 Level 1 (`flat65280`)** — 64 KB flat RAM + serial console + EmuDsk |
 | `./tether.sh deep65280-nitros9-l2.pak` | Both | **NitrOS-9 Level 2 (`deep65280`)** — 256 KB MMU RAM + serial console + EmuDsk |
 | `./tether.sh jamesbrown.pak` | Both | **NitrOS-9 Level 2 (`jamesbrown`)** — Unix tools (`ls`, `vi`, `man unix`), games (`tetris`), `basic09`, `info`, and hardware FujiNet Hat (`fnstatus`, `fnconfig`, `fnweather`, `fnnews`, `fnstocks`, `fnbounce`, `fnbattleship` — see `jamesbrown-fujinet-guide.md` and `jamesbrown-manual.pdf`) |

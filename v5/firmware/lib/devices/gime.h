@@ -87,7 +87,9 @@ void IN_RAM coco3_palette_write(uint addr, byte d) {
   uint idx = (addr - g_palette_base) & 0x0F;
   byte c = d & 0x3F;
   g_gime_palette[idx] = c;
-  ram[0xFFB0 + idx] = c;  // Shadow at $FFB0..$FFBF so tether --just-get-hscreen reads the active palette
+  if (!g_deep_mmu_active) {
+    ram[0xFFB0 + idx] = c;
+  }
 }
 
 struct Coco3Gime {
@@ -130,7 +132,9 @@ struct Coco3Palette {
     g_palette_base = base;
     for (int i = 0; i < 16; i++) {
       g_gime_palette[i] = 0x12;  // CoCo 3 default green
-      ram[0xFFB0 + i] = 0x12;
+      if (!g_deep_mmu_active) {
+        ram[0xFFB0 + i] = 0x12;
+      }
     }
     IoClaim(base, base + 15, "palette");
     for (int i = 0; i < 16; i++) {

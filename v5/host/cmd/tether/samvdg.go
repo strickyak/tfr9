@@ -58,14 +58,16 @@ func SamPoke1(addr uint) {
 }
 
 // coco2VideoPhysAddr returns the physical RAM address scanned by SAM/VDG or GIME in CoCo-compatible
-// mode (COCO=1). On 128K CoCo 3 BASIC, GIME always scans compatibility modes from physical Bank $38..$3B
-// ($10000..$17FFF), independent of the CPU's active MMU task registers ($FFA0..$FFAF).
+// mode (COCO=1). On CoCo 3 BASIC (128K or 256K), GIME always scans compatibility modes from physical
+// Bank $38..$3B ($10000..$17FFF in 128K, $30000..$37FFF in 256K), independent of the CPU's active
+// MMU task registers ($FFA0..$FFAF).
 func coco2VideoPhysAddr(addr uint) uint {
 	if the_ram == nil {
 		return addr & 0xFFFF
 	}
-	if c3, ok := the_ram.(*Coco3Ram); ok && !c3.mmu256K && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		return (0x10000 + (addr & 0x7FFF)) & c3.RamMask()
+	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
+		compatBase := (uint(0x38) << 13) & c3.RamMask()
+		return (compatBase + (addr & 0x7FFF)) & c3.RamMask()
 	}
 	if (*BOOTMODE & 1024) != 0 {
 		return addr & the_ram.RamMask()
@@ -77,8 +79,9 @@ func coco2VideoPeek1(addr uint) byte {
 	if the_ram == nil {
 		return 0
 	}
-	if c3, ok := the_ram.(*Coco3Ram); ok && !c3.mmu256K && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		return c3.PPeek1(0x10000 + (addr & 0x7FFF))
+	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
+		compatBase := (uint(0x38) << 13) & c3.RamMask()
+		return c3.PPeek1(compatBase + (addr & 0x7FFF))
 	}
 	if (*BOOTMODE & 1024) != 0 {
 		return the_ram.PPeek1(addr)

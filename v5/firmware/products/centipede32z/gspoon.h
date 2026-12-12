@@ -312,12 +312,18 @@ void IN_RAM DriveConsole() {
         SamTyBit = false;
 
         // Clear warm-start flags in both RAM banks and physical motherboard DRAM.
-        ram[0x10071] = 0;
-        ram[0x10072] = 0;
-        ram[0x10073] = 0;
-        ram[0x1FEED] = 0;
-        ram[0x10088] = 0x04;
-        ram[0x10089] = 0x00;
+        const uint32_t compat_base = (g_launch_mode == LAUNCH_RSBASIC_COCO3)
+                                         ? ((uint32_t)(0x38u & g_deep_mmu_mask) << 13)
+                                         : 0x10000u;
+        const uint32_t fe_base = (g_launch_mode == LAUNCH_RSBASIC_COCO3)
+                                     ? g_deep_fe_base
+                                     : 0x1E000u;
+        ram[compat_base + 0x0071] = 0;
+        ram[compat_base + 0x0072] = 0;
+        ram[compat_base + 0x0073] = 0;
+        ram[fe_base + 0x1EED] = 0;
+        ram[compat_base + 0x0088] = 0x04;
+        ram[compat_base + 0x0089] = 0x00;
         ram[0x0071] = 0;
         ram[0x0072] = 0;
         ram[0x0073] = 0;

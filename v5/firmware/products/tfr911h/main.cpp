@@ -476,6 +476,7 @@ static bool tfr911h_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& resp)
     if (coco3_basic_active) flags |= 0x01u | 0x08u;
     if (coco2_sam_ty) flags |= 0x02u;
     if (coco2_sam_p1_offset != 0) flags |= 0x04u;
+    if (g_deep_mmu_mask == 0x1Fu) flags |= 0x10u;
     if (coco2_active) flags |= 0x20u;
     uint16_t sam = coco2_sam_bits;
     resp.data[0] = (char)flags;

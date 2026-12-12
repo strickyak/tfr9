@@ -653,6 +653,7 @@ func main() {
 		if *COCO3 {
 			c3 := new(Coco3Ram)
 			c3.gimeRomMode = (*BOOTMODE & 1024) == 0
+			c3.mmu256K = true
 			io := c3.IoPhys()
 			task0 := [8]byte{0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F}
 			task1 := [8]byte{0x38, 0x30, 0x31, 0x32, 0x33, 0x3D, 0x35, 0x3F}
@@ -1377,11 +1378,13 @@ func CheckUpgradeToCoco3Ram(_addr uint, _data byte) {
 	}
 	if _, isCoco3 := the_ram.(*Coco3Ram); !isCoco3 {
 		if (_addr == 0xFF90 && (_data&0x40) != 0) || (0xFFA0 <= _addr && _addr <= 0xFFAF) {
-			log.Printf("Detected CoCo 3 MMU active (write to $%04X = $%02X): switching RAM to Coco3Ram (128K)", _addr, _data)
+			log.Printf("Detected CoCo 3 MMU active (write to $%04X = $%02X): switching RAM to Coco3Ram (256K)", _addr, _data)
 			newRam := new(Coco3Ram)
 			newRam.gimeRomMode = (*LEVEL == 0 && (*BOOTMODE&1024) == 0)
+			newRam.mmu256K = true
 			oldRam := the_ram.GetTrackRam()
 			if len(oldRam) >= 0x10000 {
+				copy(newRam.trackRam[0x30000:0x40000], oldRam[:0x10000])
 				copy(newRam.trackRam[0x10000:0x20000], oldRam[:0x10000])
 				copy(newRam.trackRam[0x00000:0x10000], oldRam[:0x10000])
 			}
@@ -1553,7 +1556,7 @@ func refreshVideoStateFromPico(ch chan []byte, verbose bool) bool {
 
 	if c3, ok := the_ram.(*Coco3Ram); ok {
 		c3.gimeRomMode = (flags & 0x01) != 0
-		c3.mmu256K = (flags&0x10) != 0 && (flags&0x01) == 0
+		c3.mmu256K = (flags & 0x10) != 0
 		c3.pia1Crb = crb
 		c3.pia1CrbValid = true
 		io := c3.IoPhys()
@@ -1595,12 +1598,11 @@ func SyncInitialRamFromPico(ch chan []byte) {
 	// are known even when tether attaches after CoCo 3 BASIC has already cold-booted.
 	refreshVideoStateFromPico(ch, true)
 
-	if c3, ok := the_ram.(*Coco3Ram); ok && !c3.mmu256K && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		// Sync all 128 KB of CoCo 3 physical RAM ($00000..$1FEFF: Blocks 0..15 incl. HSCREEN at $00000,
-		// WIDTH 40/80 at $0C000, WIDTH 32 / PMODE / BASIC vars at $10000..$17FFF, RAM-copied BASIC at
-		// $18000..$1FDFF, and constant $FE00..$FEFF page at $1FE00..$1FEFF; leaves $1FF00..$1FFFF I/O intact).
-		n := syncRamChunks(ch, 0x00000, 128*1024-256)
-		log.Printf("SyncInitialRamFromPico: synced %d bytes of CoCo 3 128K physical RAM", n)
+	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
+		// Sync all CoCo 3 physical RAM (256 KB or 128 KB minus the top 256-byte I/O shadow page).
+		total := int(c3.RamSize()) - 256
+		n := syncRamChunks(ch, 0x00000, total)
+		log.Printf("SyncInitialRamFromPico: synced %d bytes of CoCo 3 %dK physical RAM", n, c3.RamSize()/1024)
 		return
 	}
 

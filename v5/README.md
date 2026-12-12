@@ -58,9 +58,9 @@ Plug in a TFR/911H or Centipede 32z over USB and pass any `.pak` file directly t
 | `.pak` file | Boards | Description |
 |---|---|---|
 | `coco2-basic.pak` | TFR/911H, Centipede 32z | CoCo 2 64K Disk Extended Color BASIC 1.1 |
-| `coco3-basic.pak` | TFR/911H, Centipede 32z | CoCo 3 128K Super Extended Color BASIC 2.1 |
+| `coco3-basic.pak` | TFR/911H, Centipede 32z | CoCo 3 256K Super Extended Color BASIC 2.1 |
 | `coco2-nitros9-l1.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 1 (CoCo 2 floppy boot, auto-types `DOS`, incl. `basic09` & `runb`) |
-| `coco3-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (CoCo 3 floppy boot, auto-types `DOS`, incl. `basic09` & `runb`) |
+| `coco3-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (256K CoCo 3 80T floppy boot, auto-types `DOS`, incl. `basic09` & `runb`) |
 | `flat65280-nitros9-l1.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 1 (`flat65280` serial console) |
 | `deep65280-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (`deep65280` serial console) |
 | `jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 + FujiNet (ESP32 hat) + Basic09 (serial console) |

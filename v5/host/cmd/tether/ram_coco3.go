@@ -16,7 +16,7 @@ type Coco3Ram struct {
 
 type Mapping [8]uint
 
-const COCO3_RAM_SIZE = 256 * 1024 // 256K (for Fuzix / NitrOS-9 L2; 128K used in CoCo 3 BASIC mode)
+const COCO3_RAM_SIZE = 256 * 1024 // 256K (for CoCo 3 BASIC, NitrOS-9 L2, and Fuzix; 128K when mmu256K is false)
 const COCO3_RAM_MASK = COCO3_RAM_SIZE - 1
 const COCO3_IO_PHYS = COCO3_RAM_SIZE - 256
 
@@ -28,7 +28,7 @@ func (o *Coco3Ram) activeMask() uint {
 }
 
 func (o *Coco3Ram) isCoco3BasicMode() bool {
-	if o.mmu256K || (*BOOTMODE&1024) != 0 || *LEVEL != 0 {
+	if (*BOOTMODE&1024) != 0 || *LEVEL != 0 {
 		return false
 	}
 	return o.gimeRomMode || *COCO3
@@ -122,9 +122,10 @@ func (o *Coco3Ram) Poke1(addr uint, data byte) {
 	longaddr := o.Physical(addr)
 	o.trackRam[longaddr&o.activeMask()] = data
 
-	// Mirror CoCo-compatible text writes in Block 8 ($10400..$105FF) to $0400..$05FF when BP=0,
-	// matching GerbilGimePolicy::Write.
-	if o.isCoco3BasicMode() && 0x0400 <= addr && addr < 0x0600 && (longaddr>>13) == 8 {
+	// Mirror CoCo-compatible text writes in Bank $38 ($10400..$105FF in 128K, $30400..$305FF in 256K)
+	// to $0400..$05FF when BP=0, matching GerbilGimePolicy::Write / HamsterCoco3Policy::Write.
+	compatBlock := ((uint(0x38) << 13) & o.activeMask()) >> 13
+	if o.isCoco3BasicMode() && 0x0400 <= addr && addr < 0x0600 && (longaddr>>13) == compatBlock {
 		if (o.Peek1AtBlock(0xFF98, 0x3F) & 0x80) == 0 {
 			o.trackRam[addr] = data
 		}

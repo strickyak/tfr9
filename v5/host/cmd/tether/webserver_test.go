@@ -370,6 +370,95 @@ func TestCoco3MmuWriteCyclesAndGimeScreens(t *testing.T) {
 	}
 }
 
+func TestCoco3_256K_MmuAndGimeScreens(t *testing.T) {
+	c3 := new(Coco3Ram)
+	c3.gimeRomMode = true
+	c3.mmu256K = true
+	the_ram = c3
+	SamBits = 0
+	SamPoke1(0xFFC9) // F1=1 -> $0400
+
+	task0 := [8]byte{0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F}
+	task1 := [8]byte{0x38, 0x30, 0x31, 0x32, 0x33, 0x3D, 0x35, 0x3F}
+	bootPal := [16]byte{18, 36, 11, 7, 63, 31, 9, 38, 0, 18, 0, 63, 0, 18, 0, 38}
+	for s := uint(0); s < 8; s++ {
+		c3.Poke1(0xFFA0+s, task0[s])
+		c3.Poke1(0xFFA8+s, task1[s])
+	}
+	for i := uint(0); i < 16; i++ {
+		c3.Poke1(0xFFB0+i, bootPal[i])
+	}
+
+	// 1. CoCo-compatible WIDTH 32 ($FF90 = 0xC8) in 256K maps Bank $38 to physical $30000!
+	c3.Poke1(0xFF90, 0xC8)
+	c3.Poke1(0xFF91, 0x00)
+	c3.Poke1(0x0400, 0xAF) // blue SG4 full block -> physical $30400
+	if c3.PPeek1(0x30400) != 0xAF {
+		t.Fatalf("256K WIDTH 32 write missed physical 0x30400 (got 0x%02X)", c3.PPeek1(0x30400))
+	}
+	c3.Poke1(0xFFA0, 0x00) // remap $FFA0 to Block 0; GIME COCO=1 must still scan $30400!
+	frame32 := GetScreenForWebsocket()
+	if len(frame32) != 9+256*192*3 {
+		t.Fatalf("256K WIDTH 32: unexpected frame length %d", len(frame32))
+	}
+	if frame32[9] != 50 || frame32[10] != 80 || frame32[11] != 220 {
+		t.Errorf("256K WIDTH 32 pixel 0 expected Blue (50,80,220), got RGB(%d,%d,%d)",
+			frame32[9], frame32[10], frame32[11])
+	}
+	c3.Poke1(0xFFA0, 0x38)
+
+	// 2. MC3 constant $FE00..$FEFF page in 256K maps to $3FE00 (and MC3=0 maps through slot 7).
+	c3.Poke1(0xFFA7, 0x00)
+	c3.Poke1(0xFE04, 80)
+	if c3.PPeek1(0x3FE04) != 80 {
+		t.Fatalf("256K MC3=1 $FE04 write missed physical 0x3FE04 (got %d)", c3.PPeek1(0x3FE04))
+	}
+	c3.Poke1(0xFF90, 0x40) // MC3=0 (e.g. NitrOS-9 L2 all-RAM slot 7)
+	c3.Poke1(0xFE04, 99)
+	if c3.PPeek1(0x01E04) != 99 {
+		t.Fatalf("256K MC3=0 $FE04 write with $FFA7=0 missed physical 0x01E04 (got %d)", c3.PPeek1(0x01E04))
+	}
+	c3.Poke1(0xFFA7, 0x3F)
+
+	// 3. Native GIME WIDTH 80 in 256K ($FF9D=$D8 -> 0xD800*8 & 0x3FFFF = $2C000, Block $36 = 22 -> $2C000).
+	c3.Poke1(0xFF90, 0x4C)
+	c3.Poke1(0xFF98, 0x03)
+	c3.Poke1(0xFF99, 0x15)
+	c3.Poke1(0xFF9D, 0xD8)
+	c3.Poke1(0xFF9E, 0x00)
+	c3.Poke1(0xFFA1, 0x36)
+	c3.Poke1(0x2000, 'Z')
+	c3.Poke1(0x2001, 0x00)
+	c3.Poke1(0xFFA1, 0x39)
+	if c3.PPeek1(0x2C000) != 'Z' {
+		t.Fatalf("256K WIDTH 80 write via $FFA1=$36 missed physical 0x2C000 (got 0x%02X)", c3.PPeek1(0x2C000))
+	}
+	frame80 := GetScreenForWebsocket()
+	if len(frame80) != 9+640*192*3 {
+		t.Fatalf("256K WIDTH 80: unexpected frame length %d", len(frame80))
+	}
+
+	// 4. Native GIME HSCREEN 2 in 256K ($FF9D=$C0 -> 0xC000*8 & 0x3FFFF = $20000, Task 1 slot 1 = $30 -> $20000).
+	c3.Poke1(0xFF98, 0x80)
+	c3.Poke1(0xFF99, 0x1E)
+	c3.Poke1(0xFF9D, 0xC0)
+	c3.Poke1(0xFF9E, 0x00)
+	c3.Poke1(0xFF91, 0x01)
+	c3.Poke1(0x2000, 0x32) // Red, Blue
+	c3.Poke1(0xFF91, 0x00)
+	if c3.PPeek1(0x20000) != 0x32 {
+		t.Fatalf("256K HSCREEN 2 write via Task 1 $30 missed physical 0x20000 (got 0x%02X)", c3.PPeek1(0x20000))
+	}
+	frameHs2 := GetScreenForWebsocket()
+	if len(frameHs2) != 9+320*192*3 {
+		t.Fatalf("256K HSCREEN 2: unexpected frame length %d", len(frameHs2))
+	}
+	if frameHs2[9] != 220 || frameHs2[10] != 50 || frameHs2[11] != 50 {
+		t.Errorf("256K HSCREEN 2 pixel 0 expected Red (220,50,50), got RGB(%d,%d,%d)",
+			frameHs2[9], frameHs2[10], frameHs2[11])
+	}
+}
+
 func TestServeSessionAndAutoPortStep(t *testing.T) {
 	defer resetBoardLabelState()
 	setBoardLabel("p=1,b=centipede,v=32z,id=z99,name=zGengar")

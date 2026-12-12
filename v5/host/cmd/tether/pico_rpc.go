@@ -1148,13 +1148,8 @@ func RunJustGetHscreen(arg string) {
 
 	bytesPerRow := width * bpp / 8
 	totalBytes := bytesPerRow * height
-	addr := 0x00000 // In CoCo 3, Task 1 graphics buffer is at physical Block 0..3 (0x00000)
-
-	data, err := fetchRamRange(ch, addr, totalBytes)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "%s: %v\n", label, err)
-		os.Exit(1)
-	}
+	addr := 0x00000
+	haveLivePalette := false
 
 	// Default 16-color composite palette
 	defaultPalette := []color.RGBA{
@@ -1179,12 +1174,39 @@ func RunJustGetHscreen(arg string) {
 	palette := make([]color.RGBA, 16)
 	copy(palette, defaultPalette)
 
-	// Fetch palette registers $FFB0-$FFBF from Pico RAM
-	palData, err := fetchRamRange(ch, 0xFFB0, 16)
-	if err == nil && len(palData) == 16 {
+	// Query live GIME video state so 128K ($00000) and 256K ($20000 / custom $FF9D..$FF9E)
+	// framebuffer addresses and GIME palette registers ($FFB0..$FFBF) are exact.
+	if vsResp, err := PicoRpcCall(ch, "get-video-state", nil, 1500*time.Millisecond); err == nil && vsResp.Status == 0 && len(vsResp.Data) >= 54 {
+		ramMask := uint(0x1FFFF)
+		if (vsResp.Data[0] & 0x10) != 0 {
+			ramMask = 0x3FFFF
+		}
+		vsc := (uint(vsResp.Data[6+13]) << 8) | uint(vsResp.Data[6+14])
+		if (vsResp.Data[6]&0x80) == 0 && (vsResp.Data[6+8]&0x80) != 0 {
+			addr = int((vsc * 8) & ramMask)
+		} else {
+			addr = int((uint(0x30) << 13) & ramMask)
+		}
 		for i := 0; i < 16; i++ {
-			code := palData[i] & 0x3F
-			palette[i] = coco3ColorToRGBA(code)
+			palette[i] = coco3ColorToRGBA(vsResp.Data[38+i] & 0x3F)
+		}
+		haveLivePalette = true
+	}
+
+	data, err := fetchRamRange(ch, addr, totalBytes)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", label, err)
+		os.Exit(1)
+	}
+
+	if !haveLivePalette {
+		// Fallback for firmware without get-video-state: fetch $FFB0-$FFBF from Pico RAM
+		palData, err := fetchRamRange(ch, 0xFFB0, 16)
+		if err == nil && len(palData) == 16 {
+			for i := 0; i < 16; i++ {
+				code := palData[i] & 0x3F
+				palette[i] = coco3ColorToRGBA(code)
+			}
 		}
 	}
 

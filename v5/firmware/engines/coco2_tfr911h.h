@@ -135,20 +135,20 @@ static void setup_coco2_basic() {
 
 // ═══════════════════════════════════════════════════════════════════
 // Engine `hamster_coco3`: CoCo 3 Super Extended BASIC 2.1 + Disk 1.1 on TFR/911H
-//   - 128 KB guest RAM at ram[0x00000..0x1FFFF] (blocks $30..$3F, mask 0x0F)
-//   - 32 KB SRAM-cached CoCo 3 ROM at ram[0x20000..0x27FFF]
-//   -  8 KB SRAM-cached Disk 1.1 ROM at ram[0x28000..0x29FFF]
+//   - 256 KB guest RAM at ram[0x00000..0x3FFFF] (32 blocks of 8 KB, mask 0x1F)
+//   - 32 KB SRAM-cached CoCo 3 ROM in dedicated sram_coco3_rom[]
+//   -  8 KB SRAM-cached Disk 1.1 ROM in dedicated sram_disk11_rom[]
 // ═══════════════════════════════════════════════════════════════════
-constexpr uint32_t kCoco3RomSramBase    = 0x20000u;
-constexpr uint32_t kCoco3Disk11SramBase = 0x28000u;
+static byte sram_coco3_rom[32 * 1024];
+static byte sram_disk11_rom[8 * 1024];
 inline volatile bool coco3_basic_active = false;
 
 static byte IN_RAM coco3_tfr_vector_reader(uint addr) {
-  return ram[kCoco3RomSramBase + 0x7FF0u + (addr & 0x0Fu)];
+  return sram_coco3_rom[0x7FF0u + (addr & 0x0Fu)];
 }
 
 static void IN_RAM coco3_tfr_vector_writer(uint addr, byte d) {
-  ram[0x1FFF0u + (addr & 0x0Fu)] = d;
+  ram[(g_deep_fe_base | 0x1FF0u) + (addr & 0x0Fu)] = d;
 }
 
 static void coco3_60hz_tick() {
@@ -170,6 +170,7 @@ static void Install_Coco3_Basic_IO() {
   for (uint16_t i = 0; i < 16u; i++) {
     IoSet((uint16_t)(vec_base + i), coco3_tfr_vector_reader, coco3_tfr_vector_writer);
   }
+  g_deep_mmu_active = true;
   g_timer_60hz_fn = coco3_60hz_tick;
   g_rx_poll_fn = coco2_poll_rx;
   g_term_acia_arrow_keys = true;
@@ -182,19 +183,23 @@ static void setup_coco3_basic() {
   sim_control_reg = 0;
   coco3_basic_active = false;
 
-  // 1. Clear 128 KB CoCo 3 RAM and populate SRAM-cached CoCo 3 + Disk 1.1 ROMs.
-  memset(ram, 0, 128 * 1024);
-  memcpy(&ram[kCoco3RomSramBase], kCoco3RomFlash, sizeof(kCoco3RomFlash));
-  memcpy(&ram[kCoco3Disk11SramBase], kDisk11RomFlash, sizeof(kDisk11RomFlash));
+  // 1. Clear 256 KB CoCo 3 RAM and populate dedicated SRAM-cached CoCo 3 + Disk 1.1 ROMs.
+  memset(ram, 0, 256 * 1024);
+  memcpy(sram_coco3_rom, kCoco3RomFlash, sizeof(kCoco3RomFlash));
+  memcpy(sram_disk11_rom, kDisk11RomFlash, sizeof(kDisk11RomFlash));
 
-  // Pre-populate INTIMAGE ($1FEED..$1FEFD) with validity flag = 0 (cold boot) + vectors.
-  memcpy(&ram[0x1FEED], &ram[kCoco3RomSramBase + 0x4359], 19);
-  ram[0x1FEED] = 0;
-  memcpy(&ram[0x1FFF0], &ram[kCoco3RomSramBase + 0x7FF0], 16);
+  // 2. Initialize 256 KB MMU task maps (32 blocks of 8 KB, mask 0x1F; blocks $38..$3F -> $30000..$3FFFF).
+  g_deep_mmu_mask = 0x1F;
+  g_deep_fe_base  = 0x3E000u;
+  const uint32_t rom_ram_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
+  memcpy(&ram[rom_ram_base], sram_coco3_rom, sizeof(sram_coco3_rom));
+  memcpy(&ram[rom_ram_base + 0x4000u], sram_disk11_rom, sizeof(sram_disk11_rom));
 
-  // 2. Initialize 128 KB MMU task maps (power-on defaults).
-  g_deep_mmu_mask = 0x0F;
-  g_deep_fe_base  = 0x1E000;
+  // Pre-populate INTIMAGE ($3FEED..$3FEFD) with validity flag = 0 (cold boot) + vectors ($3FFF0..$3FFFF).
+  memcpy(&ram[g_deep_fe_base + 0x1EEDu], &sram_coco3_rom[0x4359u], 19);
+  ram[g_deep_fe_base + 0x1EEDu] = 0;
+  memcpy(&ram[g_deep_fe_base + 0x1FF0u], &sram_coco3_rom[0x7FF0u], 16);
+
   static const uint8_t kTask0[8] = {0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F};
   static const uint8_t kTask1[8] = {0x38, 0x30, 0x31, 0x32, 0x33, 0x3D, 0x35, 0x3F};
   for (int s = 0; s < 8; s++) {
@@ -221,6 +226,6 @@ static void setup_coco3_basic() {
   coco3_basic_active = true;
 
   uint16_t reset_vec = ((uint16_t)coco3_tfr_vector_reader(0xFFFEu) << 8) | coco3_tfr_vector_reader(0xFFFFu);
-  cobs_printf("[coco3: 128KB RAM + SuperExtBAS 2.1 + DiskBAS 1.1 ready, reset=$%04X]\n",
+  cobs_printf("[coco3: 256KB RAM + SuperExtBAS 2.1 + DiskBAS 1.1 ready, reset=$%04X]\n",
               (unsigned)reset_vec);
 }

@@ -44,7 +44,7 @@ byte IN_RAM coco3_basic_vec_reader(uint addr) {
   return sram_coco3_rom[0x7FF0u + (addr & 0x0Fu)];
 }
 void IN_RAM coco3_basic_vec_writer(uint addr, byte d) {
-  ram[0x1FFF0u + (addr & 0x0Fu)] = d;
+  ram[(g_deep_fe_base | 0x1FF0u) + (addr & 0x0Fu)] = d;
 }
 
 // ── Fuzix CoCo2Centipede Devices ($FF60..$FF6C) ──
@@ -266,13 +266,14 @@ static void setup_centipede_rsbasic_coco3() {
   IoReset();
   SamP1Bit = false;
   SamTyBit = false;
-  g_deep_mmu_mask = 0x0F;      // 128 KB CoCo 3 (16 blocks of 8 KB)
-  g_deep_fe_base  = 0x1E000;   // Block 15
+  g_deep_mmu_mask = 0x1F;      // 256 KB CoCo 3 (32 blocks of 8 KB)
+  g_deep_fe_base  = 0x3E000;   // Block 31 ($3F & 0x1F)
+  g_deep_mmu_active = true;
   g_gime_rom_mode = true;
   g_disk11_rom_enabled = g_config.rom_disk11;
   g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc;
 
-  memset(ram, 0, 128 * 1024);
+  memset(ram, 0, 256 * 1024);
   memcpy(sram_coco3_rom, kCoco3RomFlash, sizeof(kCoco3RomFlash));
   if (g_disk11_rom_enabled) {
     memcpy(sram_disk11_rom, kDisk11RomFlash, sizeof(kDisk11RomFlash));
@@ -296,15 +297,16 @@ static void setup_centipede_rsbasic_coco3() {
   sram_coco3_rom[0xA087 - 0x8000 + 3] = 0x20;  // BRA $A093
   sram_coco3_rom[0xA087 - 0x8000 + 4] = 0x07;
 
-  // Pre-populate RAM blocks 12..15 ($18000..$1FFFF) with patched CoCo 3 ROM (+ Disk 1.1 at $1C000 if enabled)
-  memcpy(ram + 0x18000, sram_coco3_rom, 0x8000);
+  // Pre-populate RAM blocks $3C..$3F ($38000..$3FFFF) with patched CoCo 3 ROM (+ Disk 1.1 at $3C000 if enabled)
+  const uint32_t rom_ram_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
+  memcpy(ram + rom_ram_base, sram_coco3_rom, 0x8000);
   if (g_disk11_rom_enabled) {
-    memcpy(ram + 0x1C000, sram_disk11_rom, 0x2000);
+    memcpy(ram + rom_ram_base + 0x4000u, sram_disk11_rom, 0x2000);
   }
-  // Pre-populate INTIMAGE ($1FEED..$1FEFD) with validity flag $1FEED = 0 (forces cold boot) + vectors
-  memcpy(ram + 0x1FEED, sram_coco3_rom + 0x4359, 19);
-  ram[0x1FEED] = 0;
-  memcpy(ram + 0x1FFF0, sram_coco3_rom + 0x7FF0, 16);
+  // Pre-populate INTIMAGE ($3FEED..$3FEFD) with validity flag = 0 (forces cold boot) + vectors ($3FFF0..$3FFFF)
+  memcpy(ram + g_deep_fe_base + 0x1EEDu, sram_coco3_rom + 0x4359, 19);
+  ram[g_deep_fe_base + 0x1EEDu] = 0;
+  memcpy(ram + g_deep_fe_base + 0x1FF0u, sram_coco3_rom + 0x7FF0, 16);
 
   // CoCo 3 power-on MMU task maps
   static const uint8_t kTask0[8] = {0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F};

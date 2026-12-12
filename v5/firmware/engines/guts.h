@@ -239,25 +239,26 @@ struct HamsterCoco2Policy {
   }
 };
 
-// 6. hamster_coco3: 128 KB CoCo 3 GIME/MMU RAM + SRAM-cached CoCo 3 / Disk 1.1 ROM + PIA/SAM/WD1773.
+// 6. hamster_coco3: 256 KB CoCo 3 GIME/MMU RAM + SRAM-cached CoCo 3 / Disk 1.1 ROM + PIA/SAM/WD1773.
 //    Serves `rsbasic for coco3` on TFR/911H.
 struct HamsterCoco3Policy {
   static FORCE_INLINE bool IrqNeeded()  { return coco2_irq_needed() || gime_irq_needed(); }
   static FORCE_INLINE bool FirqNeeded() { return coco2_firq_needed(); }
   static FORCE_INLINE uint32_t TranslateAddr(uint addr) {
     if (unlikely(addr >= 0xFE00u && (g_gime_init0 & 0x08u) != 0)) {
-      return 0x1E000u | (addr & 0x1FFFu);
+      return g_deep_fe_base | (addr & 0x1FFFu);
     }
     return task_mmu_base[(addr >> 13) & 7u] | (addr & 0x1FFFu);
   }
   static FORCE_INLINE byte Read(uint addr) {
     if (likely(addr < 0xFF00u)) {
       uint32_t atrans = TranslateAddr(addr);
-      if (!coco2_sam_ty && 0x18000u <= atrans && atrans < 0x1FE00u) {
-        if ((g_gime_init0 & 0x02u) == 0 && 0x1C000u <= atrans && atrans < 0x1E000u) {
-          return ram[kCoco3Disk11SramBase + (atrans - 0x1C000u)];
+      const uint32_t rom_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
+      if (!coco2_sam_ty && rom_base <= atrans && atrans < rom_base + 0x7E00u) {
+        if ((g_gime_init0 & 0x02u) == 0 && rom_base + 0x4000u <= atrans && atrans < rom_base + 0x6000u) {
+          return sram_disk11_rom[atrans - (rom_base + 0x4000u)];
         }
-        return ram[kCoco3RomSramBase + (atrans - 0x18000u)];
+        return sram_coco3_rom[atrans - rom_base];
       }
       return ram[atrans];
     }
@@ -268,8 +269,9 @@ struct HamsterCoco3Policy {
     if (likely(addr < 0xFF00u)) {
       uint32_t atrans = TranslateAddr(addr);
       ram[atrans] = value;
-      // Mirror CoCo 3 32x16 text writes in Block 8 ($10400..$105FF) to $0400..$05FF when BP=0.
-      if ((g_gime_regs[8] & 0x80u) == 0 && 0x0400u <= addr && addr < 0x0600u && (atrans >> 13) == 8u) {
+      // Mirror CoCo 3 32x16 text writes in Block $38 to $0400..$05FF when BP=0.
+      if ((g_gime_regs[8] & 0x80u) == 0 && 0x0400u <= addr && addr < 0x0600u &&
+          (atrans >> 13) == (0x38u & g_deep_mmu_mask)) {
         ram[addr] = value;
       }
       return;

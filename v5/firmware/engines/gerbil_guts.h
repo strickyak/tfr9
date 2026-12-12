@@ -18,10 +18,11 @@
 #define GERBIL_LOW_WATERMARK 250
 #endif
 
-// Staging slices in the top 40 KB of the 256 KB `ram[]` array for 64K/128K BASIC modes
-// so core 1 reads Disk 1.1 ROM and CoCo 3 ROM from zero-wait-state SRAM without wasting 40 KB of static .data!
-static inline byte* const sram_coco3_rom  = ram + (216 * 1024);  // 32 KB: 216 KB .. 248 KB
-static inline byte* const sram_disk11_rom = ram + (248 * 1024);  //  8 KB: 248 KB .. 256 KB
+// Dedicated SRAM ROM staging arrays outside `ram[256 * 1024]` so all 32 x 8 KB frames of `ram[]`
+// remain available as pure 256 KB guest RAM in CoCo 3 / NitrOS-9 Level 2 modes while Core 1 reads
+// Disk 1.1 ROM and CoCo 3 ROM from zero-wait-state SRAM.
+static byte sram_coco3_rom[32 * 1024];
+static byte sram_disk11_rom[8 * 1024];
 
 // Shared foreground state configured on core 0 before `BG2FG_EXIT_CONSOLE`:
 volatile bool SamTyBit = false;
@@ -116,19 +117,20 @@ FORCE_INLINE void IN_RAM GerbilPushWrite(uint abus, byte dbus) {
 }
 
 FORCE_INLINE void IN_RAM ShadowSamAndPiaWrite(uint abus, byte dbus) {
+  const bool shadow_low64k = !g_deep_mmu_active && !g_gime_rom_mode;
   if ((abus & 0xFFE3u) == 0xFF02u) {
     g_pia0_ff02 = dbus;
-    ram[0xFF02] = dbus;
+    if (shadow_low64k) ram[0xFF02] = dbus;
   } else if ((abus & 0xFFE3u) == 0xFF23u) {
     g_pia1_crb = dbus;
-    ram[0xFF23] = dbus;
+    if (shadow_low64k) ram[0xFF23] = dbus;
   } else if ((abus & 0xFFE3u) == 0xFF22u) {
     if (g_pia1_crb & 0x04u) {
       g_pia1_ff22 = dbus;
-      ram[0xFF22] = dbus;
+      if (shadow_low64k) ram[0xFF22] = dbus;
     }
   } else if (abus >= 0xFFC0u && abus <= 0xFFDFu) {
-    ram[abus] = dbus;
+    if (shadow_low64k) ram[abus] = dbus;
     uint bit = (abus - 0xFFC0u) >> 1;
     if (abus & 1u) {
       g_sam_bits = (uint16_t)(g_sam_bits | (1u << bit));
@@ -236,14 +238,16 @@ struct GerbilGimePolicy {
   static FORCE_INLINE bool Read(uint, uint abus, byte& dbus) {
     if (likely(abus < 0xFF00u)) {
       uint32_t atrans = TranslateAddr(abus);
-      if (g_gime_rom_mode && !SamTyBit && 0x18000u <= atrans && atrans < 0x1FE00u) {
-        // Real TCC1014 GIME maps ROM into physical blocks $3C..$3F ($18000..$1FDFF) when TY=0 ($FFDE),
+      const uint32_t rom_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
+      if (g_gime_rom_mode && !SamTyBit && rom_base <= atrans && atrans < rom_base + 0x7E00u) {
+        // Real TCC1014 GIME maps ROM into physical blocks $3C..$3F when TY=0 ($FFDE),
         // while blocks $30..$3B (e.g. Task 1 graphics block $33 at $8000 and Task 1 stack block $35 at $DFFF)
         // read RAM! INIT0 ($FF90) bit 1 selects 32K internal ROM (1) vs 16K internal + 16K cart (0).
-        if (g_disk11_rom_enabled && (g_gime_init0 & 0x02u) == 0 && 0x1C000u <= atrans && atrans < 0x1E000u) {
-          dbus = sram_disk11_rom[atrans - 0x1C000u];
+        if (g_disk11_rom_enabled && (g_gime_init0 & 0x02u) == 0 &&
+            rom_base + 0x4000u <= atrans && atrans < rom_base + 0x6000u) {
+          dbus = sram_disk11_rom[atrans - (rom_base + 0x4000u)];
         } else {
-          dbus = sram_coco3_rom[atrans - 0x18000u];
+          dbus = sram_coco3_rom[atrans - rom_base];
         }
         return true;
       }
@@ -275,10 +279,10 @@ struct GerbilGimePolicy {
       // and when TY=1 ($FFDF) both reads and writes access RAM (incl. $E0E1..$E0F0 MMU tables).
       uint32_t atrans = TranslateAddr(abus);
       ram[atrans] = dbus;
-      // Mirror CoCo 3 text writes in Block 8 ($10400..$105FF) to $0400..$05FF when not in bitplane graphics (BP=0)
-      // so `tether --just-get-text` works without overwriting HSCREEN pixels in Block 0!
+      // Mirror CoCo 3 text writes in Block $38 to $0400..$05FF when not in bitplane graphics (BP=0)
+      // so `tether --just-get-text` works without overwriting HSCREEN pixels in Block $30!
       if (g_gime_rom_mode && (g_gime_regs[8] & 0x80u) == 0 &&
-          0x0400u <= abus && abus < 0x0600u && (atrans >> 13) == 8u) {
+          0x0400u <= abus && abus < 0x0600u && (atrans >> 13) == (0x38u & g_deep_mmu_mask)) {
         ram[abus] = dbus;
       }
       return;
@@ -291,7 +295,6 @@ struct GerbilGimePolicy {
       return;
     }
     if (unlikely(g_floppy_enabled && 0x40u <= lo && lo < 0x60u)) {
-      ram[abus] = dbus;
       FloppyImpl::WriteScsFloppy(abus, dbus);
       return;
     }
