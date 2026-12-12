@@ -94,16 +94,17 @@ func TestGetHscreenModes(t *testing.T) {
 	// Test all 4 standard CoCo 3 HSCREEN modes
 	// Mode 1: 0x15 (320x192, 4 colors, bpp=2)
 	// Mode 2: 0x1E (320x192, 16 colors, bpp=4)
-	// Mode 3: 0x14 (640x192, 2 colors, bpp=1, downsampled to 320)
-	// Mode 4: 0x1D (640x192, 4 colors, bpp=2, downsampled to 320)
+	// Mode 3: 0x14 (640x192, 2 colors, bpp=1, full 640 width)
+	// Mode 4: 0x1D (640x192, 4 colors, bpp=2, full 640 width)
 	testModes := []struct {
 		mode    int
 		ff99Val byte
+		outW    int
 	}{
-		{1, 0x15},
-		{2, 0x1E},
-		{3, 0x14},
-		{4, 0x1D},
+		{1, 0x15, 320},
+		{2, 0x1E, 320},
+		{3, 0x14, 640},
+		{4, 0x1D, 640},
 	}
 
 	for _, tm := range testModes {
@@ -116,8 +117,8 @@ func TestGetHscreenModes(t *testing.T) {
 			t.Fatalf("HSCREEN %d: GetHscreenScreen returned nil", tm.mode)
 		}
 
-		// Expected length: 1 (OpBitmap) + 2 (X) + 2 (Y) + 2 (W) + 2 (H) + (320 * 192 * 3 RGB)
-		expectedLen := 9 + (320 * 192 * 3)
+		// Expected length: 1 (OpBitmap) + 2 (X) + 2 (Y) + 2 (W) + 2 (H) + (outW * 192 * 3 RGB)
+		expectedLen := 9 + (tm.outW * 192 * 3)
 		if len(screenData) != expectedLen {
 			t.Errorf("HSCREEN %d: expected length %d, got %d", tm.mode, expectedLen, len(screenData))
 		}
@@ -171,16 +172,27 @@ func TestGetGimeTextModes(t *testing.T) {
 		t.Errorf("WIDTH 40: expected len %d, got %d", expectedLen, len(screen40))
 	}
 
-	// 3. Test WIDTH 80 mode:
+	// 3. Test WIDTH 80 mode (full 640x192 resolution, no lossy 2:1 horizontal glyph dropping):
 	// $FF99 = 0x15 (80 cols, attributes enabled)
 	ram.Poke1(0xFF99, 0x15)
+	ram.trackRam[base+0] = 'x'
+	ram.trackRam[base+1] = 0x00 // fg=palette[8] (black 0,0,0), bg=palette[0] (green)
 
 	screen80 := GetScreenForWebsocket()
 	if screen80 == nil {
 		t.Fatalf("GetScreenForWebsocket returned nil for WIDTH 80")
 	}
-	if len(screen80) != expectedLen {
-		t.Errorf("WIDTH 80: expected len %d, got %d", expectedLen, len(screen80))
+	expectedLen80 := 9 + (640 * 192 * 3)
+	if len(screen80) != expectedLen80 {
+		t.Fatalf("WIDTH 80: expected len %d, got %d", expectedLen80, len(screen80))
+	}
+	// Verify 'x' preserves all 5 columns of its diagonal strokes (px=1..5 across py=3..7)
+	for _, pt := range [][2]int{{1, 3}, {2, 4}, {3, 5}, {4, 6}, {5, 7}, {5, 3}, {4, 4}, {2, 6}, {1, 7}} {
+		off := 9 + (pt[1]*640+pt[0])*3
+		if screen80[off] != 0 || screen80[off+1] != 0 || screen80[off+2] != 0 {
+			t.Errorf("WIDTH 80 'x' diagonal stroke missing at (px=%d, py=%d): got RGB(%d,%d,%d)",
+				pt[0], pt[1], screen80[off], screen80[off+1], screen80[off+2])
+		}
 	}
 
 	// 4. Test CoCo 1/2 mode (Coco1Ram):

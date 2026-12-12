@@ -347,8 +347,11 @@ L2_COCO3=$(find_first \
   "${V5_IMG_COCO3_L2_FLOPPY:-}" \
   "${V5_DSK_COCO3_L2:-}" \
   "$V5_ROOT/build/l2_coco3.dsk" \
-  "$V5_ROOT/images/l2_coco3.dsk" \
-  "$SHELF/nitros9/recipes/coco3/floppy/l2_coco3.dsk" || true)
+  "$V5_ROOT/images/l2_coco3.dsk" || true)
+if [ -z "$L2_COCO3" ] && [ -d "$SHELF/nitros9/recipes/coco3/floppy" ]; then
+  sh "$V5_ROOT/scripts/make-coco3-l2-dsk.sh" "$V5_ROOT/build/l2_coco3.dsk"
+  L2_COCO3="$V5_ROOT/build/l2_coco3.dsk"
+fi
 if [ -n "$L2_COCO3" ]; then
   d="$STAGE_ROOT/coco3-nitros9-l2"
   mkdir -p "$d"

@@ -2,9 +2,11 @@
 # make-coco3-l2-dsk.sh -- build CoCo 3 NitrOS-9 Level 2 (6809) floppy disk image
 # build/l2_coco3.dsk for coco3-nitros9-l2.pak (universal: TFR/911H + Centipede 32z).
 #
-# Uses $SHELF/nitros9/recipes/coco3/floppy (CPU=6809, 40T/2S/18spt = 360 KB,
-# includes CMDS/basic09, CMDS/runb, gfx, gfx2, inkey, syscall, grfdrv, shell),
-# staged in build/coco3-l2-work/ with two universal-hardware adaptations:
+# Uses $SHELF/nitros9/recipes/coco3/floppy (CPU=6809, TRACKS=80: 80T/2S/18spt = 720 KB,
+# includes CMDS/basic09, CMDS/runb, gfx, gfx2, inkey, syscall, grfdrv, shell,
+# plus all standard Level 2 commands: mmap, smap, pmap, proc, dmem, modpatch,
+# montype, reboot, wcreate, minted, cputype, cobbler, os9gen), staged in
+# build/coco3-l2-work/ with two universal-hardware adaptations:
 #   1. os/jamesbrown-32z/modules/clock.asm: uses motherboard PIA0 ($FF00-$FF03)
 #      60 Hz VSYNC _IRQ instead of GIME $FF92 VBORD IRQ, so keyboard scanning
 #      (vtio.dr D.AltIRQ) and clock ticks work on Centipede 32z (CoCo 2/3
@@ -33,12 +35,18 @@ fi
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cp "$RECIPE_DIR/defsfile" "$RECIPE_DIR/recipe.mak" "$WORK/"
+cat >> "$WORK/recipe.mak" <<'EOF'
+
+# Add standard Level 2 & CoCo 3 Level 2 commands omitted from Level-1 STDCMDS.
+LEVEL2_EXTRA_CMDS = cobbler cputype dmem minted mmap modpatch montype os9gen pmap proc reboot smap wcreate
+CMDS_EXTRA += $(LEVEL2_EXTRA_CMDS)
+EOF
 sed 's|include \.\./coco3\.mak|include $(NITROS9DIR)/recipes/coco3/coco3.mak|' \
   "$RECIPE_DIR/makefile" > "$WORK/makefile"
 cp "$CLOCK_ASM" "$WORK/clock.asm"
 
 # Clear inherited MAKEFLAGS/MFLAGS so `make -B release` does not break recipe sub-make.
-MAKEFLAGS= MFLAGS= make -C "$WORK" NITROS9DIR="$SHELF/nitros9" CPU=6809
+MAKEFLAGS= MFLAGS= make -C "$WORK" NITROS9DIR="$SHELF/nitros9" CPU=6809 TRACKS=80
 
 mkdir -p "$(dirname "$OUT")"
 cp "$WORK/l2_coco3.dsk" "$OUT"
@@ -71,4 +79,4 @@ if len(buf) >= trk34_off + 18 * 256 and buf[trk34_off:trk34_off+2] == b"OS" and 
         open(p, "wb").write(buf)
 PY
 
-echo "built $OUT (6809 CoCo 3 NitrOS-9 L2, PIA0 60Hz clock, CMDS/basic09 + CMDS/runb)"
+echo "built $OUT (80-track 720KB 6809 CoCo 3 NitrOS-9 L2, PIA0 60Hz clock, full L2 CMDS + basic09/runb)"

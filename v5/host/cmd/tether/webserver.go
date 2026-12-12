@@ -642,25 +642,25 @@ func handleWebSocket(wcc *WebConsoleConfig) func(w http.ResponseWriter, r *http.
 			// Prepare the Binary Buffer
 			buf := new(bytes.Buffer)
 
-			// 1. Draw Status Strip (Bottom Area y=200..249)
+			// 1. Draw Status Strip (Bottom Area y=400..499 on 640x500 canvas)
 			buf.WriteByte(OpSetColor)
 			buf.Write([]byte{36, 40, 36})
 
 			buf.WriteByte(OpFillRect)
 			binary.Write(buf, binary.LittleEndian, uint16(0))   // X
-			binary.Write(buf, binary.LittleEndian, uint16(200)) // Y (Start below screen)
-			binary.Write(buf, binary.LittleEndian, uint16(320)) // W
-			binary.Write(buf, binary.LittleEndian, uint16(50))  // H
+			binary.Write(buf, binary.LittleEndian, uint16(400)) // Y (Start below screen)
+			binary.Write(buf, binary.LittleEndian, uint16(640)) // W
+			binary.Write(buf, binary.LittleEndian, uint16(100)) // H
 
-			// 2. Clear Screen Surround (Top Area y=0..199)
+			// 2. Clear Screen Surround (Top Area y=0..399 on 640x500 canvas)
 			buf.WriteByte(OpSetColor)
 			buf.Write([]byte{0, 0, 0}) // Black
 
 			buf.WriteByte(OpFillRect)
 			binary.Write(buf, binary.LittleEndian, uint16(0))
 			binary.Write(buf, binary.LittleEndian, uint16(0))
-			binary.Write(buf, binary.LittleEndian, uint16(320))
-			binary.Write(buf, binary.LittleEndian, uint16(200))
+			binary.Write(buf, binary.LittleEndian, uint16(640))
+			binary.Write(buf, binary.LittleEndian, uint16(400))
 
 			// 3. Draw Active VDG / GIME Framebuffer
 			pixelData := GetScreenForWebsocket()
@@ -670,15 +670,15 @@ func handleWebSocket(wcc *WebConsoleConfig) func(w http.ResponseWriter, r *http.
 
 			// 4. Draw Live Video Mode Status Line
 			statusText := Coco2StatusLine()
-			if len(statusText) > 42 {
-				statusText = statusText[:42]
+			if len(statusText) > 54 {
+				statusText = statusText[:54]
 			}
 			if len(statusText) > 0 {
 				buf.WriteByte(OpSetColor)
 				buf.Write([]byte{160, 230, 160})
 				buf.WriteByte(OpText)
-				binary.Write(buf, binary.LittleEndian, uint16(10))
-				binary.Write(buf, binary.LittleEndian, uint16(222))
+				binary.Write(buf, binary.LittleEndian, uint16(20))
+				binary.Write(buf, binary.LittleEndian, uint16(444))
 				buf.WriteByte(byte(len(statusText)))
 				buf.WriteString(statusText)
 
@@ -686,8 +686,8 @@ func handleWebSocket(wcc *WebConsoleConfig) func(w http.ResponseWriter, r *http.
 				buf.WriteByte(OpSetColor)
 				buf.Write([]byte{160, 165, 160})
 				buf.WriteByte(OpText)
-				binary.Write(buf, binary.LittleEndian, uint16(10))
-				binary.Write(buf, binary.LittleEndian, uint16(240))
+				binary.Write(buf, binary.LittleEndian, uint16(20))
+				binary.Write(buf, binary.LittleEndian, uint16(480))
 				buf.WriteByte(byte(len(hint)))
 				buf.WriteString(hint)
 			}
@@ -794,7 +794,7 @@ const CONTENT = `
     </style>
 </head>
 <body>
-    <canvas id="screen" width="320" height="250"></canvas>
+    <canvas id="screen" width="640" height="500"></canvas>
     <div id="status">Connecting...</div>
     <div id="legend">CoCo 2 Keys: lowercase &rarr; BASIC UPPERCASE &nbsp;|&nbsp; Esc &rarr; BREAK &nbsp;|&nbsp; F1 / Home &rarr; CLEAR &nbsp;|&nbsp; Shift+0 &rarr; Case Lock</div>
 
@@ -872,7 +872,7 @@ const CONTENT = `
                         const textBytes = new Uint8Array(buffer, offset, len);
                         const text = new TextDecoder().decode(textBytes);
                         offset += len;
-                        ctx.font = "11px monospace";
+                        ctx.font = "20px monospace";
                         ctx.fillText(text, tx, ty);
                         break;
 
@@ -893,7 +893,7 @@ const CONTENT = `
                         ctx.fillRect(rx, ry, rw, rh);
                         break;
 
-                    case 0x06: // BITMAP PATCH
+                    case 0x06: { // BITMAP PATCH
                         const bx = view.getUint16(offset, true); offset += 2;
                         const by = view.getUint16(offset, true); offset += 2;
                         const bw = view.getUint16(offset, true); offset += 2;
@@ -905,17 +905,48 @@ const CONTENT = `
                             break;
                         }
 
-                        const imgData = ctx.createImageData(bw, bh);
+                        const scaleX = (bw > 320) ? 1 : 2;
+                        const scaleY = (bh > 250) ? 1 : 2;
+                        const outW = bw * scaleX;
+                        const outH = bh * scaleY;
+                        const imgData = ctx.createImageData(outW, outH);
                         const d = imgData.data;
-                        for (let i = 0; i < bw * bh; i++) {
-                            const dataOffset = i * 4;
-                            d[dataOffset]     = view.getUint8(offset++); // R
-                            d[dataOffset + 1] = view.getUint8(offset++); // G
-                            d[dataOffset + 2] = view.getUint8(offset++); // B
-                            d[dataOffset + 3] = 255;  // Alpha
+                        const rowBytes = outW * 4;
+
+                        for (let y = 0; y < bh; y++) {
+                            let dst = (y * scaleY) * rowBytes;
+                            if (scaleX === 1) {
+                                for (let x = 0; x < bw; x++) {
+                                    d[dst]     = view.getUint8(offset++);
+                                    d[dst + 1] = view.getUint8(offset++);
+                                    d[dst + 2] = view.getUint8(offset++);
+                                    d[dst + 3] = 255;
+                                    dst += 4;
+                                }
+                            } else {
+                                for (let x = 0; x < bw; x++) {
+                                    const r = view.getUint8(offset++);
+                                    const g = view.getUint8(offset++);
+                                    const b = view.getUint8(offset++);
+                                    d[dst]     = r;
+                                    d[dst + 1] = g;
+                                    d[dst + 2] = b;
+                                    d[dst + 3] = 255;
+                                    d[dst + 4] = r;
+                                    d[dst + 5] = g;
+                                    d[dst + 6] = b;
+                                    d[dst + 7] = 255;
+                                    dst += 8;
+                                }
+                            }
+                            if (scaleY === 2) {
+                                const rowStart = (y * 2) * rowBytes;
+                                d.copyWithin(rowStart + rowBytes, rowStart, rowStart + rowBytes);
+                            }
                         }
-                        ctx.putImageData(imgData, bx, by);
+                        ctx.putImageData(imgData, bx * scaleX, by * scaleY);
                         break;
+                    }
                         
                     default:
                         // Sync lost or unknown command

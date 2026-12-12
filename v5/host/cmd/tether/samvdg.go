@@ -313,96 +313,47 @@ func GetHscreenScreen() []byte {
 	binary.Write(&buf, binary.LittleEndian, uint16(0)) // X
 	binary.Write(&buf, binary.LittleEndian, uint16(0)) // Y
 
-	if width == 640 {
-		// Downsample 2:1 horizontally to 320xrenderHeight
-		binary.Write(&buf, binary.LittleEndian, uint16(320))
-		binary.Write(&buf, binary.LittleEndian, uint16(uint16(renderHeight)))
+	outW := 320
+	if width > 320 {
+		outW = 640
+	}
+	leftPad := 0
+	if width < outW {
+		leftPad = (outW - width) / 2
+	}
+	rightPad := outW - width - leftPad
 
-		for y := 0; y < renderHeight; y++ {
-			rowOffset := base + uint(y*bytesPerRow)
-			for byteCol := 0; byteCol < bytesPerRow; byteCol += 2 {
-				if bpp == 1 {
-					b0 := the_ram.PPeek1(rowOffset + uint(byteCol))
-					b1 := byte(0)
-					if byteCol+1 < bytesPerRow {
-						b1 = the_ram.PPeek1(rowOffset + uint(byteCol+1))
-					}
-					for bit := 0; bit < 8; bit += 2 {
-						colIdx := (b0 >> (7 - bit)) & 1
-						if colIdx == 0 {
-							colIdx = (b0 >> (6 - bit)) & 1
-						}
-						buf.Write(palette[colIdx])
-					}
-					for bit := 0; bit < 8; bit += 2 {
-						colIdx := (b1 >> (7 - bit)) & 1
-						if colIdx == 0 {
-							colIdx = (b1 >> (6 - bit)) & 1
-						}
-						buf.Write(palette[colIdx])
-					}
-				} else if bpp == 2 {
-					b0 := the_ram.PPeek1(rowOffset + uint(byteCol))
-					c0 := (b0 >> 6) & 3
-					if c0 == 0 {
-						c0 = (b0 >> 4) & 3
-					}
-					c2 := (b0 >> 2) & 3
-					if c2 == 0 {
-						c2 = b0 & 3
-					}
-					buf.Write(palette[c0])
-					buf.Write(palette[c2])
-					if byteCol+1 < bytesPerRow {
-						b1 := the_ram.PPeek1(rowOffset + uint(byteCol+1))
-						c0_1 := (b1 >> 6) & 3
-						if c0_1 == 0 {
-							c0_1 = (b1 >> 4) & 3
-						}
-						c2_1 := (b1 >> 2) & 3
-						if c2_1 == 0 {
-							c2_1 = b1 & 3
-						}
-						buf.Write(palette[c0_1])
-						buf.Write(palette[c2_1])
-					}
+	binary.Write(&buf, binary.LittleEndian, uint16(outW))
+	binary.Write(&buf, binary.LittleEndian, uint16(uint16(renderHeight)))
+	buf.Grow(outW * renderHeight * 3)
+
+	for y := 0; y < renderHeight; y++ {
+		for p := 0; p < leftPad; p++ {
+			buf.Write(palette[0])
+		}
+		rowOffset := base + uint(y*bytesPerRow)
+		for byteCol := 0; byteCol < bytesPerRow; byteCol++ {
+			b := the_ram.PPeek1(rowOffset + uint(byteCol))
+			switch bpp {
+			case 4: // 2 pixels per byte (16 colors)
+				p0 := (b >> 4) & 0x0F
+				p1 := b & 0x0F
+				buf.Write(palette[p0])
+				buf.Write(palette[p1])
+			case 2: // 4 pixels per byte (4 colors)
+				for p := 0; p < 4; p++ {
+					colIdx := (b >> (6 - p*2)) & 0x03
+					buf.Write(palette[colIdx])
+				}
+			case 1: // 8 pixels per byte (2 colors)
+				for bit := 0; bit < 8; bit++ {
+					colIdx := (b >> (7 - bit)) & 1
+					buf.Write(palette[colIdx])
 				}
 			}
 		}
-	} else {
-		// width <= 320
-		binary.Write(&buf, binary.LittleEndian, uint16(320))
-		binary.Write(&buf, binary.LittleEndian, uint16(uint16(renderHeight)))
-
-		for y := 0; y < renderHeight; y++ {
-			rowOffset := base + uint(y*bytesPerRow)
-			pixelsWritten := 0
-			for byteCol := 0; byteCol < bytesPerRow; byteCol++ {
-				b := the_ram.PPeek1(rowOffset + uint(byteCol))
-				switch bpp {
-				case 4: // 2 pixels per byte (16 colors)
-					p0 := (b >> 4) & 0x0F
-					p1 := b & 0x0F
-					buf.Write(palette[p0])
-					buf.Write(palette[p1])
-					pixelsWritten += 2
-				case 2: // 4 pixels per byte (4 colors)
-					for p := 0; p < 4; p++ {
-						colIdx := (b >> (6 - p*2)) & 0x03
-						buf.Write(palette[colIdx])
-					}
-					pixelsWritten += 4
-				case 1: // 8 pixels per byte (2 colors)
-					for bit := 0; bit < 8; bit++ {
-						colIdx := (b >> (7 - bit)) & 1
-						buf.Write(palette[colIdx])
-					}
-					pixelsWritten += 8
-				}
-			}
-			for p := pixelsWritten; p < 320; p++ {
-				buf.Write(palette[0])
-			}
+		for p := 0; p < rightPad; p++ {
+			buf.Write(palette[0])
 		}
 	}
 
@@ -427,6 +378,25 @@ func IsGimeText() bool {
 	return (the_ram.Peek1(0xFF98) & 0x80) == 0
 }
 
+func gimeTextRows() int {
+	vmode := the_ram.Peek1(0xFF98)
+	vres := the_ram.Peek1(0xFF99)
+	lpf := (vres >> 5) & 0x03
+	fieldLines := [4]int{192, 200, 210, 225}[lpf]
+	gimeLpr := [8]int{8, 1, 2, 8, 9, 10, 11, 11}[vmode&0x07]
+	rows := 24
+	if gimeLpr >= 8 {
+		rows = fieldLines / gimeLpr
+	}
+	if rows < 16 {
+		rows = 24
+	}
+	if rows > 25 {
+		rows = 25
+	}
+	return rows
+}
+
 func GetGimeTextScreen() []byte {
 	vres := the_ram.Peek1(0xFF99)
 	hres := (vres >> 2) & 0x07
@@ -441,8 +411,14 @@ func GetGimeTextScreen() []byte {
 		cols = 64
 	}
 
-	const rows = 24
-	const height = 192
+	rows := gimeTextRows()
+	height := rows * 8
+	outW := 320
+	if cols > 40 {
+		outW = 640
+	}
+	leftPad := (outW - cols*8) / 2
+	rightPad := outW - cols*8 - leftPad
 
 	palette := make([][]byte, 16)
 	hasNonZero := false
@@ -482,14 +458,16 @@ func GetGimeTextScreen() []byte {
 	buf.WriteByte(OpBitmap)
 	binary.Write(&buf, binary.LittleEndian, uint16(0))              // X
 	binary.Write(&buf, binary.LittleEndian, uint16(0))              // Y
-	binary.Write(&buf, binary.LittleEndian, uint16(320))            // W (canvas width)
+	binary.Write(&buf, binary.LittleEndian, uint16(uint16(outW)))   // W (320 for <=40 cols, 640 for 64/80 cols)
 	binary.Write(&buf, binary.LittleEndian, uint16(uint16(height))) // H
-
-	sampleCols := [4]int{1, 3, 5, 0}
+	buf.Grow(outW * height * 3)
 
 	for row := 0; row < rows; row++ {
 		rowBase := base + uint(row)*rowStride + horizOff
 		for py := 0; py < 8; py++ {
+			for p := 0; p < leftPad; p++ {
+				buf.Write(palette[0])
+			}
 			for col := 0; col < cols; col++ {
 				charOffset := rowBase + uint(col)*stride
 				rawCh := the_ram.PPeek1(charOffset)
@@ -499,6 +477,12 @@ func GetGimeTextScreen() []byte {
 				} else if glyphCh < 32 {
 					// GIME character ROM maps 0x01..0x1F to lowercase/punctuation 0x61..0x7F
 					glyphCh += 0x60
+				}
+				switch glyphCh {
+				case 0x60:
+					glyphCh = '^' // GIME character ROM 0x60 is caret (GrfDrv maps '^' -> 0x60)
+				case 0x7F:
+					glyphCh = '_' // GIME character ROM 0x7F is underscore (GrfDrv maps '_' -> 0x7F)
 				}
 				var fg, bg []byte
 				underline := false
@@ -512,28 +496,15 @@ func GetGimeTextScreen() []byte {
 					bg = palette[0] // default green
 				}
 
-				if cols == 80 {
-					// 80 columns: 4 pixels per character cell, downsampling 2:1 horizontally
-					for px := 0; px < 4; px++ {
-						if underline || getGlyphPixel(glyphCh, sampleCols[px], py) {
-							buf.Write(fg)
-						} else {
-							buf.Write(bg)
-						}
-					}
-				} else {
-					// 40 columns (or <= 40): 8 pixels per character cell
-					for px := 0; px < 8; px++ {
-						if underline || getGlyphPixel(glyphCh, px, py) {
-							buf.Write(fg)
-						} else {
-							buf.Write(bg)
-						}
+				for px := 0; px < 8; px++ {
+					if underline || getGlyphPixel(glyphCh, px, py) {
+						buf.Write(fg)
+					} else {
+						buf.Write(bg)
 					}
 				}
 			}
-			// Pad remaining scanline pixels if cols < 40
-			for p := cols * 8; p < 320; p++ {
+			for p := 0; p < rightPad; p++ {
 				buf.Write(palette[0])
 			}
 		}
@@ -710,7 +681,7 @@ func Coco2StatusLine() string {
 			cols = 64
 		}
 		base := ((uint(the_ram.Peek1(0xFF9D))<<8 | uint(the_ram.Peek1(0xFF9E))) * 8) & the_ram.RamMask()
-		return fmt.Sprintf("GIME TEXT %dx24 @$%05X", cols, base)
+		return fmt.Sprintf("GIME TEXT %dx%d @$%05X", cols, gimeTextRows(), base)
 	}
 	fb := SamScreenAddress()
 	if fb == 0 {
