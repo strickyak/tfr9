@@ -48,6 +48,7 @@ boards = tfr911h, centipede32z
 pass_ctrl_c = true
 os9_level = 2
 coco3_display = false
+foggynet = true
 terminal = cooked # inline comment
 rw = disk0.dsk, disk1.dsk
 `
@@ -64,11 +65,29 @@ rw = disk0.dsk, disk1.dsk
 	if !m.HasOs9Level || m.Os9Level != 2 {
 		t.Fatalf("expected os9_level=2, got %+v", m)
 	}
+	if !m.HasFoggynet || !m.Foggynet {
+		t.Fatalf("expected foggynet=true, got %+v", m)
+	}
 	if m.Terminal != "cooked" {
 		t.Fatalf("expected terminal=cooked, got %q", m.Terminal)
 	}
 	if len(m.RwFiles) != 2 || m.RwFiles[0] != "disk0.dsk" || m.RwFiles[1] != "disk1.dsk" {
 		t.Fatalf("unexpected rw files: %+v", m.RwFiles)
+	}
+
+	prevFoggy := *FOGGYNET
+	defer func() { *FOGGYNET = prevFoggy }()
+
+	fm := PakManifest{Foggynet: true, HasFoggynet: true}
+	*FOGGYNET = false
+	ApplyPakManifestDefaults(fm, map[string]bool{})
+	if !*FOGGYNET {
+		t.Fatalf("expected ApplyPakManifestDefaults to enable *FOGGYNET")
+	}
+	*FOGGYNET = false
+	ApplyPakManifestDefaults(fm, map[string]bool{"foggynet": true})
+	if *FOGGYNET {
+		t.Fatalf("expected explicit -foggynet=false to win over manifest foggynet=true")
 	}
 }
 

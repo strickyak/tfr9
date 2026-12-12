@@ -95,6 +95,7 @@ boards = tfr911h, centipede32z
 pass_ctrl_c = true
 os9_level = 2
 # coco3_display = true    # used by coco3-basic.pak
+# foggynet = true         # used by foggy-jamesbrown.pak (simulated FujiNet over USB)
 # terminal = cbreak       # cbreak | cooked | readline
 ```
 
@@ -183,7 +184,7 @@ tether -pak paks/jamesbrown.pak -- coco2 ram=512k
 ```
 
 1. `tether` opens `paks/jamesbrown.pak` (either a `.pak` archive or an unpacked directory) directly on the host **without copying 10 MB disk images into `/tmp/pc`**, and exposes it to the firmware's VFS under a dedicated read-only root **`/pak`** (e.g. `/pak/jamesbrown.pak`), while `/pc` remains available for the user's normal `-pc` directory.
-2. `tether` reads optional `manifest.txt` from the `.pak` to pick the matching board (`b=tfr9` vs `b=centipede`) if `-wire` was not specified, and applies host defaults (`-pass_ctrl_c`, `-level`, `-coco3`).
+2. `tether` reads optional `manifest.txt` from the `.pak` to pick the matching board (`b=tfr9` vs `b=centipede`) if `-wire` was not specified, and applies host defaults (`-pass_ctrl_c`, `-level`, `-coco3`, `-foggynet`).
 3. `tether` sends a new PicoRPC **`boot-pak`** (payload: `flags`, `pak_path`, `argv[]`) which populates `BootRequest` and calls `rp2350_reset_standard()`.
 4. After USB re-enumeration (~2 s), firmware runs `launch /pak/jamesbrown.pak coco2 ram=512k`, sourcing `/pak/jamesbrown.pak!/run.tcl` with `pak_filepath`, `pak_dir`, and `argv` set!
 

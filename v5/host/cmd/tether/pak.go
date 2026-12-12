@@ -35,6 +35,8 @@ type PakManifest struct {
 	HasOs9Level  bool
 	Coco3Display bool
 	HasCoco3     bool
+	Foggynet     bool
+	HasFoggynet  bool
 	Terminal     string // cbreak | cooked | readline
 	RwFiles      []string
 }
@@ -108,6 +110,9 @@ func parseManifestReader(r io.Reader) PakManifest {
 		case "coco3_display":
 			m.HasCoco3 = true
 			m.Coco3Display = (val == "true" || val == "1" || val == "yes")
+		case "foggynet":
+			m.HasFoggynet = true
+			m.Foggynet = (val == "true" || val == "1" || val == "yes")
 		case "terminal":
 			m.Terminal = strings.ToLower(val)
 		case "rw", "rw_drives":
@@ -288,6 +293,9 @@ func ApplyPakManifestDefaults(m PakManifest, explicitFlags map[string]bool) {
 	}
 	if m.HasCoco3 && !explicitFlags["coco3"] {
 		*COCO3 = m.Coco3Display
+	}
+	if m.HasFoggynet && !explicitFlags["foggynet"] {
+		*FOGGYNET = m.Foggynet
 	}
 	if m.Terminal != "" && !explicitFlags["cooked"] && !explicitFlags["readline"] {
 		switch m.Terminal {

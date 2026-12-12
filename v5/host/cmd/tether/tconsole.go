@@ -1633,7 +1633,10 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 	if *FOGGYNET {
 		stateDir := *FOGGYNET_DIR
 		if stateDir == "" {
-			if *PC_DIR != "" {
+			if activePak != nil && !activePak.TempRw && activePak.RwDir != "" {
+				stateDir = filepath.Join(activePak.RwDir, "foggynet")
+			}
+			if stateDir == "" && *PC_DIR != "" {
 				if fi, err := os.Stat(*PC_DIR); err == nil && fi.IsDir() {
 					stateDir = filepath.Join(*PC_DIR, "foggynet")
 				}

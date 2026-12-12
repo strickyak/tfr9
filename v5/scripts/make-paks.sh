@@ -203,6 +203,39 @@ set Config(drive1)   ""
 bye
 EOF
   pack_dir jamesbrown "$d"
+
+  # 5b. foggy-jamesbrown.pak (universal: JamesBrown over USB foggynet, no ESP32 hardware required)
+  d="$STAGE_ROOT/foggy-jamesbrown"
+  mkdir -p "$d"
+  if [ -n "$JB_TFR" ]; then cp "$JB_TFR" "$d/tfr911-jamesbrown.dsk"; fi
+  if [ -n "$JB_32Z" ]; then cp "$JB_32Z" "$d/centipede32z-jamesbrown.dsk"; fi
+  cat > "$d/manifest.txt" <<'EOF'
+name = foggy-jamesbrown
+version = v5
+description = NitrOS-9 Level 2 + FoggyNet (USB simulated FujiNet) + Basic09
+boards = tfr911h, centipede32z
+pass_ctrl_c = true
+os9_level = 2
+foggynet = true
+rw = tfr911-jamesbrown.dsk, centipede32z-jamesbrown.dsk
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+if {[string compare $board tfr911h] == 0} {
+  on tfr911h run nitros9l2 for jamesbrown with becker over usb
+  set Config(drive0) [which-file /pak/rw/tfr911-jamesbrown.dsk "$pak_dir/tfr911-jamesbrown.dsk"]
+} else {
+  set host coco2
+  foreach arg $argv {
+    if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+  }
+  on $host run nitros9l2 for jamesbrown with becker over usb
+  set Config(drive0) [which-file /pak/rw/centipede32z-jamesbrown.dsk "$pak_dir/centipede32z-jamesbrown.dsk"]
+}
+set Config(flat_img) ""
+set Config(drive1)   ""
+bye
+EOF
+  pack_dir foggy-jamesbrown "$d"
 fi
 
 # 6. coco2-basic.pak (universal: TFR/911H + Centipede 32z)

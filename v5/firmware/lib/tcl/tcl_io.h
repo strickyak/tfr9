@@ -22,6 +22,9 @@
 #ifndef T_WALLTIME
 #define T_WALLTIME 182
 #endif
+#ifndef P_FOGGYNET
+#define P_FOGGYNET 184
+#endif
 
 namespace tcl_io {
 
@@ -66,11 +69,12 @@ inline unsigned char poll_key(console::inkey_state* iks) {
   if ((active_io & IO_USB) && usb_tether_ok()) {
     while (true) {
       std::string* pkt = usb_packet_buf.Yoink([](std::string* s) {
-        // Anything that is not an RPC, PicoRPC, or WallTime packet is inspected here
+        // Anything that is not an RPC, PicoRPC, WallTime, or FoggyNet packet is inspected here
         return s && s->length() > 0 &&
                (unsigned char)(*s)[0] != T_RPC &&
                (unsigned char)(*s)[0] != T_PICO_RPC &&
-               (unsigned char)(*s)[0] != T_WALLTIME;
+               (unsigned char)(*s)[0] != T_WALLTIME &&
+               (unsigned char)(*s)[0] != P_FOGGYNET;
       });
       if (!pkt) break;
       unsigned char uch = (unsigned char)(*pkt)[0];

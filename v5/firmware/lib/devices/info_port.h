@@ -86,10 +86,17 @@ inline void info_service() {
               (audio::control & 1) ? "on" : "off");
   }
   if (becker::active) {
-    INFO_LINE("FujiNet\tbecker at 0x%04x (%u baud): %lu in, %lu out, %lu lost\n",
-              (unsigned)becker::port_base, (unsigned)becker::active_baud,
-              (unsigned long)becker::stat_rx_bytes, (unsigned long)becker::stat_tx_bytes,
-              (unsigned long)(becker::stat_rx_drops + becker::stat_tx_drops + becker::stat_overruns));
+    if (becker::over_usb) {
+      INFO_LINE("FujiNet\tfoggynet over USB at 0x%04x: %lu in, %lu out, %lu lost\n",
+                (unsigned)becker::port_base,
+                (unsigned long)becker::stat_rx_bytes, (unsigned long)becker::stat_tx_bytes,
+                (unsigned long)(becker::stat_rx_drops + becker::stat_tx_drops + becker::stat_overruns));
+    } else {
+      INFO_LINE("FujiNet\tbecker at 0x%04x (%u baud): %lu in, %lu out, %lu lost\n",
+                (unsigned)becker::port_base, (unsigned)becker::active_baud,
+                (unsigned long)becker::stat_rx_bytes, (unsigned long)becker::stat_tx_bytes,
+                (unsigned long)(becker::stat_rx_drops + becker::stat_tx_drops + becker::stat_overruns));
+    }
   }
   INFO_LINE("Clock\t%s\n", g_wall_seconds ? "set from PC via tether" : "not set (no tether time yet)");
   INFO_LINE("Uptime\tPico %s, Guest %s\n", up_pico, up_guest);

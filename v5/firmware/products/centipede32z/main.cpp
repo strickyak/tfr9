@@ -164,6 +164,9 @@ CobsDecoder<1024, 64> cobs_decoder(usb_raw_buf, usb_packet_buf);
 #ifndef T_WALLTIME
 #define T_WALLTIME 182
 #endif
+#ifndef P_FOGGYNET
+#define P_FOGGYNET 184
+#endif
 
 #include "bug.h"
 #include "console.h"
@@ -428,7 +431,8 @@ static inline void PollRuntimeUsbInput() {
              (unsigned char)(*s)[0] != T_RPC &&
              (unsigned char)(*s)[0] != T_PICO_RPC &&
              (unsigned char)(*s)[0] != T_DISK_READ &&
-             (unsigned char)(*s)[0] != T_WALLTIME;
+             (unsigned char)(*s)[0] != T_WALLTIME &&
+             (unsigned char)(*s)[0] != P_FOGGYNET;
     });
     if (!pkt) break;
     byte cmd = (byte)(*pkt)[0];

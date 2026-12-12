@@ -16,6 +16,10 @@
 #include <hardware/sync.h>
 #include <hardware/uart.h>
 
+#ifndef P_FOGGYNET
+#define P_FOGGYNET 184
+#endif
+
 namespace becker {
 
 #define BECKER_UART uart0
@@ -24,7 +28,7 @@ constexpr uint kTxPin = 12;
 constexpr uint kRxPin = 13;
 
 inline CrossCoreFIFO<byte, 2048> rx_ring;
-inline CrossCoreFIFO<byte, 512> tx_ring;
+inline CrossCoreFIFO<byte, 2048> tx_ring;
 
 inline volatile uint32_t stat_rx_bytes = 0;
 inline volatile uint32_t stat_tx_bytes = 0;
@@ -39,7 +43,15 @@ inline bool active_tx_invert = false;
 inline bool active_rx_invert = false;
 inline uint16_t port_base = 0xFF41;
 inline bool hw_inited = false;
+inline bool over_usb = false;
+inline std::string* usb_rx_pkt = nullptr;
+inline size_t usb_rx_pos = 1;
 inline bool active = false;
+
+inline bool WantsUsb() {
+  const char* s = g_port_settings.Get("becker.over");
+  return over_usb || (s && !strcmp(s, "usb"));
+}
 
 inline bool IsValidUart0Tx(uint p) { return p == 12 || p == 14 || p == 16 || p == 18; }
 inline bool IsValidUart0Rx(uint p) { return p == 13 || p == 15 || p == 17 || p == 19; }
@@ -76,6 +88,20 @@ inline void Flush() {
   byte b;
   while (tx_ring.pop(b)) {}
   while (rx_ring.pop(b)) {}
+  if (usb_rx_pkt) {
+    delete usb_rx_pkt;
+    usb_rx_pkt = nullptr;
+  }
+  usb_rx_pos = 1;
+  if (over_usb) {
+    while (true) {
+      std::string* pkt = usb_packet_buf.Yoink([](std::string* s) {
+        return s && !s->empty() && (unsigned char)(*s)[0] == P_FOGGYNET;
+      });
+      if (!pkt) break;
+      delete pkt;
+    }
+  }
 }
 
 inline void Deinit() {
@@ -95,9 +121,16 @@ inline void Deinit() {
   Flush();
 }
 
+inline void EnableUsb() {
+  if (hw_inited) Deinit();
+  over_usb = true;
+  Flush();
+}
+
 inline void EnsureInit(uint32_t baud = active_baud, uint tx_pin = active_tx_pin,
                        uint rx_pin = active_rx_pin, bool tx_invert = active_tx_invert,
                        bool rx_invert = active_rx_invert) {
+  over_usb = false;
   if (!IsValidUart0Tx(tx_pin)) tx_pin = kTxPin;
   if (!IsValidUart0Rx(rx_pin)) rx_pin = kRxPin;
   if (!hw_inited || tx_pin != active_tx_pin || rx_pin != active_rx_pin ||
@@ -144,6 +177,48 @@ inline void EnsureInit(uint32_t baud = active_baud, uint tx_pin = active_tx_pin,
 }
 
 inline void Pump() {
+  if (over_usb) {
+    while (rx_ring.size() < 2047) {
+      if (!usb_rx_pkt) {
+        usb_rx_pkt = usb_packet_buf.Yoink([](std::string* s) {
+          return s && !s->empty() && (unsigned char)(*s)[0] == P_FOGGYNET;
+        });
+        usb_rx_pos = 1;
+        if (!usb_rx_pkt) break;
+      }
+      while (usb_rx_pos < usb_rx_pkt->size()) {
+        byte b = (byte)(*usb_rx_pkt)[usb_rx_pos];
+        if (!rx_ring.push(b)) break;
+        stat_rx_bytes++;
+        usb_rx_pos++;
+      }
+      if (usb_rx_pos >= usb_rx_pkt->size()) {
+        delete usb_rx_pkt;
+        usb_rx_pkt = nullptr;
+        usb_rx_pos = 1;
+      } else {
+        break;
+      }
+    }
+    if (!usb_tether_ok()) {
+      byte discard;
+      while (tx_ring.pop(discard)) {}
+    } else {
+      unsigned char pkt[1 + 256];
+      pkt[0] = P_FOGGYNET;
+      while (true) {
+        uint n = 0;
+        byte b;
+        while (n < 256 && tx_ring.pop(b)) {
+          pkt[1 + n++] = b;
+        }
+        if (n == 0) break;
+        stat_tx_bytes += n;
+        CobsEncodeAndTransmit(pkt, 1 + n, putchar_raw);
+      }
+    }
+    return;
+  }
   if (!hw_inited) return;
   byte b;
   while (uart_is_writable(BECKER_UART) && tx_ring.pop(b)) {
@@ -153,12 +228,25 @@ inline void Pump() {
 }
 
 inline uint Transact(const byte* out, uint n, byte* in, uint want, uint ms) {
-  EnsureInit(active_baud, active_tx_pin, active_rx_pin, active_tx_invert, active_rx_invert);
-  Flush();
+  const bool usb = WantsUsb();
+  if (usb) {
+    EnableUsb();
+  } else {
+    EnsureInit(active_baud, active_tx_pin, active_rx_pin, active_tx_invert, active_rx_invert);
+    Flush();
+  }
   for (uint k = 0; k < n; k++) tx_ring.push(out[k]);
   uint got = 0;
   uint64_t deadline = time_us_64() + (uint64_t)ms * 1000ULL;
   while ((got < want || tx_ring.size()) && time_us_64() < deadline) {
+    if (usb) {
+      if (rpc::g_vfs_coro) {
+        coro_yield(rpc::g_vfs_coro);
+      } else {
+        usb_receiver.Tick();
+        cobs_decoder.Tick();
+      }
+    }
     Pump();
     byte b;
     if (got < want && rx_ring.pop(b)) in[got++] = b;
@@ -508,9 +596,13 @@ inline bool AppendScanReport(Tcl_Interp* interp) {
 
 inline bool AppendStatusReport(Tcl_Interp* interp) {
   char line[192];
-  snprintf(line, sizeof line, "=== FujiNet Status (TX=GPIO%u RX=GPIO%u %lu baud %s) ===\n",
-           active_tx_pin, active_rx_pin, (unsigned long)active_baud,
-           PolarityName(active_tx_invert, active_rx_invert));
+  if (WantsUsb()) {
+    snprintf(line, sizeof line, "=== FujiNet Status (USB foggynet) ===\n");
+  } else {
+    snprintf(line, sizeof line, "=== FujiNet Status (TX=GPIO%u RX=GPIO%u %lu baud %s) ===\n",
+             active_tx_pin, active_rx_pin, (unsigned long)active_baud,
+             PolarityName(active_tx_invert, active_rx_invert));
+  }
   Tcl_AppendResult(interp, line, (char*)NULL);
 
   byte t[6] = {0};
@@ -941,34 +1033,39 @@ void IN_RAM becker_write_data(uint, byte d) {
 struct BeckerPort {
   static constexpr uint16_t kDefaultBase = 0xFF41;
   static void Install(uint16_t base = kDefaultBase) {
-    uint32_t baud = becker::active_baud;
-    uint tx_pin = becker::active_tx_pin;
-    uint rx_pin = becker::active_rx_pin;
-    bool tx_inv = becker::active_tx_invert;
-    bool rx_inv = becker::active_rx_invert;
+    const char* b_over = g_port_settings.Get("becker.over");
+    if (b_over && !strcmp(b_over, "usb")) {
+      becker::EnableUsb();
+    } else {
+      uint32_t baud = becker::active_baud;
+      uint tx_pin = becker::active_tx_pin;
+      uint rx_pin = becker::active_rx_pin;
+      bool tx_inv = becker::active_tx_invert;
+      bool rx_inv = becker::active_rx_invert;
 
-    const char* baud_str = g_port_settings.Get("dw.baud");
-    uint32_t parsed = 0;
-    if (baud_str && ParsePositiveInt(baud_str, &parsed)) baud = parsed;
+      const char* baud_str = g_port_settings.Get("dw.baud");
+      uint32_t parsed = 0;
+      if (baud_str && ParsePositiveInt(baud_str, &parsed)) baud = parsed;
 
-    const char* tx_str = g_port_settings.Get("dw.tx");
-    if (tx_str && ParsePositiveInt(tx_str, &parsed) && becker::IsValidUart0Tx(parsed)) tx_pin = parsed;
+      const char* tx_str = g_port_settings.Get("dw.tx");
+      if (tx_str && ParsePositiveInt(tx_str, &parsed) && becker::IsValidUart0Tx(parsed)) tx_pin = parsed;
 
-    const char* rx_str = g_port_settings.Get("dw.rx");
-    if (rx_str && ParsePositiveInt(rx_str, &parsed) && becker::IsValidUart0Rx(parsed)) rx_pin = parsed;
+      const char* rx_str = g_port_settings.Get("dw.rx");
+      if (rx_str && ParsePositiveInt(rx_str, &parsed) && becker::IsValidUart0Rx(parsed)) rx_pin = parsed;
 
-    const char* over_str = g_port_settings.Get("dw.over");
-    if (over_str) {
-      if (!strcmp(over_str, "bitbang")) { tx_inv = true; rx_inv = true; }
-      else if (!strcmp(over_str, "uart")) { tx_inv = false; rx_inv = false; }
+      const char* over_str = g_port_settings.Get("dw.over");
+      if (over_str) {
+        if (!strcmp(over_str, "bitbang")) { tx_inv = true; rx_inv = true; }
+        else if (!strcmp(over_str, "uart")) { tx_inv = false; rx_inv = false; }
+      }
+      const char* pol_str = g_port_settings.Get("dw.polarity");
+      if (pol_str) {
+        (void)becker::ParsePolarity(pol_str, &tx_inv, &rx_inv);
+      }
+
+      becker::EnsureInit(baud, tx_pin, rx_pin, tx_inv, rx_inv);
+      becker::Flush();
     }
-    const char* pol_str = g_port_settings.Get("dw.polarity");
-    if (pol_str) {
-      (void)becker::ParsePolarity(pol_str, &tx_inv, &rx_inv);
-    }
-
-    becker::EnsureInit(baud, tx_pin, rx_pin, tx_inv, rx_inv);
-    becker::Flush();
     becker::port_base = base;
     becker::active = true;
     IoClaim(base, base + 1, "becker");
@@ -1238,11 +1335,16 @@ inline int fujinet_cmd(ClientData, Tcl_Interp* interp, int argc, char* argv[]) {
   byte t[6];
   uint got = becker::Transact(&becker::kOpTime, 1, t, sizeof t, 1000);
   if (got < sizeof t || !becker::ValidOpTime(t)) {
-    snprintf(result, sizeof result,
-             "no answer from the FujiNet (%u of 6 bytes; GPIO %u TX, %u RX, %u baud, %s)",
-             got, becker::active_tx_pin, becker::active_rx_pin,
-             (unsigned)becker::active_baud,
-             becker::PolarityName(becker::active_tx_invert, becker::active_rx_invert));
+    if (becker::over_usb) {
+      snprintf(result, sizeof result,
+               "no answer from the FujiNet (%u of 6 bytes; USB foggynet)", got);
+    } else {
+      snprintf(result, sizeof result,
+               "no answer from the FujiNet (%u of 6 bytes; GPIO %u TX, %u RX, %u baud, %s)",
+               got, becker::active_tx_pin, becker::active_rx_pin,
+               (unsigned)becker::active_baud,
+               becker::PolarityName(becker::active_tx_invert, becker::active_rx_invert));
+    }
     Tcl_SetResult(interp, result, TCL_STATIC);
     return TCL_ERROR;
   }

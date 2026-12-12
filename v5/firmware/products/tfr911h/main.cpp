@@ -333,6 +333,9 @@ bool prev_irq_needed;
 #ifndef T_WALLTIME
 #define T_WALLTIME 182
 #endif
+#ifndef P_FOGGYNET
+#define P_FOGGYNET 184
+#endif
 
 // Tcl I/O — TFR911 uses USB only (no CoCo2 screen)
 #include "tcl_io.h"
@@ -397,13 +400,14 @@ static bool g_term_acia_arrow_keys = false;
 inline void turbolab_on_sigint();
 
 void PollTermInput() {
-  // Take non-RPC, non-PicoRPC, non-WallTime packets from usb_packet_buf as terminal input
+  // Take non-RPC, non-PicoRPC, non-WallTime, non-FoggyNet packets from usb_packet_buf as terminal input
   while (true) {
     std::string* pkt = usb_packet_buf.Yoink([](std::string* s) {
       return s && s->length() > 0 &&
              (unsigned char)(*s)[0] != T_RPC &&
              (unsigned char)(*s)[0] != T_PICO_RPC &&
-             (unsigned char)(*s)[0] != T_WALLTIME;
+             (unsigned char)(*s)[0] != T_WALLTIME &&
+             (unsigned char)(*s)[0] != P_FOGGYNET;
     });
     if (!pkt) break;
     byte cmd = (byte)(*pkt)[0];

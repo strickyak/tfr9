@@ -1,6 +1,6 @@
 # `jamesbrown` FujiNet & `foggynet` Guide
 
-This guide covers using FujiNet (on real TFR/911H hardware via `run-tfr911h-jamesbrown.sh`, or simulated on a PC via `run-gep9-jamesbrown.sh` + `foggynet`), finding and mounting OS-9 `.dsk` images, and running the bundled FujiNet and diagnostic commands in NitrOS-9 Level 2.
+This guide covers using FujiNet on TFR/911H or Centipede 32z — either with a physical ESP32 FujiNet Hat (`./tether.sh jamesbrown.pak`) or simulated over USB with no ESP32 hardware (`./tether.sh foggy-jamesbrown.pak`, powered by `tether`'s built-in `foggynet` server) — including finding and mounting OS-9 `.dsk` images and running the bundled FujiNet and diagnostic commands in NitrOS-9 Level 2.
 
 ---
 
@@ -8,8 +8,8 @@ This guide covers using FujiNet (on real TFR/911H hardware via `run-tfr911h-jame
 
 * **Host slots (`0`–`7`):** Where disk images live.
   * Slot `0` defaults to `SD`:
-    * On real TFR/911H hardware: the microSD card on the ESP32 FujiNet hat.
-    * Under `./run-gep9-jamesbrown.sh` (`foggynet`): `build/demo-pc/jamesbrown-gep9/foggynet/sd/` on your host PC.
+    * With a physical ESP32 FujiNet Hat (`jamesbrown.pak`): the microSD card on the hat.
+    * Under `./tether.sh foggy-jamesbrown.pak` (`foggynet` over USB): `<foggynet-dir>/sd/` on your host PC (defaults to `<pak-state>/foggy-jamesbrown/foggynet/sd/` when `-pak-state` is used, `<pc>/foggynet/sd/` if `-pc` exists, or `/tmp/tfr9-foggynet/sd/`).
   * Slots `1`–`7` hold TNFS server hostnames (`tnfs.fujinet.online` is preloaded in slot `1`; `apps.irata.online` hosts a large CoCo OS-9 collection). Both real `fujinet-firmware` and `foggynet` try **TCP port 16384 first** and fall back to UDP (`_tcp.` or `_udp.` prefixes force one).
   * You can also run the bundled read-only TCP TNFS server (`build/tnfsd --fs=/some/dir --listen=localhost:16384`) or mount a TCP TNFS server on Linux via FUSE (`build/tnfsfuse --server=apps.irata.com --mount=/tmp/tnfs`).
 * **Device slots (`0`–`3`):** Map 1-to-1 to NitrOS-9 DriveWire RBF drives **`/x0`**, **`/x1`**, **`/x2`**, **`/x3`**.
@@ -69,10 +69,10 @@ dir /x1
 
 ### Example B: Mount a Local `.dsk` from Your PC (`SD` Host Slot `0`) onto `/x1` Read/Write
 
-1. Under `./run-gep9-jamesbrown.sh`, copy any OS-9 `.dsk` into `foggynet`'s `SD` directory on your host PC:
+1. Under `./tether.sh -foggynet-dir=/tmp/my-foggy foggy-jamesbrown.pak`, copy any OS-9 `.dsk` into `foggynet`'s `sd` directory on your host PC:
    ```sh
-   mkdir -p build/demo-pc/jamesbrown-gep9/foggynet/sd
-   cp build/tfr911-jamesbrown.dsk build/demo-pc/jamesbrown-gep9/foggynet/sd/extra.dsk
+   mkdir -p /tmp/my-foggy/sd
+   cp extra.dsk /tmp/my-foggy/sd/extra.dsk
    ```
 2. At the `OS9:` prompt:
    ```text
@@ -92,7 +92,7 @@ dir /x1
 | `fnconfig` | Full-screen TUI for adapter status, host slots, directory browsing, disk mounting, and WiFi |
 | `fnlisthosts`, `fngethost`, `fnsethost`, `fnmount` | Inspect, edit, and mount FujiNet host slots `0`–`7` |
 | `fnlistdevs`, `fngetdevfile`, `fnsetdevfile`, `fnmountimg` | Inspect, assign, and mount DriveWire disk slots `0`–`3` (`/x0`–`/x3`) |
-| `fnweather` / `fnwx` | Live weather & 8-day forecast (`ip-api.com` + Open-Meteo HTTPS JSON) |
+| `fnweather` | Live weather & 8-day forecast (`ip-api.com` + Open-Meteo HTTPS JSON) |
 | `fnnews` | 80-column FujiNet 8-Bit News reader (`fujinet.online`) |
 | `fnstocks` | Live stock quotes, symbol lookup, and persistent watchlist |
 | `fnbounce` | Bounce World multi-system networked shape simulation client |

@@ -13,7 +13,7 @@ Learning how to use this format will be essential to success with these boards.
 We will need a better tutorial on that, but these notes should get you started.
 See the `-pak-state=<dir>` feature at the end of this document.
 
-NitrOS-9 support for the FujiNet Hat (bodged 40C or bodged 41D version) is in the "JamesBrown" pak.
+NitrOS-9 support for the FujiNet Hat (bodged 40C or bodged 41D version) is in `jamesbrown.pak`, and **`foggy-jamesbrown.pak`** runs the exact same JamesBrown environment **without a physical ESP32 FujiNet Hat** by tunneling FujiNet/DriveWire over USB to `tether`'s built-in `foggynet` server.
 It should be in most of the paks, but it's not there yet.
 You can probably copy the OS9 binaries yourself from the CMDS directory
 if you like.
@@ -36,7 +36,8 @@ tfr9-release-<date>/
 │   ├── coco3-nitros9-l2.pak      #   NitrOS-9 Level 2 via CoCo 3 floppy boot + basic09/runb (both boards)
 │   ├── flat65280-nitros9-l1.pak  #   NitrOS-9 Level 1 (flat65280 serial console, both boards)
 │   ├── deep65280-nitros9-l2.pak  #   NitrOS-9 Level 2 (deep65280 serial console, both boards)
-│   ├── jamesbrown.pak            #   NitrOS-9 Level 2 + FujiNet + Unix tools + Basic09 (both boards)
+│   ├── jamesbrown.pak            #   NitrOS-9 Level 2 + FujiNet (ESP32 hat) + Unix tools + Basic09 (both boards)
+│   ├── foggy-jamesbrown.pak      #   NitrOS-9 Level 2 + FoggyNet (USB simulated FujiNet, no ESP32 needed, both boards)
 │   ├── gep9-hatvan.pak           #   Hatvan OS (gep9 EMBIGGEN paged MMU, TFR/911H)
 │   ├── fuzix-multicomp09.pak     #   FUZIX 6809 Unix (multicomp09 256 KB banked RAM, TFR/911H)
 │   ├── turbo9os.pak              #   Built-in Turbo9OS + Basic09 ROM (TFR/911H)
@@ -224,7 +225,8 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
 | `./tether.sh coco3-nitros9-l2.pak` | Both | **NitrOS-9 Level 2 (CoCo 3)** — floppy boot (auto-types `DOS`), 80-col CoCo 3 display, includes `CMDS/basic09` and `CMDS/runb` |
 | `./tether.sh flat65280-nitros9-l1.pak` | Both | **NitrOS-9 Level 1 (`flat65280`)** — 64 KB flat RAM + serial console + EmuDsk |
 | `./tether.sh deep65280-nitros9-l2.pak` | Both | **NitrOS-9 Level 2 (`deep65280`)** — 256 KB MMU RAM + serial console + EmuDsk |
-| `./tether.sh jamesbrown.pak` | Both | **NitrOS-9 Level 2 (`jamesbrown`)** — Unix tools (`ls`, `vi`, `man unix`), games (`tetris`), `basic09`, `info`, and FujiNet (`fnstatus`, `fnconfig`, `fnweather`, `fnnews`, `fnstocks`, `fnbounce`, `fnbattleship` — see `jamesbrown-fujinet-guide.md` and `jamesbrown-manual.pdf`) |
+| `./tether.sh jamesbrown.pak` | Both | **NitrOS-9 Level 2 (`jamesbrown`)** — Unix tools (`ls`, `vi`, `man unix`), games (`tetris`), `basic09`, `info`, and hardware FujiNet Hat (`fnstatus`, `fnconfig`, `fnweather`, `fnnews`, `fnstocks`, `fnbounce`, `fnbattleship` — see `jamesbrown-fujinet-guide.md` and `jamesbrown-manual.pdf`) |
+| `./tether.sh foggy-jamesbrown.pak` | Both | **NitrOS-9 Level 2 (`foggy-jamesbrown`)** — same JamesBrown release + FujiNet apps & `/x0..x3` DriveWire mounts simulated over USB (`foggynet`), requiring **no** ESP32 FujiNet Hat |
 | `./tether.sh gep9-hatvan.pak` | TFR/911H | **Hatvan OS (`gep9`)** — 6309E + EMBIGGEN paged MMU |
 | `./tether.sh fuzix-multicomp09.pak` | TFR/911H | **FUZIX (`multicomp09`)** — Unix-like OS in 256 KB banked RAM (`root` login; `shutdown` cleanly before quitting) |
 | `./tether.sh turbo9os.pak` | TFR/911H | **Turbo9OS + Basic09** — built into firmware ROM; try `mdir` or `basic09` |
@@ -237,7 +239,7 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
 
 * **Exiting `tether` (`^C` vs `^]`):**
   * Some `tether` commands and `.pak` sessions are terminated with **`^C`** (`Ctrl-C`) to return to your host shell.
-  * Others forward `^C` directly into the guest OS (any `.pak` with `pass_ctrl_c = true`, such as `jamesbrown.pak`, `gep9-hatvan.pak`, and `fuzix-multicomp09.pak`, or any run with `-pass_ctrl_c`) — for those, press **`^]`** (`Ctrl-]`) to quit `tether`.
+  * Others forward `^C` directly into the guest OS (any `.pak` with `pass_ctrl_c = true`, such as `jamesbrown.pak`, `foggy-jamesbrown.pak`, `gep9-hatvan.pak`, and `fuzix-multicomp09.pak`, or any run with `-pass_ctrl_c`) — for those, press **`^]`** (`Ctrl-]`) to quit `tether`.
 * **Persistent disk writes (`-pak-state`) & factory reset:** `.pak` files are immutable stored ZIP archives. Without `-pak-state`, writable disk copies are staged to a temporary `/tmp/tether-pak-rw-*` directory and removed on clean exit. To keep disk writes across runs, pass `-pak-state=<dir>`:
   ```sh
   ./tether.sh -pak-state="$HOME/pak-state" fuzix-multicomp09.pak

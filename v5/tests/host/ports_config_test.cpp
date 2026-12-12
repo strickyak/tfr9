@@ -174,6 +174,25 @@ int main() {
     PortsCheck dwrx = ParseAndValidate("on tfr911h run nitros9l2 for jamesbrown with dw rx 12");
     CHECK(!dwrx.ok && Has(dwrx, "dw.rx"), "bad dw.rx: '%s'", dwrx.msg);
     CHECK(ParseAndValidate("on tfr911h run nitros9l1 for flat65280 with becker off").ok, "enhancement off");
+    PortSettings fjb_tfr, fjb_c2, fjb_c3;
+    IoMap fjb_m1, fjb_m2, fjb_m3;
+    CHECK(ParseLine("on tfr911h run nitros9l2 for jamesbrown with becker over usb", fjb_tfr, "tfr911h").ok &&
+          PortsValidate(fjb_tfr, fjb_m1, true, "tfr911h").ok &&
+          !strcmp(fjb_tfr.Get("becker.over"), "usb") &&
+          fjb_m1.OwnerOf(0xFF45) && !strcmp(fjb_m1.OwnerOf(0xFF45), "becker"),
+          "foggy-jamesbrown on tfr911h (becker over usb at 0xff45)");
+    CHECK(ParseLine("on coco2 run nitros9l2 for jamesbrown with becker over usb", fjb_c2, "coco2").ok &&
+          PortsValidate(fjb_c2, fjb_m2, true, "coco2").ok &&
+          !strcmp(fjb_c2.Get("becker.over"), "usb") &&
+          fjb_m2.OwnerOf(0xFF41) && !strcmp(fjb_m2.OwnerOf(0xFF41), "becker"),
+          "foggy-jamesbrown on coco2 (becker over usb at 0xff41)");
+    CHECK(ParseLine("on coco3 run nitros9l2 for jamesbrown with becker over usb", fjb_c3, "coco3").ok &&
+          PortsValidate(fjb_c3, fjb_m3, true, "coco3").ok &&
+          !strcmp(fjb_c3.Get("becker.over"), "usb") &&
+          fjb_m3.OwnerOf(0xFF41) && !strcmp(fjb_m3.OwnerOf(0xFF41), "becker"),
+          "foggy-jamesbrown on coco3 (becker over usb at 0xff41)");
+    PortsCheck bad_bover = ParseAndValidate("on tfr911h run nitros9l2 for jamesbrown with becker over carrier_pigeon");
+    CHECK(!bad_bover.ok && Has(bad_bover, "becker.over"), "bad becker.over rejected: '%s'", bad_bover.msg);
   }
 
   // 8. PortBase follows (on, run, for) and `.at` overrides.

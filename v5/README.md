@@ -63,7 +63,8 @@ Plug in a TFR/911H or Centipede 32z over USB and pass any `.pak` file directly t
 | `coco3-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (CoCo 3 floppy boot, auto-types `DOS`, incl. `basic09` & `runb`) |
 | `flat65280-nitros9-l1.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 1 (`flat65280` serial console) |
 | `deep65280-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (`deep65280` serial console) |
-| `jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 + FujiNet + Basic09 (serial console) |
+| `jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 + FujiNet (ESP32 hat) + Basic09 (serial console) |
+| `foggy-jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 + FoggyNet (USB simulated FujiNet, no ESP32 needed) + Basic09 |
 | `gep9-hatvan.pak` | TFR/911H | Hatvan OS (`gep9` engine, serial console) |
 | `fuzix-multicomp09.pak` | TFR/911H | FUZIX 6809 Unix (`multicomp09`, 32 MB root filesystem) |
 | `turbo9os.pak` | TFR/911H | Built-in Turbo9OS monitor ROM |
@@ -167,7 +168,7 @@ make systest           # live hardware system tests (requires attached board; sk
 ### Adding to the Project
 
 1. **Adding a new `.pak` bundle:**
-   - Each `.pak` is a stored ZIP (`zip -0`) containing `manifest.txt`, `run.tcl`, and any ROM/disk images. See [doc/pak-design.md](doc/pak-design.md) for manifest keys (`boards`, `rw`, `coco3_display`, `pass_ctrl_c`, `os9_level`) and Tcl helpers (`which-file`, `autotype`, `$board`, `$pak_dir`, `$argv`).
+   - Each `.pak` is a stored ZIP (`zip -0`) containing `manifest.txt`, `run.tcl`, and any ROM/disk images. See [doc/pak-design.md](doc/pak-design.md) for manifest keys (`boards`, `rw`, `coco3_display`, `pass_ctrl_c`, `os9_level`, `foggynet`) and Tcl helpers (`which-file`, `autotype`, `$board`, `$pak_dir`, `$argv`).
    - Add a staging block to [scripts/make-paks.sh](scripts/make-paks.sh) (and a `make-*-dsk.sh` + `Makefile` target if the disk image is built from source), then run `make check-sh && make paks`.
    - Note that the Pico's embedded Tcl 6.7c does not have `eq`; use `[string compare $a $b] == 0`.
 
