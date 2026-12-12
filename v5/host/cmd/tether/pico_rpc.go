@@ -748,6 +748,124 @@ func decodeVdgByte(b byte) byte {
 	return c
 }
 
+// fetchGuestRamRange fetches length bytes of logical/MMU guest RAM starting at offset,
+// resolving blocks resident in RP2350B SRAM via `get-guest-ram` and non-resident blocks
+// directly from Go's local `TetherDrum` backing store (falling back to `fetchRamRange` on legacy firmware).
+func fetchGuestRamRange(ch chan []byte, offset, length int) ([]byte, error) {
+	const chunkSize = 1024
+	var buf []byte
+	curOffset := offset
+	remaining := length
+
+	for remaining > 0 {
+		reqLen := chunkSize
+		if reqLen > remaining {
+			reqLen = remaining
+		}
+		remInBlk := 8192 - (curOffset & 0x1FFF)
+		if reqLen > remInBlk {
+			reqLen = remInBlk
+		}
+		resp, err := PicoRpcCallReq(ch, RpcRequest{
+			Method: "get-guest-ram",
+			Offset: curOffset,
+			Length: reqLen,
+		}, 5*time.Second)
+		if err != nil {
+			return nil, fmt.Errorf("FAIL at guest offset 0x%05X: %v", curOffset, err)
+		}
+		if resp.Status != 0 {
+			return fetchRamRange(ch, offset, length)
+		}
+		n := resp.Size
+		if n <= 0 {
+			break
+		}
+		if resp.Handle == 1 {
+			buf = append(buf, resp.Data...)
+			n = len(resp.Data)
+			if n == 0 {
+				break
+			}
+		} else {
+			buf = append(buf, ReadTetherDrumSlice(curOffset, n)...)
+		}
+		curOffset += n
+		remaining -= n
+	}
+	return buf, nil
+}
+
+// syncCoco3GuestRam syncs CoCo 3 guest RAM into `c3.trackRam`, fast-forwarding past non-resident
+// 8 KB drum blocks in a single RPC per block while preserving the 256-byte `c3.IoPhys()` shadow page.
+func syncCoco3GuestRam(ch chan []byte, c3 *Coco3Ram) int {
+	totalBytes := int(c3.RamSize())
+	ioPhys := int(c3.IoPhys())
+	synced := 0
+	for blkBase := 0; blkBase < totalBytes; blkBase += 8192 {
+		resp, err := PicoRpcCallReq(ch, RpcRequest{
+			Method: "get-guest-ram",
+			Offset: blkBase,
+			Length: 1024,
+		}, 2*time.Second)
+		if err != nil {
+			break
+		}
+		if resp.Status != 0 {
+			// Legacy firmware fallback (<= 256 KB)
+			limit := totalBytes
+			if limit > 256*1024 {
+				limit = 256 * 1024
+			}
+			return syncRamChunks(ch, 0, limit-256)
+		}
+		if resp.Handle == 0 {
+			// Entire 8 KB block is non-resident on Pico: copy directly from local TetherDrum!
+			drumBlk := ReadTetherDrumSlice(blkBase, 8192)
+			copyLen := 8192
+			if blkBase <= ioPhys && ioPhys < blkBase+8192 {
+				copyLen = ioPhys - blkBase
+			}
+			copy(c3.trackRam[blkBase:blkBase+copyLen], drumBlk[:copyLen])
+			synced += copyLen
+			continue
+		}
+		if len(resp.Data) > 0 {
+			copy(c3.trackRam[blkBase:], resp.Data)
+			synced += len(resp.Data)
+		}
+		for sub := 1024; sub < 8192; sub += 1024 {
+			reqLen := 1024
+			if blkBase+sub == ioPhys-768 {
+				reqLen = 768 // stop at ioPhys ($xFF00), leaving 256-byte I/O shadow intact
+			}
+			if blkBase+sub >= ioPhys && blkBase+sub < ioPhys+256 {
+				break
+			}
+			r2, err2 := PicoRpcCallReq(ch, RpcRequest{
+				Method: "get-guest-ram",
+				Offset: blkBase + sub,
+				Length: reqLen,
+			}, 2*time.Second)
+			if err2 != nil || r2.Status != 0 {
+				break
+			}
+			var chunk []byte
+			if r2.Handle == 1 {
+				chunk = r2.Data
+			} else if r2.Size > 0 {
+				chunk = ReadTetherDrumSlice(blkBase+sub, r2.Size)
+			}
+			if len(chunk) == 0 {
+				break
+			}
+			copy(c3.trackRam[blkBase+sub:], chunk)
+			synced += len(chunk)
+		}
+	}
+	return synced
+}
+
 // fetchRamRange fetches length bytes of RAM starting at offset in chunkSize chunks.
 func fetchRamRange(ch chan []byte, offset, length int) ([]byte, error) {
 	const chunkSize = 256
@@ -1174,18 +1292,21 @@ func RunJustGetHscreen(arg string) {
 	palette := make([]color.RGBA, 16)
 	copy(palette, defaultPalette)
 
-	// Query live GIME video state so 128K ($00000) and 256K ($20000 / custom $FF9D..$FF9E)
+	// Query live GIME video state so 128K ($00000), 256K ($20000), and 512K/2M ($60000 / custom $FF9D..$FF9E)
 	// framebuffer addresses and GIME palette registers ($FFB0..$FFBF) are exact.
 	if vsResp, err := PicoRpcCall(ch, "get-video-state", nil, 1500*time.Millisecond); err == nil && vsResp.Status == 0 && len(vsResp.Data) >= 54 {
-		ramMask := uint(0x1FFFF)
-		if (vsResp.Data[0] & 0x10) != 0 {
-			ramMask = 0x3FFFF
+		blockMask := uint(0x0F)
+		if vsResp.Data[5] != 0 {
+			blockMask = uint(vsResp.Data[5])
+		} else if (vsResp.Data[0] & 0x10) != 0 {
+			blockMask = 0x1F
 		}
+		ramMask := ((blockMask + 1) << 13) - 1
 		vsc := (uint(vsResp.Data[6+13]) << 8) | uint(vsResp.Data[6+14])
 		if (vsResp.Data[6]&0x80) == 0 && (vsResp.Data[6+8]&0x80) != 0 {
 			addr = int((vsc * 8) & ramMask)
 		} else {
-			addr = int((uint(0x30) << 13) & ramMask)
+			addr = int((uint(0x30) & blockMask) << 13)
 		}
 		for i := 0; i < 16; i++ {
 			palette[i] = coco3ColorToRGBA(vsResp.Data[38+i] & 0x3F)
@@ -1193,7 +1314,7 @@ func RunJustGetHscreen(arg string) {
 		haveLivePalette = true
 	}
 
-	data, err := fetchRamRange(ch, addr, totalBytes)
+	data, err := fetchGuestRamRange(ch, addr, totalBytes)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", label, err)
 		os.Exit(1)

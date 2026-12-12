@@ -41,6 +41,16 @@ func TestEncodeDecode(t *testing.T) {
 			original: bytes.Repeat([]byte{0x11}, 255),
 			encoded:  append(append(append([]byte{0xFF}, bytes.Repeat([]byte{0x11}, 254)...), 0x02), 0x11),
 		},
+		{
+			name:     "254 non-zero bytes followed by zero",
+			original: append(bytes.Repeat([]byte{0x11}, 254), 0x00),
+			encoded:  append(append([]byte{0xFF}, bytes.Repeat([]byte{0x11}, 254)...), 0x01, 0x01),
+		},
+		{
+			name:     "254 non-zero bytes followed by zero and non-zero",
+			original: append(append(bytes.Repeat([]byte{0x11}, 254), 0x00), 0x22),
+			encoded:  append(append([]byte{0xFF}, bytes.Repeat([]byte{0x11}, 254)...), 0x01, 0x02, 0x22),
+		},
 	}
 
 	for _, tt := range tests {

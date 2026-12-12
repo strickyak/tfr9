@@ -81,6 +81,20 @@ FORCE_INLINE bool IN_RAM GerbilEmuDskWantsHalt() {
   return true;
 }
 
+FORCE_INLINE bool IN_RAM GerbilDrumWantsHalt() {
+#if USE_TETHER_DRUM
+  if (likely(!g_drum_halt_pending)) return false;
+  if (g_drum_req_sent && g_drum_sync_status.load(std::memory_order_acquire) >= 0) {
+    g_drum_halt_pending = false;
+    g_drum_req_sent = false;
+    return false;
+  }
+  return true;
+#else
+  return false;
+#endif
+}
+
 FORCE_INLINE void IN_RAM GerbilFlowControlCheck() {
   uint sz = fg2bg.size();
   if (!fg_halt_for_flow_control) {
@@ -93,6 +107,7 @@ FORCE_INLINE void IN_RAM GerbilFlowControlCheck() {
     }
   }
   bool want_halt = fg_halt_for_flow_control ||
+                   GerbilDrumWantsHalt() ||
                    GerbilEmuDskWantsHalt() ||
                    (unlikely(g_floppy_enabled) && FloppyImpl::WantsHalt());
   if (want_halt != fg_halt_active) {
@@ -155,6 +170,7 @@ FORCE_INLINE void IN_RAM ShadowSamAndPiaWrite(uint abus, byte dbus) {
 //    Serves `on coco2 run rsbasic for coco2`, DECB preload, and `on coco2 run nitros9l1 for flat65280`.
 struct GerbilSam64kPolicy {
   static constexpr bool kHasGimeTimer = false;
+  static constexpr bool kHasDrumMmu = false;
 
   static FORCE_INLINE bool Read(uint, uint abus, byte& dbus) {
     if (likely(abus < 0x8000u)) {
@@ -224,10 +240,11 @@ struct GerbilSam64kPolicy {
 //    Serves `on coco2 run rsbasic for coco3` ("Become CoCo 3"), `nitros9l2` (`deep65280`, `jamesbrown`, `coco3`), and `fuzix`.
 struct GerbilGimePolicy {
   static constexpr bool kHasGimeTimer = true;
+  static constexpr bool kHasDrumMmu = (USE_TETHER_DRUM != 0);
 
   static FORCE_INLINE uint32_t TranslateAddr(uint abus) {
     if (unlikely(abus >= 0xFE00u)) {
-      // Constant $FE00..$FEFF page when MC3 (g_gime_init0 bit 3) is set or in 256K OS mode.
+      // Constant $FE00..$FEFF page when MC3 (g_gime_init0 bit 3) is set or in OS mode.
       if (!g_gime_rom_mode || (g_gime_init0 & 0x08u) != 0) {
         return g_deep_fe_base | (abus & 0x1FFFu);
       }
@@ -237,21 +254,26 @@ struct GerbilGimePolicy {
 
   static FORCE_INLINE bool Read(uint, uint abus, byte& dbus) {
     if (likely(abus < 0xFF00u)) {
-      uint32_t atrans = TranslateAddr(abus);
-      const uint32_t rom_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
-      if (g_gime_rom_mode && !SamTyBit && rom_base <= atrans && atrans < rom_base + 0x7E00u) {
-        // Real TCC1014 GIME maps ROM into physical blocks $3C..$3F when TY=0 ($FFDE),
-        // while blocks $30..$3B (e.g. Task 1 graphics block $33 at $8000 and Task 1 stack block $35 at $DFFF)
-        // read RAM! INIT0 ($FF90) bit 1 selects 32K internal ROM (1) vs 16K internal + 16K cart (0).
-        if (g_disk11_rom_enabled && (g_gime_init0 & 0x02u) == 0 &&
-            rom_base + 0x4000u <= atrans && atrans < rom_base + 0x6000u) {
-          dbus = sram_disk11_rom[atrans - (rom_base + 0x4000u)];
-        } else {
-          dbus = sram_coco3_rom[atrans - rom_base];
+      if (g_gime_rom_mode && !SamTyBit && (abus < 0xFE00u || (g_gime_init0 & 0x08u) == 0)) {
+        // Real TCC1014 GIME maps ROM into logical blocks $3C..$3F when TY=0 ($FFDE),
+        // while all other blocks (including $7C..$7F, $BC..$BF, $FC..$FF in 2M mode) read RAM!
+        uint8_t blk = active_mmu_blk[(abus >> 13) & 7u];
+        uint8_t rom_blk0 = (uint8_t)(0x3Cu & g_deep_mmu_mask);
+        uint8_t rel_blk = (uint8_t)(blk - rom_blk0);
+        if (rel_blk < 4u) {
+          uint32_t rom_off = ((uint32_t)rel_blk << 13) | (abus & 0x1FFFu);
+          if (rom_off < 0x7E00u) {
+            if (g_disk11_rom_enabled && (g_gime_init0 & 0x02u) == 0 &&
+                0x4000u <= rom_off && rom_off < 0x6000u) {
+              dbus = sram_disk11_rom[rom_off - 0x4000u];
+            } else {
+              dbus = sram_coco3_rom[rom_off];
+            }
+            return true;
+          }
         }
-        return true;
       }
-      dbus = ram[atrans];
+      dbus = ram[TranslateAddr(abus)];
       return true;
     }
 
@@ -279,10 +301,11 @@ struct GerbilGimePolicy {
       // and when TY=1 ($FFDF) both reads and writes access RAM (incl. $E0E1..$E0F0 MMU tables).
       uint32_t atrans = TranslateAddr(abus);
       ram[atrans] = dbus;
-      // Mirror CoCo 3 text writes in Block $38 to $0400..$05FF when not in bitplane graphics (BP=0)
-      // so `tether --just-get-text` works without overwriting HSCREEN pixels in Block $30!
-      if (g_gime_rom_mode && (g_gime_regs[8] & 0x80u) == 0 &&
-          0x0400u <= abus && abus < 0x0600u && (atrans >> 13) == (0x38u & g_deep_mmu_mask)) {
+      // Mirror CoCo-compatible (COCO=1, BP=0) text writes in Block $38 to $0400..$05FF
+      // so `tether --just-get-text` works without overwriting Block $00 in native GIME / NitrOS-9 L2!
+      if (g_gime_rom_mode && (g_gime_init0 & 0x80u) != 0 && (g_gime_regs[8] & 0x80u) == 0 &&
+          0x0400u <= abus && abus < 0x0600u &&
+          active_mmu_blk[(abus >> 13) & 7u] == (uint8_t)(0x38u & g_deep_mmu_mask)) {
         ram[abus] = dbus;
       }
       return;
@@ -306,6 +329,7 @@ struct GerbilGimePolicy {
 //    Serves `on coco2 run hatvan for coco2` and `on coco3 run hatvan for coco2`.
 struct GerbilGep9Policy {
   static constexpr bool kHasGimeTimer = false;
+  static constexpr bool kHasDrumMmu = false;
 
   static FORCE_INLINE bool Read(uint, uint abus, byte& dbus) {
     if (unlikely(gep9_mmu.task_fuse_step == 1)) {
@@ -374,6 +398,7 @@ struct GerbilGep9Policy {
 //    Motherboard owns RAM, ROM, GIME, MMU, Palette, PIA, SAM, and Vectors; RP2350 drives only IODriveMask + floppy.
 struct GerbilIoPolicy {
   static constexpr bool kHasGimeTimer = false;
+  static constexpr bool kHasDrumMmu = false;
 
   static FORCE_INLINE bool Read(uint, uint abus, byte& dbus) {
     if (likely(abus < 0xFF00u)) {
@@ -433,6 +458,34 @@ FORCE_INLINE void GerbilForegroundLoop() {
     byte dbus = 0;
 
     if (likely(reading)) {
+#if USE_TETHER_DRUM
+      if constexpr (Policy::kHasDrumMmu) {
+        if (unlikely(g_drum_halt_pending)) {
+          if (g_drum_req_sent) {
+            gerbil_program_put_word(pio, sm, 0x000u);
+            dbus = (byte)gerbil_program_get_word(pio, sm);
+          } else if (g_drum_bra_phase == 0 && abus < 0xFFF0u) {
+            dbus = 0x20u;
+            g_drum_bra_pc = (uint16_t)(abus + 1u);
+            g_drum_bra_phase = 1;
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+          } else if (g_drum_bra_phase == 1 && abus == g_drum_bra_pc) {
+            dbus = 0xFEu;
+            g_drum_bra_phase = 0;  // Repeat `BRA -2` until CoCo 6809E enters hardware HALT
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+          } else {
+            if (abus >= 0xFFF0u && abus != 0xFFFFu) g_drum_bra_phase = 2;
+            if (Policy::Read(signals, abus, dbus)) {
+              gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+            } else {
+              gerbil_program_put_word(pio, sm, 0x000u);
+              dbus = (byte)gerbil_program_get_word(pio, sm);
+            }
+          }
+          goto gerbil_drum_post_cycle;
+        }
+      }
+#endif
       if (unlikely(emudsk_dma_busy && emudsk_bra_phase < 2)) {
         dbus = (emudsk_bra_phase == 0) ? 0x20u : 0xFEu;
         emudsk_bra_phase = (uint8_t)(emudsk_bra_phase + 1u);
@@ -448,11 +501,44 @@ FORCE_INLINE void GerbilForegroundLoop() {
       }
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
+#if USE_TETHER_DRUM
+      if constexpr (Policy::kHasDrumMmu) {
+        if (unlikely(g_drum_halt_pending)) {
+          // Keep `g_drum_bra_phase == 0` across multi-byte MMU writes (`STD $FFA8`);
+          // only cancel `BRA -2` if an interrupt began pushing registers after a dummy opcode fetch.
+          if (g_drum_bra_phase == 1) g_drum_bra_phase = 2;
+          if (!g_drum_req_sent) {
+            Policy::Write(signals, abus, dbus);
+            if (unlikely(g_config.trace_writes)) {
+              GerbilPushWrite(abus, dbus);
+            }
+          }
+          goto gerbil_drum_post_cycle;
+        }
+      }
+#endif
       Policy::Write(signals, abus, dbus);
       if (unlikely(g_config.trace_writes)) {
         GerbilPushWrite(abus, dbus);
       }
     }
+
+#if USE_TETHER_DRUM
+gerbil_drum_post_cycle:
+    if constexpr (Policy::kHasDrumMmu) {
+      if (unlikely(g_drum_halt_pending && !g_drum_req_sent)) {
+        if (!fg_halt_active) {
+          GerbilAssertHalt();
+        }
+        if (--g_drum_req_countdown == 0) {
+          g_drum_bra_phase = 2;
+          g_drum_req_sent = true;
+          __dmb();
+          (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
+        }
+      }
+    }
+#endif
 
     if (!g_freeze_cycles) {
       uint8_t h_idx = g_cycle_history_idx++;

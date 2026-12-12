@@ -33,10 +33,30 @@ void IN_RAM deep65280_write_mmu(uint addr, byte d) {
   uint task = (reg >> 3) & 1;
   uint slot = reg & 7;
   deep65280_mmu[task][slot] = d;
-  if (task == deep65280_active_task) {
-    uint8_t blk = g_gime_mmu_enabled ? d : (uint8_t)(0x38 + slot);
-    task_mmu_base[slot] = (uint32_t)(blk & g_deep_mmu_mask) << 13;
+#if USE_TETHER_DRUM
+  uint8_t raw_blk = (task == deep65280_active_task && !g_gime_mmu_enabled) ? (uint8_t)(0x38 + slot) : d;
+  uint8_t blk = (uint8_t)(raw_blk & g_deep_mmu_mask);
+  int f = drum_touch_or_alloc_sram(blk);
+  if (unlikely(f < 0)) {
+    if (task == deep65280_active_task && g_gime_mmu_enabled) {
+      active_mmu_blk[slot] = blk;
+      task_mmu_base[slot] = 0;
+    }
+    drum_request_halt_sync();
+    return;
   }
+  if (task == deep65280_active_task) {
+    active_mmu_blk[slot] = blk;
+    task_mmu_base[slot] = (uint32_t)f << 13;
+  }
+#else
+  if (task == deep65280_active_task) {
+    uint8_t raw_blk = g_gime_mmu_enabled ? d : (uint8_t)(0x38 + slot);
+    uint8_t blk = (uint8_t)(raw_blk & g_deep_mmu_mask & 0x1Fu);
+    active_mmu_blk[slot] = blk;
+    task_mmu_base[slot] = (uint32_t)blk << 13;
+  }
+#endif
 }
 
 byte IN_RAM deep65280_vector_reader(uint addr) {
@@ -115,51 +135,57 @@ void setup_deep65280() {
     }
   }
 
-  // 2. Initialize MMU defaults:
-  // Task 0 and Task 1: $00, $39, $3A, $3B, $3C, $3D, $3E, $3F
+  // 2. Initialize TetherDrum / MMU defaults ($00, $39..$3F for Task 0 & Task 1) and zero 256 KB SRAM cache
+  memset(ram, 0, sizeof(ram));
+  uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
+  drum_init(mmu_mask, /*pin_block0=*/true);
   for (int t = 0; t < 2; t++) {
     deep65280_mmu[t][0] = 0x00;
     for (int s = 1; s < 8; s++) {
       deep65280_mmu[t][s] = 0x38 + s; // 0x39..0x3F
     }
   }
+  g_gime_mmu_enabled = true;
   deep65280_active_task = 0;
   update_task_mmu();
 
-  // 3. Load deep65280 image into physical RAM
-#if DEEP_256K
-  memset(ram, 0, sizeof(ram)); // 262144 bytes (256KB) zeroed
-
+  // 3. Load deep65280 64 KB image into logical blocks $00 and $39..$3F
   const char* img_path = g_config.flat_img[0] ? g_config.flat_img : "/pc/deep65280.img";
   auto img_node = vfs_resolve(img_path);
   if (img_node) {
     int err = img_node->open_file(LFS_O_RDONLY);
     if (err >= 0) {
-      cobs_printf("[deep65280: loading %s into 256KB RAM...]\n", img_path);
+      unsigned ram_kb = ((unsigned)g_deep_mmu_mask + 1u) * 8u;
+      cobs_printf("[deep65280: loading %s into %uKB RAM...]\n", img_path, ram_kb);
 
-      // Slot 0 (8KB) into physical block 0 (0x00000..0x01FFF)
+      // Slot 0 (8KB) into block $00
+      uint32_t phys0 = drum_alloc_or_get_phys(0x00u, g_deep_mmu_mask);
       size_t total0 = 0;
       while (total0 < 8192) {
         size_t chunk = 8192 - total0;
         if (chunk > 256) chunk = 256;
-        lfs_ssize_t n = img_node->read(&ram[total0], chunk);
+        lfs_ssize_t n = img_node->read(&ram[phys0 + total0], chunk);
         if (n <= 0) break;
-        total0 += n;
+        total0 += (size_t)n;
       }
 
-      // Slots 1..7 (56KB) into physical blocks 25..31 (0x32000..0x3FFFF)
-      // Corresponding to MMU pages $39..$3F (& 0x1F = 25..31)
+      // Slots 1..7 (7 x 8KB = 56KB) into blocks $39..$3F
       size_t total1 = 0;
-      while (total1 < 57344) {
-        size_t chunk = 57344 - total1;
-        if (chunk > 256) chunk = 256;
-        lfs_ssize_t n = img_node->read(&ram[0x32000 + total1], chunk);
-        if (n <= 0) break;
-        total1 += n;
+      for (int s = 1; s < 8; s++) {
+        uint32_t phys_s = drum_alloc_or_get_phys((uint8_t)(0x38 + s), g_deep_mmu_mask);
+        size_t got_s = 0;
+        while (got_s < 8192) {
+          size_t chunk = 8192 - got_s;
+          if (chunk > 256) chunk = 256;
+          lfs_ssize_t n = img_node->read(&ram[phys_s + got_s], chunk);
+          if (n <= 0) break;
+          got_s += (size_t)n;
+        }
+        total1 += got_s;
       }
       img_node->close_file(nullptr);
-      cobs_printf("[deep65280: loaded %d + %d = %d bytes into RAM (256KB)]\n",
-                  (int)total0, (int)total1, (int)(total0 + total1));
+      cobs_printf("[deep65280: loaded %d + %d = %d bytes (%uKB logical RAM)]\n",
+                  (int)total0, (int)total1, (int)(total0 + total1), ram_kb);
     } else {
       cobs_printf("[deep65280: failed to open %s (err %d)]\n", img_path, err);
     }
@@ -167,50 +193,8 @@ void setup_deep65280() {
     cobs_printf("[deep65280: could not resolve %s]\n", img_path);
   }
 
-  // Copy vectors from physical block 31 ($3FFF0) to vector_ram
-  memcpy(vector_ram, &ram[0x3FFF0], 16);
-#else
-  memset(ram, 0, sizeof(ram)); // 131072 bytes (128KB) zeroed
-
-  const char* img_path = g_config.flat_img[0] ? g_config.flat_img : "/pc/deep65280.img";
-  auto img_node = vfs_resolve(img_path);
-  if (img_node) {
-    int err = img_node->open_file(LFS_O_RDONLY);
-    if (err >= 0) {
-      cobs_printf("[deep65280: loading %s into 128KB RAM...]\n", img_path);
-
-      // Slot 0 (8KB) into physical block 0 (0x00000..0x01FFF)
-      size_t total0 = 0;
-      while (total0 < 8192) {
-        size_t chunk = 8192 - total0;
-        if (chunk > 256) chunk = 256;
-        lfs_ssize_t n = img_node->read(&ram[total0], chunk);
-        if (n <= 0) break;
-        total0 += n;
-      }
-
-      // Slots 1..7 (56KB) into physical blocks 9..15 (0x12000..0x1FFFF)
-      size_t total1 = 0;
-      while (total1 < 57344) {
-        size_t chunk = 57344 - total1;
-        if (chunk > 256) chunk = 256;
-        lfs_ssize_t n = img_node->read(&ram[0x12000 + total1], chunk);
-        if (n <= 0) break;
-        total1 += n;
-      }
-      img_node->close_file(nullptr);
-      cobs_printf("[deep65280: loaded %d + %d = %d bytes into RAM (128KB)]\n",
-                  (int)total0, (int)total1, (int)(total0 + total1));
-    } else {
-      cobs_printf("[deep65280: failed to open %s (err %d)]\n", img_path, err);
-    }
-  } else {
-    cobs_printf("[deep65280: could not resolve %s]\n", img_path);
-  }
-
-  // Copy vectors from physical block 15 ($1FFF0) to vector_ram
-  memcpy(vector_ram, &ram[0x1FFF0], 16);
-#endif
+  // Copy vectors from pinned block ($3F & mask) offset $1FF0 to vector_ram
+  memcpy(vector_ram, &ram[g_deep_fe_base + 0x1FF0u], 16);
 
   // 4. Install IO handlers
   Install_Deep65280_IO();
@@ -283,7 +267,10 @@ static void load_nitros9l2_common(const char* tag, byte* out_init1) {
     }
   }
 
-  // 2. Initialize MMU defaults ($00, $39..$3F for Task 0 & Task 1) and zero RAM
+  // 2. Initialize TetherDrum / MMU defaults ($00, $39..$3F for Task 0 & Task 1) and zero RAM
+  memset(ram, 0, sizeof(ram));
+  uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
+  drum_init(mmu_mask, /*pin_block0=*/true);
   for (int t = 0; t < 2; t++) {
     deep65280_mmu[t][0] = 0x00;
     for (int s = 1; s < 8; s++) {
@@ -293,7 +280,6 @@ static void load_nitros9l2_common(const char* tag, byte* out_init1) {
   g_gime_mmu_enabled = true;
   deep65280_active_task = 0;
   update_task_mmu();
-  memset(ram, 0, sizeof(ram));
 
   // 3. Load boot image:
   //    (a) explicit Config(flat_img): supports Track-35 ('OS' at $2600), pre-launched ($1A $50 at $2500),
@@ -368,35 +354,35 @@ static void load_nitros9l2_common(const char* tag, byte* out_init1) {
     return;
   }
 
-  // Whole 64 KB image (Slot 0 -> block 0, Slots 1..7 -> top 7 blocks)
-  memcpy(&ram[0], first_chunk, (size_t)n0);
+  // Whole 64 KB image (Slot 0 -> block $00, Slots 1..7 -> blocks $39..$3F)
+  uint32_t phys0 = drum_alloc_or_get_phys(0x00u, g_deep_mmu_mask);
+  memcpy(&ram[phys0], first_chunk, (size_t)n0);
   size_t total0 = (size_t)n0;
   while (total0 < 8192) {
     size_t chunk = 8192 - total0;
     if (chunk > 256) chunk = 256;
-    lfs_ssize_t n = img_node->read(&ram[total0], chunk);
+    lfs_ssize_t n = img_node->read(&ram[phys0 + total0], chunk);
     if (n <= 0) break;
     total0 += (size_t)n;
   }
-#if DEEP_256K
-  constexpr uint32_t kUpperPhys = 0x32000;
-  constexpr uint32_t kVecPhys   = 0x3FFF0;
-#else
-  constexpr uint32_t kUpperPhys = 0x12000;
-  constexpr uint32_t kVecPhys   = 0x1FFF0;
-#endif
   size_t total1 = 0;
-  while (total1 < 57344) {
-    size_t chunk = 57344 - total1;
-    if (chunk > 256) chunk = 256;
-    lfs_ssize_t n = img_node->read(&ram[kUpperPhys + total1], chunk);
-    if (n <= 0) break;
-    total1 += (size_t)n;
+  for (int s = 1; s < 8; s++) {
+    uint32_t phys_s = drum_alloc_or_get_phys((uint8_t)(0x38 + s), g_deep_mmu_mask);
+    size_t got_s = 0;
+    while (got_s < 8192) {
+      size_t chunk = 8192 - got_s;
+      if (chunk > 256) chunk = 256;
+      lfs_ssize_t n = img_node->read(&ram[phys_s + got_s], chunk);
+      if (n <= 0) break;
+      got_s += (size_t)n;
+    }
+    total1 += got_s;
   }
   img_node->close_file(nullptr);
-  memcpy(vector_ram, &ram[kVecPhys], 16);
-  cobs_printf("[%s: loaded %d + %d = %d bytes into RAM]\n",
-              tag, (int)total0, (int)total1, (int)(total0 + total1));
+  memcpy(vector_ram, &ram[g_deep_fe_base + 0x1FF0u], 16);
+  cobs_printf("[%s: loaded %d + %d = %d bytes into RAM (%uKB)]\n",
+              tag, (int)total0, (int)total1, (int)(total0 + total1),
+              ((unsigned)g_deep_mmu_mask + 1u) * 8u);
 }
 
 void Install_JamesBrown_IO(byte init1) {

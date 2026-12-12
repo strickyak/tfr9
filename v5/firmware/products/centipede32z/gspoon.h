@@ -312,9 +312,11 @@ void IN_RAM DriveConsole() {
         SamTyBit = false;
 
         // Clear warm-start flags in both RAM banks and physical motherboard DRAM.
-        const uint32_t compat_base = (g_launch_mode == LAUNCH_RSBASIC_COCO3)
-                                         ? ((uint32_t)(0x38u & g_deep_mmu_mask) << 13)
-                                         : 0x10000u;
+        uint32_t compat_base = 0x10000u;
+        if (g_launch_mode == LAUNCH_RSBASIC_COCO3) {
+          uint8_t cf = drum_block_frame((uint8_t)(0x38u & g_deep_mmu_mask));
+          compat_base = (cf < DRUM_MAX_FRAMES) ? ((uint32_t)cf << 13) : 0u;
+        }
         const uint32_t fe_base = (g_launch_mode == LAUNCH_RSBASIC_COCO3)
                                      ? g_deep_fe_base
                                      : 0x1E000u;

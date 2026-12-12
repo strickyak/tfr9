@@ -155,6 +155,7 @@ const (
 	T_PICO_RPC  = 181
 	T_WALLTIME  = 182 // Payload: local time as 4-byte big-endian Unix seconds.
 	P_FOGGYNET  = 184 // Bidirectional Becker serial tunnel for foggynet.
+	// P_TETHER_DRUM = 185 is defined in tether_drum.go.
 )
 
 // SessionPhase tracks the operational phase of the system:
@@ -249,6 +250,7 @@ var CommandStrings = map[byte]string{
 	C_FAULT:          "C_FAULT",
 	C_CORE_DUMP:      "C_CORE_DUMP",
 	P_FOGGYNET:       "P_FOGGYNET",
+	P_TETHER_DRUM:    "P_TETHER_DRUM",
 }
 
 var Swi2Num byte
@@ -654,6 +656,7 @@ func main() {
 			c3 := new(Coco3Ram)
 			c3.gimeRomMode = (*BOOTMODE & 1024) == 0
 			c3.mmu256K = true
+			c3.mmuMask = 0x3F // Default 512K TetherDrum until get-video-state reports exact mask
 			io := c3.IoPhys()
 			task0 := [8]byte{0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F}
 			task1 := [8]byte{0x38, 0x30, 0x31, 0x32, 0x33, 0x3D, 0x35, 0x3F}
@@ -1378,12 +1381,14 @@ func CheckUpgradeToCoco3Ram(_addr uint, _data byte) {
 	}
 	if _, isCoco3 := the_ram.(*Coco3Ram); !isCoco3 {
 		if (_addr == 0xFF90 && (_data&0x40) != 0) || (0xFFA0 <= _addr && _addr <= 0xFFAF) {
-			log.Printf("Detected CoCo 3 MMU active (write to $%04X = $%02X): switching RAM to Coco3Ram (256K)", _addr, _data)
+			log.Printf("Detected CoCo 3 MMU active (write to $%04X = $%02X): switching RAM to Coco3Ram (512K)", _addr, _data)
 			newRam := new(Coco3Ram)
 			newRam.gimeRomMode = (*LEVEL == 0 && (*BOOTMODE&1024) == 0)
 			newRam.mmu256K = true
+			newRam.mmuMask = 0x3F
 			oldRam := the_ram.GetTrackRam()
 			if len(oldRam) >= 0x10000 {
+				copy(newRam.trackRam[0x70000:0x80000], oldRam[:0x10000])
 				copy(newRam.trackRam[0x30000:0x40000], oldRam[:0x10000])
 				copy(newRam.trackRam[0x10000:0x20000], oldRam[:0x10000])
 				copy(newRam.trackRam[0x00000:0x10000], oldRam[:0x10000])
@@ -1557,6 +1562,9 @@ func refreshVideoStateFromPico(ch chan []byte, verbose bool) bool {
 	if c3, ok := the_ram.(*Coco3Ram); ok {
 		c3.gimeRomMode = (flags & 0x01) != 0
 		c3.mmu256K = (flags & 0x10) != 0
+		if vsResp.Data[5] != 0 {
+			c3.mmuMask = vsResp.Data[5]
+		}
 		c3.pia1Crb = crb
 		c3.pia1CrbValid = true
 		io := c3.IoPhys()
@@ -1599,10 +1607,10 @@ func SyncInitialRamFromPico(ch chan []byte) {
 	refreshVideoStateFromPico(ch, true)
 
 	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		// Sync all CoCo 3 physical RAM (256 KB or 128 KB minus the top 256-byte I/O shadow page).
-		total := int(c3.RamSize()) - 256
-		n := syncRamChunks(ch, 0x00000, total)
-		log.Printf("SyncInitialRamFromPico: synced %d bytes of CoCo 3 %dK physical RAM", n, c3.RamSize()/1024)
+		// Sync all resident CoCo 3 guest RAM blocks (128K / 256K / 512K / 2M; skips non-resident drum blocks
+		// in 1 RPC per 8 KB block and preserves the 256-byte IoPhys shadow page).
+		n := syncCoco3GuestRam(ch, c3)
+		log.Printf("SyncInitialRamFromPico: synced %d bytes of CoCo 3 %dK guest RAM", n, c3.RamSize()/1024)
 		return
 	}
 
@@ -1963,6 +1971,9 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 					data := append([]byte(nil), pkt[1:]...)
 					_, _ = foggyRxWriter.Write(data)
 				}
+
+			case P_TETHER_DRUM:
+				HandleTetherDrum(pkt, channelToPico)
 
 			case C_RAM_CONFIG:
 				pack := pkt[1:]

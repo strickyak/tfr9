@@ -153,10 +153,12 @@ rw = deep0.dsk
 EOF
   cat > "$d/run.tcl" <<'EOF'
 if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+set ram_opt ""
 foreach arg $argv {
   if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+  if {[string compare $arg 128k] == 0 || [string compare $arg 256k] == 0 || [string compare $arg 512k] == 0 || [string compare $arg 2m] == 0} { set ram_opt " with ram = $arg" }
 }
-on $host run nitros9l2 for deep65280
+eval "on $host run nitros9l2 for deep65280$ram_opt"
 set Config(flat_img) "$pak_dir/deep65280.img"
 set Config(drive0)   [which-file /pak/rw/deep0.dsk "$pak_dir/deep0.dsk"]
 set Config(drive1)   ""
@@ -187,15 +189,19 @@ os9_level = 2
 rw = tfr911-jamesbrown.dsk, centipede32z-jamesbrown.dsk
 EOF
   cat > "$d/run.tcl" <<'EOF'
+set ram_opt ""
+foreach arg $argv {
+  if {[string compare $arg 128k] == 0 || [string compare $arg 256k] == 0 || [string compare $arg 512k] == 0 || [string compare $arg 2m] == 0} { set ram_opt " with ram = $arg" }
+}
 if {[string compare $board tfr911h] == 0} {
-  on tfr911h run nitros9l2 for jamesbrown
+  eval "on tfr911h run nitros9l2 for jamesbrown$ram_opt"
   set Config(drive0) [which-file /pak/rw/tfr911-jamesbrown.dsk "$pak_dir/tfr911-jamesbrown.dsk"]
 } else {
   set host coco2
   foreach arg $argv {
     if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
   }
-  on $host run nitros9l2 for jamesbrown
+  eval "on $host run nitros9l2 for jamesbrown$ram_opt"
   set Config(drive0) [which-file /pak/rw/centipede32z-jamesbrown.dsk "$pak_dir/centipede32z-jamesbrown.dsk"]
 }
 set Config(flat_img) ""
@@ -220,15 +226,19 @@ foggynet = true
 rw = tfr911-jamesbrown.dsk, centipede32z-jamesbrown.dsk
 EOF
   cat > "$d/run.tcl" <<'EOF'
+set ram_opt ""
+foreach arg $argv {
+  if {[string compare $arg 128k] == 0 || [string compare $arg 256k] == 0 || [string compare $arg 512k] == 0 || [string compare $arg 2m] == 0} { set ram_opt " with ram = $arg" }
+}
 if {[string compare $board tfr911h] == 0} {
-  on tfr911h run nitros9l2 for jamesbrown with becker over usb
+  eval "on tfr911h run nitros9l2 for jamesbrown with becker over usb$ram_opt"
   set Config(drive0) [which-file /pak/rw/tfr911-jamesbrown.dsk "$pak_dir/tfr911-jamesbrown.dsk"]
 } else {
   set host coco2
   foreach arg $argv {
     if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
   }
-  on $host run nitros9l2 for jamesbrown with becker over usb
+  eval "on $host run nitros9l2 for jamesbrown with becker over usb$ram_opt"
   set Config(drive0) [which-file /pak/rw/centipede32z-jamesbrown.dsk "$pak_dir/centipede32z-jamesbrown.dsk"]
 }
 set Config(flat_img) ""
@@ -282,7 +292,12 @@ rw = coco3_basic.dsk
 EOF
   cat > "$d/run.tcl" <<'EOF'
 if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
-on $host run rsbasic for coco3 with e1 with info with rtc
+set ram_opt ""
+foreach arg $argv {
+  if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+  if {[string compare $arg 128k] == 0 || [string compare $arg 256k] == 0 || [string compare $arg 512k] == 0 || [string compare $arg 2m] == 0} { set ram_opt " with ram = $arg" }
+}
+eval "on $host run rsbasic for coco3 with e1 with info with rtc$ram_opt"
 set Config(floppy_pc) 1
 set Config(floppy_fd) 0
 set Config(drive0) [which-file /pak/rw/coco3_basic.dsk "$pak_dir/coco3_basic.dsk"]
@@ -413,10 +428,12 @@ rw = l2_coco3.dsk
 EOF
   cat > "$d/run.tcl" <<'EOF'
 if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+set ram_opt ""
 foreach arg $argv {
   if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+  if {[string compare $arg 128k] == 0 || [string compare $arg 256k] == 0 || [string compare $arg 512k] == 0 || [string compare $arg 2m] == 0} { set ram_opt " with ram = $arg" }
 }
-on $host run rsbasic for coco3 with e1 with info with rtc
+eval "on $host run rsbasic for coco3 with e1 with info with rtc$ram_opt"
 set Config(floppy_pc) 1
 set Config(floppy_fd) 0
 set Config(drive0) [which-file /pak/rw/l2_coco3.dsk "$pak_dir/l2_coco3.dsk"]

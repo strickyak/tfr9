@@ -10,21 +10,30 @@ type Coco3Ram struct {
 	trackRam     [COCO3_RAM_SIZE]byte
 	gimeRomMode  bool
 	mmu256K      bool
+	mmuMask      byte
 	pia1CrbValid bool
 	pia1Crb      byte
 }
 
 type Mapping [8]uint
 
-const COCO3_RAM_SIZE = 256 * 1024 // 256K (for CoCo 3 BASIC, NitrOS-9 L2, and Fuzix; 128K when mmu256K is false)
+const COCO3_RAM_SIZE = 2 * 1024 * 1024 // Up to 2 MB logical RAM (128K / 256K / 512K / 2M)
 const COCO3_RAM_MASK = COCO3_RAM_SIZE - 1
-const COCO3_IO_PHYS = COCO3_RAM_SIZE - 256
+const COCO3_IO_PHYS = (0x3F << 13) + 0x1F00
+
+func (o *Coco3Ram) activeBlockMask() uint {
+	switch o.mmuMask {
+	case 0x0F, 0x1F, 0x3F, 0xFF:
+		return uint(o.mmuMask)
+	}
+	if o.mmu256K || (*BOOTMODE&1024) != 0 || *LEVEL >= 2 {
+		return 0x1F
+	}
+	return 0x0F
+}
 
 func (o *Coco3Ram) activeMask() uint {
-	if o.mmu256K || (*BOOTMODE&1024) != 0 || *LEVEL >= 2 {
-		return 256*1024 - 1
-	}
-	return 128*1024 - 1
+	return ((o.activeBlockMask() + 1) << 13) - 1
 }
 
 func (o *Coco3Ram) isCoco3BasicMode() bool {
@@ -36,7 +45,7 @@ func (o *Coco3Ram) isCoco3BasicMode() bool {
 
 func (o *Coco3Ram) RamSize() uint { return o.activeMask() + 1 }
 func (o *Coco3Ram) RamMask() uint { return o.activeMask() }
-func (o *Coco3Ram) IoPhys() uint  { return o.activeMask() + 1 - 256 }
+func (o *Coco3Ram) IoPhys() uint  { return ((uint(0x3F) & o.activeBlockMask()) << 13) + 0x1F00 }
 
 func (o *Coco3Ram) DumpRam() {
 	serial := MintSerial()
@@ -122,11 +131,11 @@ func (o *Coco3Ram) Poke1(addr uint, data byte) {
 	longaddr := o.Physical(addr)
 	o.trackRam[longaddr&o.activeMask()] = data
 
-	// Mirror CoCo-compatible text writes in Bank $38 ($10400..$105FF in 128K, $30400..$305FF in 256K)
-	// to $0400..$05FF when BP=0, matching GerbilGimePolicy::Write / HamsterCoco3Policy::Write.
-	compatBlock := ((uint(0x38) << 13) & o.activeMask()) >> 13
+	// Mirror CoCo-compatible (COCO=1, BP=0) text writes in Bank $38 to $0400..$05FF,
+	// matching GerbilGimePolicy::Write / HamsterCoco3Policy::Write.
+	compatBlock := uint(0x38) & o.activeBlockMask()
 	if o.isCoco3BasicMode() && 0x0400 <= addr && addr < 0x0600 && (longaddr>>13) == compatBlock {
-		if (o.Peek1AtBlock(0xFF98, 0x3F) & 0x80) == 0 {
+		if (o.Peek1AtBlock(0xFF90, 0x3F)&0x80) != 0 && (o.Peek1AtBlock(0xFF98, 0x3F)&0x80) == 0 {
 			o.trackRam[addr] = data
 		}
 	}

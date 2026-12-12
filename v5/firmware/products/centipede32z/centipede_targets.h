@@ -266,14 +266,14 @@ static void setup_centipede_rsbasic_coco3() {
   IoReset();
   SamP1Bit = false;
   SamTyBit = false;
-  g_deep_mmu_mask = 0x1F;      // 256 KB CoCo 3 (32 blocks of 8 KB)
-  g_deep_fe_base  = 0x3E000;   // Block 31 ($3F & 0x1F)
   g_deep_mmu_active = true;
   g_gime_rom_mode = true;
   g_disk11_rom_enabled = g_config.rom_disk11;
   g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc;
 
   memset(ram, 0, 256 * 1024);
+  uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
+  drum_init(mmu_mask, /*pin_block0=*/true);
   memcpy(sram_coco3_rom, kCoco3RomFlash, sizeof(kCoco3RomFlash));
   if (g_disk11_rom_enabled) {
     memcpy(sram_disk11_rom, kDisk11RomFlash, sizeof(kDisk11RomFlash));
@@ -297,24 +297,26 @@ static void setup_centipede_rsbasic_coco3() {
   sram_coco3_rom[0xA087 - 0x8000 + 3] = 0x20;  // BRA $A093
   sram_coco3_rom[0xA087 - 0x8000 + 4] = 0x07;
 
-  // Pre-populate RAM blocks $3C..$3F ($38000..$3FFFF) with patched CoCo 3 ROM (+ Disk 1.1 at $3C000 if enabled)
-  const uint32_t rom_ram_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
-  memcpy(ram + rom_ram_base, sram_coco3_rom, 0x8000);
-  if (g_disk11_rom_enabled) {
-    memcpy(ram + rom_ram_base + 0x4000u, sram_disk11_rom, 0x2000);
-  }
-  // Pre-populate INTIMAGE ($3FEED..$3FEFD) with validity flag = 0 (forces cold boot) + vectors ($3FFF0..$3FFFF)
-  memcpy(ram + g_deep_fe_base + 0x1EEDu, sram_coco3_rom + 0x4359, 19);
-  ram[g_deep_fe_base + 0x1EEDu] = 0;
-  memcpy(ram + g_deep_fe_base + 0x1FF0u, sram_coco3_rom + 0x7FF0, 16);
-
-  // CoCo 3 power-on MMU task maps
+  // CoCo 3 power-on MMU task maps + pre-populate RAM blocks $3C..$3F with patched CoCo 3 / Disk 1.1 ROM
   static const uint8_t kTask0[8] = {0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F};
   static const uint8_t kTask1[8] = {0x38, 0x30, 0x31, 0x32, 0x33, 0x3D, 0x35, 0x3F};
   for (int s = 0; s < 8; s++) {
     deep65280_mmu[0][s] = kTask0[s];
     deep65280_mmu[1][s] = kTask1[s];
+    (void)drum_alloc_or_get_phys(kTask0[s], g_deep_mmu_mask);
+    (void)drum_alloc_or_get_phys(kTask1[s], g_deep_mmu_mask);
   }
+  for (int i = 0; i < 4; i++) {
+    uint32_t phys = drum_alloc_or_get_phys((uint8_t)(0x3Cu + i), g_deep_mmu_mask);
+    memcpy(ram + phys, sram_coco3_rom + i * 8192, 8192);
+  }
+  if (g_disk11_rom_enabled) {
+    memcpy(ram + drum_alloc_or_get_phys(0x3Eu, g_deep_mmu_mask), sram_disk11_rom, 0x2000);
+  }
+  // Pre-populate INTIMAGE ($xFEED..$xFEFD) with validity flag = 0 (forces cold boot) + vectors ($xFFF0..$xFFFF)
+  memcpy(ram + g_deep_fe_base + 0x1EEDu, sram_coco3_rom + 0x4359, 19);
+  ram[g_deep_fe_base + 0x1EEDu] = 0;
+  memcpy(ram + g_deep_fe_base + 0x1FF0u, sram_coco3_rom + 0x7FF0, 16);
   Coco3Gime::Install(PortBase("gime", 0xFF90), 16, /*init0=*/0x0A, /*init1=*/0x00);
   DeepMmu::Install(PortBase("mmu", 0xFFA0));
   Coco3Palette::Install(PortBase("palette", 0xFFB0));
@@ -382,8 +384,6 @@ static void setup_centipede_nitros9l1_coco3() {
 
 // ── 6. coco2 / nitros9l2 / deep65280 (`gerbil_gime`) ──
 static void setup_centipede_nitros9l2_deep_coco2() {
-  g_deep_mmu_mask = 0x1F;
-  g_deep_fe_base  = 0x3E000;
   g_gime_rom_mode = false;
   g_disk11_rom_enabled = false;
   g_floppy_enabled = false;
@@ -403,8 +403,6 @@ static void setup_centipede_nitros9l2_deep_coco3() {
 
 // ── 8. coco2 / nitros9l2 / coco3 (`gerbil_gime`) ──
 static void setup_centipede_nitros9l2_coco3_on_coco2() {
-  g_deep_mmu_mask = 0x1F;
-  g_deep_fe_base  = 0x3E000;
   g_gime_rom_mode = false;
   g_disk11_rom_enabled = false;
   g_floppy_enabled = false;
@@ -439,8 +437,6 @@ static void setup_centipede_nitros9l2_coco3_on_coco3() {
 
 // ── 9b. coco2 / nitros9l2 / jamesbrown (`gerbil_gime`) ──
 static void setup_centipede_nitros9l2_jamesbrown_on_coco2() {
-  g_deep_mmu_mask = 0x1F;
-  g_deep_fe_base  = 0x3E000;
   g_gime_rom_mode = false;
   g_disk11_rom_enabled = false;
   g_floppy_enabled = false;
@@ -448,7 +444,9 @@ static void setup_centipede_nitros9l2_jamesbrown_on_coco2() {
   SamTyBit = true;
   g_guest_boot_us = time_us_64();
   setup_jamesbrown_coco();
-  write_vdg_banner("JAMESBROWN NITROS-9 L2 (256K)");
+  char banner[32];
+  snprintf(banner, sizeof(banner), "JAMESBROWN NITROS-9 L2 (%uK)", ((unsigned)g_deep_mmu_mask + 1u) * 8u);
+  write_vdg_banner(banner);
   g_launch_mode = LAUNCH_OS_DIRECT;
   g_launch_exec_addr = ((uint16_t)vector_ram[14] << 8) | vector_ram[15];
   g_launch_initial_sp = 0;
@@ -498,17 +496,19 @@ static void setup_centipede_hatvan() {
 // ── 12. coco2 / fuzix / coco2 (`gerbil_gime`) ──
 static void setup_centipede_fuzix_coco2() {
   is_an_os9 = false;
-  g_deep_mmu_mask = 0x1F;
-  g_deep_fe_base  = 0x3E000;
   g_gime_rom_mode = false;
   g_disk11_rom_enabled = false;
   g_floppy_enabled = false;
   SamP1Bit = false;
   SamTyBit = true;
 
+  memset(ram, 0, sizeof(ram));
+  uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
+  drum_init(mmu_mask, /*pin_block0=*/true);
   for (int s = 0; s < 8; s++) {
     deep65280_mmu[0][s] = (uint8_t)s;
     deep65280_mmu[1][s] = (uint8_t)s;
+    (void)drum_alloc_or_get_phys((uint8_t)s, g_deep_mmu_mask);
   }
   fuzix_rx_head = 0;
   fuzix_rx_tail = 0;
@@ -525,7 +525,6 @@ static void setup_centipede_fuzix_coco2() {
     }
   }
 
-  memset(ram, 0, sizeof(ram));
   uint16_t exec_addr = 0x0200;
   const char* bin_path = g_config.flat_img[0] ? g_config.flat_img : "/pc/fuzix.bin";
   centipede_load_decb_flat(bin_path, &exec_addr, gspoon::g_spoon_coro);

@@ -25,6 +25,9 @@
 #ifndef P_FOGGYNET
 #define P_FOGGYNET 184
 #endif
+#ifndef P_TETHER_DRUM
+#define P_TETHER_DRUM 185
+#endif
 
 namespace tcl_io {
 
@@ -74,7 +77,8 @@ inline unsigned char poll_key(console::inkey_state* iks) {
                (unsigned char)(*s)[0] != T_RPC &&
                (unsigned char)(*s)[0] != T_PICO_RPC &&
                (unsigned char)(*s)[0] != T_WALLTIME &&
-               (unsigned char)(*s)[0] != P_FOGGYNET;
+               (unsigned char)(*s)[0] != P_FOGGYNET &&
+               (unsigned char)(*s)[0] != P_TETHER_DRUM;
       });
       if (!pkt) break;
       unsigned char uch = (unsigned char)(*pkt)[0];

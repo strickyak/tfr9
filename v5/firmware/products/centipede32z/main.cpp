@@ -47,7 +47,6 @@ int putchar_raw(int c);
 #define unlikely(x) UNLIKELY(x)
 
 #define MHz 250
-#define DEEP_256K 1
 #define DEFAULT_BOARD_HOST "coco2"
 #define BOOT_BOARD_NAME "centipede32z"
 #define SAM_BIT_16K 1
@@ -98,6 +97,7 @@ enum : byte {
   FG2BG_FUZIX_SD_READ = 18,
   FG2BG_FUZIX_SD_WRITE = 19,
   FG2BG_HOST_RESET = 20,
+  FG2BG_DRUM_SYNC = 21,
 };
 
 enum : byte {
@@ -222,6 +222,7 @@ using FloppyImpl = DoFloppy<CentipedeFloppyTraits>;
 #include "deep_mmu.h"
 #include "gep9_mmu.h"
 #include "io_install.h"
+#include "tether_drum_usb.h"
 #include "audio_sn76489.h"
 #include "becker.h"
 #include "rtc_port.h"
@@ -317,6 +318,9 @@ static void InsertCycleWithCompression(uint32_t chore) {
 
 // Product-specific PicoRPC handler (`get-status`, `get-cycles`, `get-video-state`)
 static bool centipede_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& resp) {
+  if (drum_handle_get_guest_ram(req, resp)) {
+    return true;
+  }
   if (req.method == "get-video-state") {
     FlushCyclesWithCompression();
     g_compress_needs_reset = true;
@@ -327,7 +331,7 @@ static bool centipede_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& res
     if (SamTyBit) flags |= 0x02u;
     if (SamP1Bit) flags |= 0x04u;
     if (g_gerbil_loop_fn == gerbil_gime_foreground) flags |= 0x08u;
-    if (g_deep_mmu_mask == 0x1Fu) flags |= 0x10u;
+    if (g_deep_mmu_mask >= 0x1Fu) flags |= 0x10u;
     if (coco_running) flags |= 0x20u;
     uint16_t sam = g_sam_bits;
     resp.data[0] = (char)flags;
@@ -335,7 +339,7 @@ static bool centipede_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& res
     resp.data[2] = (char)g_pia1_crb;
     resp.data[3] = (char)(sam & 0xFFu);
     resp.data[4] = (char)((sam >> 8) & 0xFFu);
-    resp.data[5] = 0;
+    resp.data[5] = (char)g_deep_mmu_mask;
     resp.data[6] = (char)g_gime_init0;
     resp.data[7] = (char)g_gime_init1;
     resp.data[8] = (char)g_gime_irqenr;
@@ -432,7 +436,8 @@ static inline void PollRuntimeUsbInput() {
              (unsigned char)(*s)[0] != T_PICO_RPC &&
              (unsigned char)(*s)[0] != T_DISK_READ &&
              (unsigned char)(*s)[0] != T_WALLTIME &&
-             (unsigned char)(*s)[0] != P_FOGGYNET;
+             (unsigned char)(*s)[0] != P_FOGGYNET &&
+             (unsigned char)(*s)[0] != P_TETHER_DRUM;
     });
     if (!pkt) break;
     byte cmd = (byte)(*pkt)[0];
@@ -535,6 +540,10 @@ static void drain_task(Coro& self) {
         case FG2BG_FUZIX_SD_READ:
         case FG2BG_FUZIX_SD_WRITE:
         case FG2BG_EMUDSK:
+        case FG2BG_DRUM_SYNC:
+          if (g_cycle_buf_count > 0 && usb_ok) {
+            FlushCyclesWithCompression();
+          }
           while (floppy_has_work) {
             coro_yield(&self);
           }
@@ -599,6 +608,12 @@ static void drain_task(Coro& self) {
     }
 
     if (popped == 0) {
+#if USE_TETHER_DRUM
+      if (unlikely(!floppy_has_work && g_drum_sync_status.load(std::memory_order_acquire) < 0)) {
+        floppy_pending_chore = ((uint)FG2BG_DRUM_SYNC << 24);
+        floppy_has_work = true;
+      }
+#endif
       if (++idle_polls >= 16) {
         idle_polls = 0;
         if (g_cycle_buf_count > 0 && usb_ok) {
@@ -661,6 +676,9 @@ static void floppy_task(Coro& self) {
       }
       case FG2BG_EMUDSK:
         emudsk_service_bg(&self);
+        break;
+      case FG2BG_DRUM_SYNC:
+        drum_service_bg(&self);
         break;
       default:
         break;

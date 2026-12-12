@@ -66,7 +66,7 @@ func coco2VideoPhysAddr(addr uint) uint {
 		return addr & 0xFFFF
 	}
 	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		compatBase := (uint(0x38) << 13) & c3.RamMask()
+		compatBase := (uint(0x38) & c3.activeBlockMask()) << 13
 		return (compatBase + (addr & 0x7FFF)) & c3.RamMask()
 	}
 	if (*BOOTMODE & 1024) != 0 {
@@ -80,7 +80,7 @@ func coco2VideoPeek1(addr uint) byte {
 		return 0
 	}
 	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		compatBase := (uint(0x38) << 13) & c3.RamMask()
+		compatBase := (uint(0x38) & c3.activeBlockMask()) << 13
 		return c3.PPeek1(compatBase + (addr & 0x7FFF))
 	}
 	if (*BOOTMODE & 1024) != 0 {
@@ -608,7 +608,13 @@ func SyncLiveScreenRam(addr uint, size int) {
 			refreshVideoStateFromPico(ch, false)
 		}
 
-		data, err := fetchRamRange(ch, int(addr), size)
+		var data []byte
+		var err error
+		if isCoco3 {
+			data, err = fetchGuestRamRange(ch, int(addr), size)
+		} else {
+			data, err = fetchRamRange(ch, int(addr), size)
+		}
 		if err == nil && len(data) == size && the_ram != nil {
 			raw := the_ram.GetTrackRam()
 			if raw != nil && int(addr)+size <= len(raw) {

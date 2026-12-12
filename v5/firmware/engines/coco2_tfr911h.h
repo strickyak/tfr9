@@ -188,24 +188,28 @@ static void setup_coco3_basic() {
   memcpy(sram_coco3_rom, kCoco3RomFlash, sizeof(kCoco3RomFlash));
   memcpy(sram_disk11_rom, kDisk11RomFlash, sizeof(kDisk11RomFlash));
 
-  // 2. Initialize 256 KB MMU task maps (32 blocks of 8 KB, mask 0x1F; blocks $38..$3F -> $30000..$3FFFF).
-  g_deep_mmu_mask = 0x1F;
-  g_deep_fe_base  = 0x3E000u;
-  const uint32_t rom_ram_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
-  memcpy(&ram[rom_ram_base], sram_coco3_rom, sizeof(sram_coco3_rom));
-  memcpy(&ram[rom_ram_base + 0x4000u], sram_disk11_rom, sizeof(sram_disk11_rom));
-
-  // Pre-populate INTIMAGE ($3FEED..$3FEFD) with validity flag = 0 (cold boot) + vectors ($3FFF0..$3FFFF).
-  memcpy(&ram[g_deep_fe_base + 0x1EEDu], &sram_coco3_rom[0x4359u], 19);
-  ram[g_deep_fe_base + 0x1EEDu] = 0;
-  memcpy(&ram[g_deep_fe_base + 0x1FF0u], &sram_coco3_rom[0x7FF0u], 16);
+  // 2. Initialize CoCo 3 MMU & TetherDrum (default 512 KB when tethered, 256 KB standalone, or `with ram = ...`).
+  uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
+  drum_init(mmu_mask, /*pin_block0=*/true);
 
   static const uint8_t kTask0[8] = {0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F};
   static const uint8_t kTask1[8] = {0x38, 0x30, 0x31, 0x32, 0x33, 0x3D, 0x35, 0x3F};
   for (int s = 0; s < 8; s++) {
     deep65280_mmu[0][s] = kTask0[s];
     deep65280_mmu[1][s] = kTask1[s];
+    (void)drum_alloc_or_get_phys(kTask0[s], g_deep_mmu_mask);
+    (void)drum_alloc_or_get_phys(kTask1[s], g_deep_mmu_mask);
   }
+  for (int i = 0; i < 4; i++) {
+    uint32_t phys = drum_alloc_or_get_phys((uint8_t)(0x3Cu + i), g_deep_mmu_mask);
+    memcpy(&ram[phys], sram_coco3_rom + i * 8192, 8192);
+  }
+  memcpy(&ram[drum_alloc_or_get_phys(0x3Eu, g_deep_mmu_mask)], sram_disk11_rom, sizeof(sram_disk11_rom));
+
+  // Pre-populate INTIMAGE ($xFEED..$xFEFD) with validity flag = 0 (cold boot) + vectors ($xFFF0..$xFFFF).
+  memcpy(&ram[g_deep_fe_base + 0x1EEDu], &sram_coco3_rom[0x4359u], 19);
+  ram[g_deep_fe_base + 0x1EEDu] = 0;
+  memcpy(&ram[g_deep_fe_base + 0x1FF0u], &sram_coco3_rom[0x7FF0u], 16);
 
   // 3. Reset PIA0, PIA1, SAM, keyboard injector, NMI pulse fuse, and VFS floppy controller.
   coco2_mb_reset();
@@ -226,6 +230,6 @@ static void setup_coco3_basic() {
   coco3_basic_active = true;
 
   uint16_t reset_vec = ((uint16_t)coco3_tfr_vector_reader(0xFFFEu) << 8) | coco3_tfr_vector_reader(0xFFFFu);
-  cobs_printf("[coco3: 256KB RAM + SuperExtBAS 2.1 + DiskBAS 1.1 ready, reset=$%04X]\n",
-              (unsigned)reset_vec);
+  cobs_printf("[coco3: %uKB RAM + SuperExtBAS 2.1 + DiskBAS 1.1 ready, reset=$%04X]\n",
+              ((unsigned)g_deep_mmu_mask + 1u) * 8u, (unsigned)reset_vec);
 }

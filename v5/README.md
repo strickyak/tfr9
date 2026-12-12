@@ -5,7 +5,7 @@
 **tfr9 v5** is a unified firmware, host-tool, and software-pack repository for two RP2350B-based 6809/6309 retrocomputing platforms:
 
 - **TFR/911H** — a standalone single-board computer pairing an RP2350B with a real HD6309E/MC6809E CPU, emulated RAM/ROM/MMU/VDG/GIME/floppy/SD/ACIA peripherals, and an optional FujiNet ESP32 hat.
-- **Copico Centipede 32z** — an RP2350B cartridge for a real Tandy Color Computer 2 or 3, providing 64K/128K/256K memory expansion, CoCo 3 GIME/MMU ("Become CoCo 3" on a CoCo 2), virtual floppies, EmuDsk, real-time clock, and FujiNet support.
+- **Copico Centipede 32z** — an RP2350B cartridge for a real Tandy Color Computer 2 or 3, providing 64K/128K/256K SRAM expansion plus 512K/2M demand-paged `TetherDrum` MMU RAM, CoCo 3 GIME/MMU ("Become CoCo 3" on a CoCo 2), virtual floppies, EmuDsk, real-time clock, and FujiNet support.
 
 Both boards are driven by a single cross-platform Go host tool (**`tether`**, launched via `./tether.sh`) that serves a virtual `/pak` and `/pc` filesystem over USB COBS, provides an interactive serial console and browser-based VDG/CoCo 3 screen + keyboard, and boots self-contained **`.pak`** software bundles.
 
@@ -58,13 +58,13 @@ Plug in a TFR/911H or Centipede 32z over USB and pass any `.pak` file directly t
 | `.pak` file | Boards | Description |
 |---|---|---|
 | `coco2-basic.pak` | TFR/911H, Centipede 32z | CoCo 2 64K Disk Extended Color BASIC 1.1 |
-| `coco3-basic.pak` | TFR/911H, Centipede 32z | CoCo 3 256K Super Extended Color BASIC 2.1 |
+| `coco3-basic.pak` | TFR/911H, Centipede 32z | CoCo 3 512K Super Extended Color BASIC 2.1 (supports trailing `128k`/`256k`/`512k`/`2m`) |
 | `coco2-nitros9-l1.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 1 (CoCo 2 floppy boot, auto-types `DOS`, incl. `basic09` & `runb`) |
-| `coco3-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (256K CoCo 3 80T floppy boot, auto-types `DOS`, incl. `basic09` & `runb`) |
+| `coco3-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (512K CoCo 3 80T floppy boot, auto-types `DOS`, incl. `basic09` & `runb`; accepts `128k`/`256k`/`512k`/`2m`) |
 | `flat65280-nitros9-l1.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 1 (`flat65280` serial console) |
-| `deep65280-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (`deep65280` serial console) |
-| `jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 + FujiNet (ESP32 hat) + Basic09 (serial console) |
-| `foggy-jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 + FoggyNet (USB simulated FujiNet, no ESP32 needed) + Basic09 |
+| `deep65280-nitros9-l2.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (`deep65280` 512K serial console; accepts `128k`/`256k`/`512k`/`2m`) |
+| `jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (512K) + FujiNet (ESP32 hat) + Basic09 (serial console; accepts `128k`/`256k`/`512k`/`2m`) |
+| `foggy-jamesbrown.pak` | TFR/911H, Centipede 32z | NitrOS-9 Level 2 (512K) + FoggyNet (USB simulated FujiNet, no ESP32 needed) + Basic09 |
 | `gep9-hatvan.pak` | TFR/911H | Hatvan OS (`gep9` engine, serial console) |
 | `fuzix-multicomp09.pak` | TFR/911H | FUZIX 6809 Unix (`multicomp09`, 32 MB root filesystem) |
 | `turbo9os.pak` | TFR/911H | Built-in Turbo9OS monitor ROM |

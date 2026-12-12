@@ -173,7 +173,9 @@ static void tcl_repl_task(Coro& self) {
         return s && s->length() > 0 &&
                (unsigned char)(*s)[0] != T_RPC &&
                (unsigned char)(*s)[0] != T_PICO_RPC &&
-               (unsigned char)(*s)[0] != T_WALLTIME;
+               (unsigned char)(*s)[0] != T_WALLTIME &&
+               (unsigned char)(*s)[0] != P_FOGGYNET &&
+               (unsigned char)(*s)[0] != P_TETHER_DRUM;
       });
       if (pkt) {
         byte ch = (byte)(*pkt)[0];

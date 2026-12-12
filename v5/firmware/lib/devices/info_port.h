@@ -80,6 +80,17 @@ inline void info_service() {
   }
   INFO_LINE("Pico\tRP2350B at %lu MHz, 520K SRAM\n", (unsigned long)(clock_get_hz(clk_sys) / 1000000));
   INFO_LINE("Pico ID\t%s\n", id);
+  if (g_deep_mmu_active) {
+    unsigned logical_kb = ((unsigned)g_deep_mmu_mask + 1u) * 8u;
+    if (g_deep_mmu_mask > 0x1Fu) {
+      INFO_LINE("Memory\t%uK logical (%u x 8K) via TetherDrum, 256K SRAM cache (%lu out, %lu in)\n",
+                logical_kb, (unsigned)g_deep_mmu_mask + 1u,
+                (unsigned long)g_drum_swap_outs, (unsigned long)g_drum_swap_ins);
+    } else {
+      INFO_LINE("Memory\t%uK physical SRAM (%u x 8K blocks)\n",
+                logical_kb, (unsigned)g_deep_mmu_mask + 1u);
+    }
+  }
   if (audio::installed) {
     INFO_LINE("Sound\tSN76489 at 0x%04x (%lu writes), keyclick %s\n",
               (unsigned)audio::port_base, (unsigned long)audio::stat_chip_writes,

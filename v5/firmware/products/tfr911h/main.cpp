@@ -78,10 +78,6 @@ int getentropy(void* buffer, size_t length) {
 #define likely(x) LIKELY(x)
 #define unlikely(x) UNLIKELY(x)
 
-#ifndef DEEP_256K
-#define DEEP_256K 1
-#endif
-
 // COBS encoder/decoder (shared with Centipede)
 #include "cobs.h"
 #include "cross-core.h"
@@ -156,6 +152,7 @@ enum FG2BG_Tags {
   FG2BG_EMUDSK = 13,  // EmuDsk sector transfer request to background
   FG2BG_GEP9_DISK = 14, // gep9 Hatvan disk sector transfer request
   FG2BG_MC_SD = 15,   // multicomp09 SPI SD sector transfer request
+  FG2BG_DRUM_SYNC = 16, // TetherDrum MMU block swap request to background
 };
 
 // Say: push a console character to the high-priority chars FIFO.
@@ -213,11 +210,7 @@ enum cycle_kind : byte {
 // ═══════════════════════════════════════════════════════════════════
 // Globals
 // ═══════════════════════════════════════════════════════════════════
-#if DEEP_256K
-byte ram[256 * 1024]; // 256 KB physical RAM (32 blocks of 8 KB each)
-#else
-byte ram[128 * 1024]; // 128 KB physical RAM (16 blocks of 8 KB each)
-#endif
+byte ram[256 * 1024]; // 256 KB physical SRAM (32 frames of 8 KB each)
 
 byte vector_ram[16];
 
@@ -407,7 +400,8 @@ void PollTermInput() {
              (unsigned char)(*s)[0] != T_RPC &&
              (unsigned char)(*s)[0] != T_PICO_RPC &&
              (unsigned char)(*s)[0] != T_WALLTIME &&
-             (unsigned char)(*s)[0] != P_FOGGYNET;
+             (unsigned char)(*s)[0] != P_FOGGYNET &&
+             (unsigned char)(*s)[0] != P_TETHER_DRUM;
     });
     if (!pkt) break;
     byte cmd = (byte)(*pkt)[0];
@@ -446,6 +440,7 @@ void PollTermInput() {
 #include "v4_multicomp09.h"
 
 #include "deep_mmu.h"   // Deep65280 MMU state and address translation
+#include "tether_drum_usb.h"   // TetherDrum Core-0 USB COBS swap service + get-guest-ram RPC
 #include "emudsk.h"   // EMUDSK block-device register model ($FF80..$FF86)
 #include "gime.h"   // CoCo 3 GIME control/IRQ/shadow registers ($FF90..$FF9F) & palette ($FFB0..$FFBF)
 #include "rtc_port.h"   // RTC 8-register clock port + T_WALLTIME receiver
@@ -469,6 +464,9 @@ void PollTermInput() {
 #include "coco2_tfr911h.h"   // Engines hamster_coco2 / hamster_coco3 setup & I/O installers
 
 static bool tfr911h_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& resp) {
+  if (drum_handle_get_guest_ram(req, resp)) {
+    return true;
+  }
   if (req.method == "get-video-state") {
     resp.status = 0;
     resp.data.resize(54);
@@ -476,7 +474,7 @@ static bool tfr911h_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& resp)
     if (coco3_basic_active) flags |= 0x01u | 0x08u;
     if (coco2_sam_ty) flags |= 0x02u;
     if (coco2_sam_p1_offset != 0) flags |= 0x04u;
-    if (g_deep_mmu_mask == 0x1Fu) flags |= 0x10u;
+    if (g_deep_mmu_mask >= 0x1Fu) flags |= 0x10u;
     if (coco2_active) flags |= 0x20u;
     uint16_t sam = coco2_sam_bits;
     resp.data[0] = (char)flags;
@@ -484,7 +482,7 @@ static bool tfr911h_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& resp)
     resp.data[2] = (char)coco2_pia1.crb;
     resp.data[3] = (char)(sam & 0xFFu);
     resp.data[4] = (char)((sam >> 8) & 0xFFu);
-    resp.data[5] = 0;
+    resp.data[5] = (char)g_deep_mmu_mask;
     resp.data[6] = (char)g_gime_init0;
     resp.data[7] = (char)g_gime_init1;
     resp.data[8] = (char)g_gime_irqenr;

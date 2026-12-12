@@ -85,6 +85,9 @@ static void drain_task(Coro& self) {
         case FG2BG_EMUDSK:
           emudsk_service_bg(&self);
           break;
+        case FG2BG_DRUM_SYNC:
+          drum_service_bg(&self);
+          break;
         case FG2BG_FLOPPY_LATCH:
           FloppyImpl::BackgroundFifoFloppyLatch((byte)(chore & 0xFFu));
           break;
@@ -182,6 +185,11 @@ static void drain_task(Coro& self) {
           break;
       }
     }
+#if USE_TETHER_DRUM
+    if (unlikely(g_drum_sync_status.load(std::memory_order_acquire) < 0)) {
+      drum_service_bg(&self);
+    }
+#endif
     // Yield after every chore (or empty pop), exactly like Centipede.
     // The scheduler pumps USB between every coro_resume.
     coro_yield(&self);

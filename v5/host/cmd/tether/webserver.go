@@ -460,6 +460,10 @@ func serveRam(w http.ResponseWriter, r *http.Request) {
 
 	isPhys := q.Get("phys") != "" || q.Get("raw") != ""
 	_, isCoco3 := the_ram.(*Coco3Ram)
+	if (q.Get("live") == "1" || q.Get("sync") == "1") && currentChannelToPico != nil && isCoco3 {
+		refreshVideoStateFromPico(currentChannelToPico, false)
+		raw = the_ram.GetTrackRam()
+	}
 
 	start := uint(0)
 	if addrStr != "" {
@@ -491,7 +495,13 @@ func serveRam(w http.ResponseWriter, r *http.Request) {
 		if syncLen > 8192 {
 			syncLen = 8192
 		}
-		data, err := fetchRamRange(currentChannelToPico, int(start), int(syncLen))
+		var data []byte
+		var err error
+		if isCoco3 {
+			data, err = fetchGuestRamRange(currentChannelToPico, int(start), int(syncLen))
+		} else {
+			data, err = fetchRamRange(currentChannelToPico, int(start), int(syncLen))
+		}
 		if err == nil && len(data) > 0 {
 			copy(raw[start:], data)
 		}

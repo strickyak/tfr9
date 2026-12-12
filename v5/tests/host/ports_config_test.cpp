@@ -292,6 +292,37 @@ int main() {
     CHECK(!bad_tr.ok && Has(bad_tr, "invalid trace"), "bad trace flag caught: '%s'", bad_tr.msg);
   }
 
+  // 9b. `with ram = 128k | 256k | 512k | 2m` on emulated-MMU targets (`hamster_gime`, `hamster_coco3`, `gerbil_gime`).
+  {
+    for (const char* sz : {"128k", "256K", "512k", "2M", "2048k"}) {
+      char cmd1[128], cmd2[128], cmd3[128];
+      snprintf(cmd1, sizeof cmd1, "ON tfr911h RUN nitros9l2 FOR deep65280 WITH ram = %s", sz);
+      snprintf(cmd2, sizeof cmd2, "ON tfr911h RUN rsbasic FOR coco3 WITH e1 WITH ram = %s", sz);
+      snprintf(cmd3, sizeof cmd3, "ON coco2 RUN rsbasic FOR coco3 WITH e1 WITH ram = %s", sz);
+      CHECK(ParseAndValidate(cmd1).ok, "validates '%s'", cmd1);
+      CHECK(ParseAndValidate(cmd2).ok, "validates '%s'", cmd2);
+      CHECK(ParseAndValidate(cmd3, "coco2").ok, "validates '%s'", cmd3);
+    }
+    PortSettings st512, st2m, stDef;
+    CHECK(ParseLine("ON tfr911h RUN nitros9l2 FOR jamesbrown WITH ram = 512k", st512).ok, "parse 512k");
+    CHECK(ResolveEmulatedMmuMask(st512, 0x1Fu, true) == 0x3Fu, "512k -> 0x3F");
+    CHECK(ParseLine("ON coco2 RUN nitros9l2 FOR coco3 WITH ram = 2M", st2m, "coco2").ok, "parse 2M");
+    CHECK(ResolveEmulatedMmuMask(st2m, 0x3Fu, true) == 0xFFu, "2M -> 0xFF");
+    CHECK(ParseLine("ON coco2 RUN rsbasic FOR coco3", stDef, "coco2").ok, "parse default");
+    CHECK(ResolveEmulatedMmuMask(stDef, 0x3Fu, true) == 0x3Fu, "tethered default -> 0x3F");
+    CHECK(ResolveEmulatedMmuMask(stDef, 0x3Fu, false) == 0x1Fu, "untethered standalone fallback -> 0x1F (256K)");
+
+    // Reject `with ram = ...` on non-MMU targets (turbo9os, coco2 64K, real coco3 gerbil_io, hatvan gep9) and bad sizes.
+    PortsCheck bad_t1 = ParseAndValidate("ON tfr911h RUN turbo9os WITH ram = 512k");
+    CHECK(!bad_t1.ok && Has(bad_t1, "emulated-MMU"), "ram rejected on turbo9os: '%s'", bad_t1.msg);
+    PortsCheck bad_t2 = ParseAndValidate("ON coco3 RUN rsbasic FOR coco3 WITH ram = 512k", "coco3");
+    CHECK(!bad_t2.ok && Has(bad_t2, "emulated-MMU"), "ram rejected on real coco3 gerbil_io: '%s'", bad_t2.msg);
+    PortsCheck bad_sz = ParseAndValidate("ON tfr911h RUN nitros9l2 FOR deep65280 WITH ram = 640k");
+    CHECK(!bad_sz.ok && Has(bad_sz, "invalid ram"), "bad ram=640k rejected: '%s'", bad_sz.msg);
+    PortsCheck no_eq = ParseAndValidate("ON tfr911h RUN nitros9l2 FOR deep65280 WITH ram 512k");
+    CHECK(!no_eq.ok && Has(no_eq, "expects '= <value>'"), "missing '=' on ram caught: '%s'", no_eq.msg);
+  }
+
   // 10. Address parsing & table limits.
   uint16_t a = 0;
   CHECK(ParsePortAddr("0xFF48", &a) && a == 0xFF48, "0xFF48");

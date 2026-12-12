@@ -220,6 +220,48 @@ inline bool TargetHasFixedPorts(const TargetSpec& tgt) {
   return !strcmp(tgt.engine, "hamster_multicomp") || !strcmp(tgt.engine, "hamster_coco2");
 }
 
+inline bool EngineSupportsEmulatedMmu(const char* engine) {
+  return engine && (!strcmp(engine, "hamster_gime") ||
+                    !strcmp(engine, "hamster_coco3") ||
+                    !strcmp(engine, "gerbil_gime"));
+}
+
+inline bool ParseEmulatedRamMask(const char* s, uint8_t* out_mask) {
+  if (!s || !*s) return false;
+  char lc[16];
+  if (!LowerCopy(lc, sizeof lc, s)) return false;
+  if (!strcmp(lc, "128k") || !strcmp(lc, "128kb")) {
+    if (out_mask) *out_mask = 0x0Fu;
+    return true;
+  }
+  if (!strcmp(lc, "256k") || !strcmp(lc, "256kb")) {
+    if (out_mask) *out_mask = 0x1Fu;
+    return true;
+  }
+  if (!strcmp(lc, "512k") || !strcmp(lc, "512kb")) {
+    if (out_mask) *out_mask = 0x3Fu;
+    return true;
+  }
+  if (!strcmp(lc, "2m") || !strcmp(lc, "2mb") || !strcmp(lc, "2048k") || !strcmp(lc, "2048kb")) {
+    if (out_mask) *out_mask = 0xFFu;
+    return true;
+  }
+  return false;
+}
+
+// Resolve `g_deep_mmu_mask` from `with ram = ...` (or `default_mask`, falling back to 256 KB pure SRAM
+// when `usb_connected` is false and no explicit `ram = ...` was requested).
+inline uint8_t ResolveEmulatedMmuMask(const PortSettings& st, uint8_t default_mask, bool usb_connected = true) {
+  if (const char* v = st.Get("ram")) {
+    uint8_t m = default_mask;
+    if (ParseEmulatedRamMask(v, &m)) return m;
+  }
+  if (!usb_connected && default_mask > 0x1Fu) {
+    return 0x1Fu;
+  }
+  return default_mask;
+}
+
 struct PortsCheck {
   bool ok;
   char msg[220];
@@ -278,6 +320,10 @@ inline PortsCheck ApplyWithItem(const char words_lc[][PortSettings::kValLen],
     const char* val_lc = words_lc[2];
     const char* val_raw = words_raw[2];
     if (!*val_raw) return PortsFail("missing value after '=' for '%s'", key);
+    if (!strcmp(key, "ram")) {
+      if (!st.Set("ram", val_lc)) return PortsFail("too many settings or value too long for 'ram'");
+      return PortsOk();
+    }
     if (turbolab::IsTurbolabOptionKey(key)) {
       if (!strcmp(key, "watch")) {
         if (!st.AppendWatch(val_raw)) return PortsFail("too many 'watch' options (max %s)", "16");
@@ -307,8 +353,8 @@ inline PortsCheck ApplyWithItem(const char words_lc[][PortSettings::kValLen],
     if (!strcmp(words_lc[i], "="))
       return PortsFail("unexpected '=' in 'with' clause starting at '%s'", words_lc[0]);
   }
-  // Helpful hint if a turbolab option was written without '='
-  if (turbolab::IsTurbolabOptionKey(words_lc[0])) {
+  // Helpful hint if a key=value option was written without '='
+  if (!strcmp(words_lc[0], "ram") || turbolab::IsTurbolabOptionKey(words_lc[0])) {
     return PortsFail("option '%s' expects '= <value>' (e.g. 'with %s = ...')", words_lc[0], words_lc[0]);
   }
   // Form 3: device clause (`WITH becker`, `WITH becker off`, `WITH becker at 0xff41`, `WITH dw over bitbang baud 9600`)
@@ -663,6 +709,21 @@ inline PortsCheck PortsValidate(const PortSettings& st, IoMap& map, bool include
     if (!strcmp(key, "on") || !strcmp(key, "run") || !strcmp(key, "for") ||
         !strcmp(key, "engine") || !strcmp(key, "with"))
       continue;
+    if (!strcmp(key, "ram")) {
+      if (!EngineSupportsEmulatedMmu(tgt->engine)) {
+        return PortsFail("option 'ram' is only valid on emulated-MMU targets (hamster_gime, hamster_coco3, gerbil_gime)");
+      }
+      uint8_t rmask = 0;
+      if (!ParseEmulatedRamMask(val, &rmask)) {
+        return PortsFail("invalid ram='%s' (expected 128k, 256k, 512k, or 2m)", val);
+      }
+#if defined(USE_TETHER_DRUM) && (USE_TETHER_DRUM == 0)
+      if (rmask > 0x1Fu) {
+        return PortsFail("ram='%s' requires USE_TETHER_DRUM", val);
+      }
+#endif
+      continue;
+    }
     if (turbolab::IsTurbolabOptionKey(key)) {
       if (!is_turbolab) {
         return PortsFail("option '%s' is only valid with 'run turbolab'", key);

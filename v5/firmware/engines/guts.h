@@ -66,6 +66,7 @@ FORCE_INLINE void IN_RAM sram_delay_1us() {
 // 1. hamster_flat: unbanked 64 KB RAM ($0000..$FEFF) + dispatch tables ($FF00..$FFFF).
 //    Serves `turbo9os for turbo9sim` and `nitros9l1 for flat65280`.
 struct HamsterFlatPolicy {
+  static constexpr bool kHasDrumMmu = false;
   static FORCE_INLINE bool IrqNeeded() {
     return turbo9sim_irq_needed() || flat65280_irq_needed();
   }
@@ -89,6 +90,7 @@ struct HamsterFlatPolicy {
 // 2. hamster_gime: 8 KB task MMU ($0000..$FDFF) + fixed $FE00..$FEFF trampoline + dispatch tables ($FF00..$FFFF).
 //    Serves `nitros9l2` for `deep65280`, `jamesbrown`, and `coco3` on TFR/911H.
 struct HamsterGimePolicy {
+  static constexpr bool kHasDrumMmu = (USE_TETHER_DRUM != 0);
   static FORCE_INLINE bool IrqNeeded() {
     return flat65280_irq_needed() || gime_irq_needed();
   }
@@ -97,11 +99,7 @@ struct HamsterGimePolicy {
       return ram[task_mmu_base[addr >> 13] | (addr & 0x1FFF)];
     }
     if (addr < 0xFF00) {
-#if DEEP_256K
-      return ram[0x3E000 | (addr & 0x1FFF)];
-#else
-      return ram[0x1E000 | (addr & 0x1FFF)];
-#endif
+      return ram[g_deep_fe_base | (addr & 0x1FFF)];
     }
     IOReader fn = IOReaders[addr & 0xFF];
     return fn ? fn(addr) : 0;
@@ -112,11 +110,7 @@ struct HamsterGimePolicy {
       return;
     }
     if (addr < 0xFF00) {
-#if DEEP_256K
-      ram[0x3E000 | (addr & 0x1FFF)] = value;
-#else
-      ram[0x1E000 | (addr & 0x1FFF)] = value;
-#endif
+      ram[g_deep_fe_base | (addr & 0x1FFF)] = value;
       return;
     }
     IOWriter fn = IOWriters[addr & 0xFF];
@@ -127,6 +121,7 @@ struct HamsterGimePolicy {
 // 3. hamster_gep9: 256-byte paged Gep9MMU + RTI TaskFuse + capability-gated I/O + EMBIGGEN window.
 //    Serves `hatvan` for `gep9` and `coco2`.
 struct HamsterGep9Policy {
+  static constexpr bool kHasDrumMmu = false;
   static FORCE_INLINE bool IrqNeeded() {
     return gep9_irq_needed();
   }
@@ -185,6 +180,7 @@ struct HamsterGep9Policy {
 // 4. hamster_multicomp: eight 8 KB banked slots + $FFD0..$FFDF Multicomp I/O + optional enhancement ports.
 //    Serves `fuzix for multicomp09` ($FFF0..$FFFF vectors live in banked slot 7 RAM).
 struct HamsterMulticompPolicy {
+  static constexpr bool kHasDrumMmu = false;
   static FORCE_INLINE bool IrqNeeded() {
     return mc_irq_needed();
   }
@@ -220,6 +216,7 @@ struct HamsterMulticompPolicy {
 // 5. hamster_coco2: 64 KB CoCo 2 RAM + 32 KB SRAM-cached ROM + SAM/PIA/WD1773 ($FF00..$FFFF).
 //    Serves `rsbasic for coco2` on TFR/911H with per-cycle HALT clocking and NMI pulse countdown.
 struct HamsterCoco2Policy {
+  static constexpr bool kHasDrumMmu = false;
   static FORCE_INLINE bool IrqNeeded()  { return coco2_irq_needed(); }
   static FORCE_INLINE bool FirqNeeded() { return coco2_firq_needed(); }
   static FORCE_INLINE byte Read(uint addr) {
@@ -242,6 +239,7 @@ struct HamsterCoco2Policy {
 // 6. hamster_coco3: 256 KB CoCo 3 GIME/MMU RAM + SRAM-cached CoCo 3 / Disk 1.1 ROM + PIA/SAM/WD1773.
 //    Serves `rsbasic for coco3` on TFR/911H.
 struct HamsterCoco3Policy {
+  static constexpr bool kHasDrumMmu = (USE_TETHER_DRUM != 0);
   static FORCE_INLINE bool IrqNeeded()  { return coco2_irq_needed() || gime_irq_needed(); }
   static FORCE_INLINE bool FirqNeeded() { return coco2_firq_needed(); }
   static FORCE_INLINE uint32_t TranslateAddr(uint addr) {
@@ -252,15 +250,21 @@ struct HamsterCoco3Policy {
   }
   static FORCE_INLINE byte Read(uint addr) {
     if (likely(addr < 0xFF00u)) {
-      uint32_t atrans = TranslateAddr(addr);
-      const uint32_t rom_base = (uint32_t)(0x3Cu & g_deep_mmu_mask) << 13;
-      if (!coco2_sam_ty && rom_base <= atrans && atrans < rom_base + 0x7E00u) {
-        if ((g_gime_init0 & 0x02u) == 0 && rom_base + 0x4000u <= atrans && atrans < rom_base + 0x6000u) {
-          return sram_disk11_rom[atrans - (rom_base + 0x4000u)];
+      if (!coco2_sam_ty && (addr < 0xFE00u || (g_gime_init0 & 0x08u) == 0)) {
+        uint8_t blk = active_mmu_blk[(addr >> 13) & 7u];
+        uint8_t rom_blk0 = (uint8_t)(0x3Cu & g_deep_mmu_mask);
+        uint8_t rel_blk = (uint8_t)(blk - rom_blk0);
+        if (rel_blk < 4u) {
+          uint32_t rom_off = ((uint32_t)rel_blk << 13) | (addr & 0x1FFFu);
+          if (rom_off < 0x7E00u) {
+            if ((g_gime_init0 & 0x02u) == 0 && 0x4000u <= rom_off && rom_off < 0x6000u) {
+              return sram_disk11_rom[rom_off - 0x4000u];
+            }
+            return sram_coco3_rom[rom_off];
+          }
         }
-        return sram_coco3_rom[atrans - rom_base];
       }
-      return ram[atrans];
+      return ram[TranslateAddr(addr)];
     }
     IOReader fn = IOReaders[addr & 0xFFu];
     return fn ? fn(addr) : 0xFFu;
@@ -269,9 +273,10 @@ struct HamsterCoco3Policy {
     if (likely(addr < 0xFF00u)) {
       uint32_t atrans = TranslateAddr(addr);
       ram[atrans] = value;
-      // Mirror CoCo 3 32x16 text writes in Block $38 to $0400..$05FF when BP=0.
-      if ((g_gime_regs[8] & 0x80u) == 0 && 0x0400u <= addr && addr < 0x0600u &&
-          (atrans >> 13) == (0x38u & g_deep_mmu_mask)) {
+      // Mirror CoCo-compatible (COCO=1, BP=0) 32x16 text writes in Block $38 to $0400..$05FF.
+      if ((g_gime_init0 & 0x80u) != 0 && (g_gime_regs[8] & 0x80u) == 0 &&
+          0x0400u <= addr && addr < 0x0600u &&
+          active_mmu_blk[(addr >> 13) & 7u] == (uint8_t)(0x38u & g_deep_mmu_mask)) {
         ram[addr] = value;
       }
       return;
@@ -341,6 +346,9 @@ FORCE_INLINE void HamsterForegroundLoop() {
 #else
     {
       bool halt_wanted = bg_wants_halt.load(std::memory_order_relaxed);
+      if constexpr (Policy::kHasDrumMmu) {
+        halt_wanted |= g_drum_halt_pending;
+      }
 #if OCCASIONAL_HALTING
       halt_wanted |= (cycles % 99) == 50;
 #endif
@@ -363,6 +371,42 @@ FORCE_INLINE void HamsterForegroundLoop() {
 
     // INNER LOOP
     for (int i = 0; i < GROUP_SIZE; i++) {
+#if USE_TETHER_DRUM
+      if constexpr (Policy::kHasDrumMmu) {
+#if JUST_WAIT_DONT_HALT
+        if (unlikely(g_drum_halt_pending)) {
+          // On TFR/911H, pause E/Q cleanly between bus cycles (PIO sits at `Loop: pull block side 0`)
+          // rather than driving HALT#, while Core 0 swaps the missing 8 KB block(s) over USB.
+          if (!g_drum_req_sent) {
+            g_drum_req_sent = true;
+            __dmb();
+            (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
+          }
+          LedOn();
+          while (g_drum_sync_status.load(std::memory_order_acquire) < 0) {
+            sram_delay_1us();
+          }
+          g_drum_halt_pending = false;
+          g_drum_req_sent = false;
+          LedOff();
+        }
+#else
+        if (unlikely(g_drum_halt_pending)) {
+          if (g_drum_req_sent && g_drum_sync_status.load(std::memory_order_acquire) >= 0) {
+            g_drum_halt_pending = false;
+            g_drum_req_sent = false;
+            if (actually_halted && !bg_wants_halt.load(std::memory_order_relaxed)) {
+              HaltOff();
+              actually_halted = false;
+            }
+          } else if (!actually_halted) {
+            HaltOn();
+            actually_halted = true;
+          }
+        }
+#endif
+      }
+#endif
       pio_sm_put(pio0, 0, 0);  // put sync word
 
       uint early_pins = pio_sm_get_blocking(pio0, 0);  // get early pins
@@ -377,14 +421,65 @@ FORCE_INLINE void HamsterForegroundLoop() {
       uint late_pins = 0;
 
       if (likely(reading)) {
+#if USE_TETHER_DRUM && !JUST_WAIT_DONT_HALT
+        if constexpr (Policy::kHasDrumMmu) {
+          if (unlikely(g_drum_halt_pending)) {
+            if (g_drum_req_sent) {
+              value = 0x12u;
+            } else if (g_drum_bra_phase == 0 && addr < 0xFFF0u) {
+              value = 0x20u;  // `BRA`
+              g_drum_bra_pc = (uint16_t)(addr + 1u);
+              g_drum_bra_phase = 1;
+            } else if (g_drum_bra_phase == 1 && addr == g_drum_bra_pc) {
+              value = 0xFEu;  // `-2`
+              g_drum_bra_phase = 0;
+            } else {
+              if (addr >= 0xFFF0u && addr != 0xFFFFu) g_drum_bra_phase = 2;
+              value = Policy::Read(addr);
+            }
+            pio_sm_put(pio0, 0, value);
+            late_pins = pio_sm_get_blocking(pio0, 0);
+            goto hamster_drum_post_cycle;
+          }
+        }
+#endif
         value = Policy::Read(addr);
         pio_sm_put(pio0, 0, value);
         late_pins = pio_sm_get_blocking(pio0, 0);  // LATE PINS
       } else {
         late_pins = pio_sm_get_blocking(pio0, 0);
         value = (byte)late_pins;
+#if USE_TETHER_DRUM && !JUST_WAIT_DONT_HALT
+        if constexpr (Policy::kHasDrumMmu) {
+          if (unlikely(g_drum_halt_pending)) {
+            if (g_drum_bra_phase == 1) g_drum_bra_phase = 2;
+            if (!g_drum_req_sent) {
+              Policy::Write(addr, value);
+            }
+            goto hamster_drum_post_cycle;
+          }
+        }
+#endif
         Policy::Write(addr, value);
       }
+
+#if USE_TETHER_DRUM && !JUST_WAIT_DONT_HALT
+hamster_drum_post_cycle:
+      if constexpr (Policy::kHasDrumMmu) {
+        if (unlikely(g_drum_halt_pending)) {
+          if (!actually_halted) {
+            HaltOn();
+            actually_halted = true;
+          }
+          if (!g_drum_req_sent && --g_drum_req_countdown == 0) {
+            g_drum_bra_phase = 2;
+            g_drum_req_sent = true;
+            __dmb();
+            (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
+          }
+        }
+      }
+#endif
 
 #if TRACE
       // Trace push: AFTER the PIO handshake is complete so the 6309 has already latched data.
@@ -454,11 +549,13 @@ void IN_RAM hamster_gep9_foreground()      { HamsterForegroundLoop<HamsterGep9Po
 void IN_RAM hamster_multicomp_foreground() { HamsterForegroundLoop<HamsterMulticompPolicy>(); }
 void IN_RAM hamster_turbolab_foreground();
 
-// CoCo 2 / CoCo 3 foreground loop: keeps E/Q running continuously during VFS floppy HALT and pulses NMI for 8 cycles.
+// CoCo 2 / CoCo 3 foreground loop on TFR/911H: pauses E/Q between cycles for VFS floppy / TetherDrum transfers and pulses NMI for 8 cycles.
 template <class Policy>
 FORCE_INLINE void HamsterCocoForegroundLoop() {
   volatile sio_hw_t* hw = (volatile sio_hw_t*)sio_hw;
+#if !JUST_WAIT_DONT_HALT
   bool actually_halted = false;
+#endif
   bool prev_firq_needed = false;
 
   foreground_running.store(true, std::memory_order_release);
@@ -485,14 +582,57 @@ FORCE_INLINE void HamsterCocoForegroundLoop() {
     }
 
     for (int i = 0; i < GROUP_SIZE; i++) {
+#if USE_TETHER_DRUM
+      if constexpr (Policy::kHasDrumMmu) {
+#if JUST_WAIT_DONT_HALT
+        if (unlikely(g_drum_halt_pending)) {
+          if (!g_drum_req_sent) {
+            g_drum_req_sent = true;
+            __dmb();
+            (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
+          }
+          LedOn();
+          while (g_drum_sync_status.load(std::memory_order_acquire) < 0) {
+            sram_delay_1us();
+          }
+          g_drum_halt_pending = false;
+          g_drum_req_sent = false;
+          LedOff();
+        }
+#else
+        if (unlikely(g_drum_halt_pending && g_drum_req_sent &&
+                     g_drum_sync_status.load(std::memory_order_acquire) >= 0)) {
+          g_drum_halt_pending = false;
+          g_drum_req_sent = false;
+        }
+#endif
+      }
+#endif
+#if JUST_WAIT_DONT_HALT
+      if (unlikely(coco2_floppy_wants_halt()
+                   || bg_wants_halt.load(std::memory_order_relaxed)
+                   || (fg2bg.size() > FG2BG_HIGH_WATERMARK))) {
+        LedOn();
+        while (coco2_floppy_wants_halt()
+               || bg_wants_halt.load(std::memory_order_relaxed)
+               || (fg2bg.size() > FG2BG_HIGH_WATERMARK)) {
+          sram_delay_1us();
+        }
+        LedOff();
+      }
+#else
       bool halt_wanted = coco2_floppy_wants_halt()
         || bg_wants_halt.load(std::memory_order_relaxed)
         || (fg2bg.size() > FG2BG_HIGH_WATERMARK);
+      if constexpr (Policy::kHasDrumMmu) {
+        halt_wanted |= g_drum_halt_pending;
+      }
       if (unlikely(halt_wanted != actually_halted)) {
         if (halt_wanted) HaltOn();
         else             HaltOff();
         actually_halted = halt_wanted;
       }
+#endif
 
       pio_sm_put(pio0, 0, 0);
       uint early_pins = pio_sm_get_blocking(pio0, 0);
@@ -500,13 +640,65 @@ FORCE_INLINE void HamsterCocoForegroundLoop() {
       const bool reading = 0 != (early_pins & (1 << R_W));
 
       if (likely(reading)) {
-        byte value = Policy::Read(addr);
+        byte value = 0;
+#if USE_TETHER_DRUM && !JUST_WAIT_DONT_HALT
+        if constexpr (Policy::kHasDrumMmu) {
+          if (unlikely(g_drum_halt_pending)) {
+            if (g_drum_req_sent) {
+              value = 0x12u;
+            } else if (g_drum_bra_phase == 0 && addr < 0xFFF0u) {
+              value = 0x20u;
+              g_drum_bra_pc = (uint16_t)(addr + 1u);
+              g_drum_bra_phase = 1;
+            } else if (g_drum_bra_phase == 1 && addr == g_drum_bra_pc) {
+              value = 0xFEu;
+              g_drum_bra_phase = 0;
+            } else {
+              if (addr >= 0xFFF0u && addr != 0xFFFFu) g_drum_bra_phase = 2;
+              value = Policy::Read(addr);
+            }
+            pio_sm_put(pio0, 0, value);
+            (void)pio_sm_get_blocking(pio0, 0);
+            goto coco_drum_post_cycle;
+          }
+        }
+#endif
+        value = Policy::Read(addr);
         pio_sm_put(pio0, 0, value);
         (void)pio_sm_get_blocking(pio0, 0);
       } else {
         uint late_pins = pio_sm_get_blocking(pio0, 0);
+#if USE_TETHER_DRUM && !JUST_WAIT_DONT_HALT
+        if constexpr (Policy::kHasDrumMmu) {
+          if (unlikely(g_drum_halt_pending)) {
+            if (g_drum_bra_phase == 1) g_drum_bra_phase = 2;
+            if (!g_drum_req_sent) {
+              Policy::Write(addr, (byte)late_pins);
+            }
+            goto coco_drum_post_cycle;
+          }
+        }
+#endif
         Policy::Write(addr, (byte)late_pins);
       }
+
+#if USE_TETHER_DRUM && !JUST_WAIT_DONT_HALT
+coco_drum_post_cycle:
+      if constexpr (Policy::kHasDrumMmu) {
+        if (unlikely(g_drum_halt_pending)) {
+          if (!actually_halted) {
+            HaltOn();
+            actually_halted = true;
+          }
+          if (!g_drum_req_sent && --g_drum_req_countdown == 0) {
+            g_drum_bra_phase = 2;
+            g_drum_req_sent = true;
+            __dmb();
+            (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
+          }
+        }
+      }
+#endif
 
       if (unlikely(nmi_fuse > 0)) {
         if (--nmi_fuse == 0) {
