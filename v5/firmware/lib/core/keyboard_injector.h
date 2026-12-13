@@ -15,7 +15,12 @@ struct KeystrokeAction {
     int8_t target_row;
     bool needs_shift;
     bool needs_clear;
+    bool needs_ctrl;
+    bool needs_alt;
 };
+
+// True when driving a CoCo 3 guest (enables CTRL on PB4/PA6, ALT on PB3/PA6, F1 on PB5/PA6, F2 on PB6/PA6).
+inline volatile bool coco3_mode = false;
 
 #define MAX_SCRIPT_ACTIONS 256
 #define TYPING_DOWN_MS 100  // 0.1s key down (5 ticks @ 20ms = 5 CPS)
@@ -51,10 +56,16 @@ inline void update_probe_table_for_action(const KeystrokeAction& act) {
     if (act.target_col >= 0) {
         col_resp[act.target_col] &= ~(1 << act.target_row);
         if (act.needs_shift) {
-            col_resp[7] &= ~(1 << 6);
+            col_resp[7] &= ~(1 << 6);  // PB7, PA6 = SHIFT
         }
         if (act.needs_clear) {
-            col_resp[1] &= ~(1 << 6);
+            col_resp[1] &= ~(1 << 6);  // PB1, PA6 = CLEAR
+        }
+        if (act.needs_ctrl) {
+            col_resp[4] &= ~(1 << 6);  // PB4, PA6 = CoCo 3 CTRL
+        }
+        if (act.needs_alt) {
+            col_resp[3] &= ~(1 << 6);  // PB3, PA6 = CoCo 3 ALT
         }
     }
 
@@ -74,25 +85,113 @@ inline void update_probe_table_for_action(const KeystrokeAction& act) {
     active_table_idx = next_idx;
 }
 
-inline void lookup_char(char c, int8_t* col_out, int8_t* row_out, bool* shift_out, bool* clear_out) {
+// Virtual CoCo 3 key codes (134..151; 128..133 are existing arrow/page keys; 160..254 are 0x80|ascii for Alt+<key>):
+enum Coco3VirtualKey : unsigned char {
+    VK_COCO3_F1          = 134,  // PB5, PA6
+    VK_COCO3_F2          = 135,  // PB6, PA6
+    VK_COCO3_SHIFT_F1    = 136,  // Shift+F1 (OS-9 F3)
+    VK_COCO3_SHIFT_F2    = 137,  // Shift+F2 (OS-9 F4)
+    VK_COCO3_CTRL_F1     = 138,  // Ctrl+F1  (OS-9 F5)
+    VK_COCO3_CTRL_F2     = 139,  // Ctrl+F2  (OS-9 F6)
+    VK_COCO3_ALT_F1      = 140,  // Alt+F1
+    VK_COCO3_ALT_F2      = 141,  // Alt+F2
+    VK_COCO3_SHIFT_CLEAR = 142,  // Shift+CLEAR (previous window in Multi-Vue)
+    VK_COCO3_CTRL_CLEAR  = 143,  // Ctrl+CLEAR
+    VK_COCO3_CTRL_BREAK  = 144,  // Ctrl+BREAK  (ASCII 0x1B ESC in CoCo 3 VTIO)
+    VK_COCO3_CTRL_UP     = 145,  // Ctrl+Up
+    VK_COCO3_CTRL_DOWN   = 146,  // Ctrl+Down
+    VK_COCO3_CTRL_LEFT   = 147,  // Ctrl+Left
+    VK_COCO3_CTRL_RIGHT  = 148,  // Ctrl+Right
+    VK_COCO3_CAPSLOCK    = 149,  // Shift+0     (CapsLock toggle)
+    VK_COCO3_CTRL_0      = 150,  // Ctrl+0
+    VK_COCO3_CTRL_L      = 151,  // Ctrl+L      (distinct from 12 = CLEAR)
+};
+
+inline void lookup_char(char raw_c, int8_t* col_out, int8_t* row_out,
+                        bool* shift_out, bool* clear_out,
+                        bool* ctrl_out = nullptr, bool* alt_out = nullptr) {
     *col_out = -1;
     *row_out = -1;
     *shift_out = false;
     *clear_out = false;
+    bool dummy_ctrl = false, dummy_alt = false;
+    if (!ctrl_out) ctrl_out = &dummy_ctrl;
+    if (!alt_out)  alt_out  = &dummy_alt;
+    *ctrl_out = false;
+    *alt_out  = false;
 
-    if (c == 0) return;
-    if (c == '\n') c = '\r';
+    unsigned char uc = (unsigned char)raw_c;
+    if (uc == 0) return;
+    if (uc == '\n') uc = '\r';
+
+    if (coco3_mode) {
+        // Alt + printable ASCII (encoded as 0x80 | ascii in 0xA0..0xFE):
+        if (uc >= 0xA0u && uc <= 0xFEu) {
+            *alt_out = true;
+            uc &= 0x7Fu;
+        }
+        switch (uc) {
+            case VK_COCO3_F1:          *col_out = 5; *row_out = 6; return;
+            case VK_COCO3_F2:          *col_out = 6; *row_out = 6; return;
+            case VK_COCO3_SHIFT_F1:    *col_out = 5; *row_out = 6; *shift_out = true; return;
+            case VK_COCO3_SHIFT_F2:    *col_out = 6; *row_out = 6; *shift_out = true; return;
+            case VK_COCO3_CTRL_F1:     *col_out = 5; *row_out = 6; *ctrl_out = true;  return;
+            case VK_COCO3_CTRL_F2:     *col_out = 6; *row_out = 6; *ctrl_out = true;  return;
+            case VK_COCO3_ALT_F1:      *col_out = 5; *row_out = 6; *alt_out = true;   return;
+            case VK_COCO3_ALT_F2:      *col_out = 6; *row_out = 6; *alt_out = true;   return;
+            case VK_COCO3_SHIFT_CLEAR: *col_out = 1; *row_out = 6; *shift_out = true; return;
+            case VK_COCO3_CTRL_CLEAR:  *col_out = 1; *row_out = 6; *ctrl_out = true;  return;
+            case VK_COCO3_CTRL_BREAK:  *col_out = 2; *row_out = 6; *ctrl_out = true;  return;
+            case VK_COCO3_CTRL_UP:     *col_out = 3; *row_out = 3; *ctrl_out = true;  return;
+            case VK_COCO3_CTRL_DOWN:   *col_out = 4; *row_out = 3; *ctrl_out = true;  return;
+            case VK_COCO3_CTRL_LEFT:   *col_out = 5; *row_out = 3; *ctrl_out = true;  return;
+            case VK_COCO3_CTRL_RIGHT:  *col_out = 6; *row_out = 3; *ctrl_out = true;  return;
+            case VK_COCO3_CAPSLOCK:    *col_out = 0; *row_out = 4; *shift_out = true; return;
+            case VK_COCO3_CTRL_0:      *col_out = 0; *row_out = 4; *ctrl_out = true;  return;
+            case VK_COCO3_CTRL_L:      *col_out = 4; *row_out = 1; *ctrl_out = true;  return;
+            // CoCo 3 NitrOS-9 VTIO / BASIC CTRL- & SHIFT-chorded ASCII punctuation:
+            case '`':  *col_out = 0; *row_out = 0; *shift_out = true; return; // Shift + @
+            case '|':  *col_out = 1; *row_out = 4; *ctrl_out = true;  return; // Ctrl + 1
+            case '~':  *col_out = 3; *row_out = 4; *ctrl_out = true;  return; // Ctrl + 3
+            case '^':  *col_out = 7; *row_out = 4; *ctrl_out = true;  return; // Ctrl + 7
+            case '[':  *col_out = 0; *row_out = 5; *ctrl_out = true;  return; // Ctrl + 8
+            case ']':  *col_out = 1; *row_out = 5; *ctrl_out = true;  return; // Ctrl + 9
+            case '{':  *col_out = 4; *row_out = 5; *ctrl_out = true;  return; // Ctrl + ,
+            case '_':  *col_out = 5; *row_out = 5; *ctrl_out = true;  return; // Ctrl + - (avoids Shift+0 CapsLock!)
+            case '}':  *col_out = 6; *row_out = 5; *ctrl_out = true;  return; // Ctrl + .
+            case '\\': *col_out = 7; *row_out = 5; *ctrl_out = true;  return; // Ctrl + /
+            case 0x1Cu: *col_out = 7; *row_out = 5; *ctrl_out = true; return;
+            case 0x1Du: *col_out = 4; *row_out = 4; *ctrl_out = true; return; // Ctrl + 4
+            case 0x1Eu: *col_out = 5; *row_out = 4; *ctrl_out = true; return; // Ctrl + 5
+            case 0x1Fu: *col_out = 6; *row_out = 4; *ctrl_out = true; return; // Ctrl + 6
+            default: break;
+        }
+        // Ctrl+A..Ctrl+Z (0x01..0x1A, excluding 8=BS/Left, 9=Tab/Right, 12=CLEAR, 13=Enter):
+        if (uc >= 1u && uc <= 26u && uc != 8u && uc != 9u && uc != 12u && uc != 13u) {
+            unsigned char letter = (unsigned char)('a' + (uc - 1u));
+            for (int col = 0; col < 8; ++col) {
+                for (int row = 0; row < 7; ++row) {
+                    if (console::unshifted_map[col][row] == letter) {
+                        *col_out = (int8_t)col;
+                        *row_out = (int8_t)row;
+                        *ctrl_out = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
 
     for (int col = 0; col < 8; ++col)
         for (int row = 0; row < 7; ++row)
-            if (console::unshifted_map[col][row] == (unsigned char)c) {
+            if (console::unshifted_map[col][row] == uc) {
                 *col_out = col;
                 *row_out = row;
                 return;
             }
     for (int col = 0; col < 8; ++col)
         for (int row = 0; row < 7; ++row)
-            if (console::shifted_map[col][row] == (unsigned char)c) {
+            if (console::shifted_map[col][row] == uc) {
                 *col_out = col;
                 *row_out = row;
                 *shift_out = true;
@@ -138,7 +237,7 @@ inline void start_if_queued() {
 
     script_len = 0;
     if (g_initial_delay_ticks > 0) {
-        key_script[script_len++] = {g_initial_delay_ticks, -1, -1, false, false};
+        key_script[script_len++] = {g_initial_delay_ticks, -1, -1, false, false, false, false};
         g_initial_delay_ticks = 0;
     }
     size_t consumed = 0;
@@ -146,14 +245,14 @@ inline void start_if_queued() {
         if (script_len + 2 > MAX_SCRIPT_ACTIONS) break;
         consumed++;
 
-        if (c == '~') {
-            key_script[script_len++] = {PAUSE_TICKS, -1, -1, false, false};
+        if (!coco3_mode && c == '~') {
+            key_script[script_len++] = {PAUSE_TICKS, -1, -1, false, false, false, false};
         } else {
             int8_t c_col, c_row;
-            bool c_shift, c_clear;
-            lookup_char(c, &c_col, &c_row, &c_shift, &c_clear);
-            key_script[script_len++] = {g_down_ticks, c_col, c_row, c_shift, c_clear};
-            key_script[script_len++] = {g_up_ticks, -1, -1, false, false};
+            bool c_shift, c_clear, c_ctrl, c_alt;
+            lookup_char(c, &c_col, &c_row, &c_shift, &c_clear, &c_ctrl, &c_alt);
+            key_script[script_len++] = {g_down_ticks, c_col, c_row, c_shift, c_clear, c_ctrl, c_alt};
+            key_script[script_len++] = {g_up_ticks, -1, -1, false, false, false, false};
         }
     }
 

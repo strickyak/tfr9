@@ -1766,7 +1766,10 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 			}(cmd)
 
 		case inchar := <-inkey: // SELECT CASE user typed a character
-			if inchar >= 1 {
+			if inchar >= 128 {
+				// Wrap virtual / Alt-chorded key codes >= 128 in C_PUTCHAR so they never collide with COBS opcodes (170..255).
+				WriteBytes(channelToPico, C_PUTCHAR, inchar)
+			} else if inchar >= 1 {
 				WriteBytes(channelToPico, inchar)
 			}
 

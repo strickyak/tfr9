@@ -701,7 +701,15 @@ coco_drum_post_cycle:
 #endif
 
       if (unlikely(nmi_fuse > 0)) {
-        if (--nmi_fuse == 0) {
+        uint f = --nmi_fuse;
+        if (f == kFloppyNmiHoldCycles) {
+          if ((floppy_latch & 0x80u) != 0) {
+            floppy_latch &= ~0x80u;
+            gpio_set_dir(NMI, GPIO_OUT);
+          } else {
+            nmi_fuse = 0;
+          }
+        } else if (f == 0) {
           gpio_set_dir(NMI, GPIO_IN);
         }
       }

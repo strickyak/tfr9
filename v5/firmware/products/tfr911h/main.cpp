@@ -369,7 +369,10 @@ bool startup_e_clock_detected = false;
 #define FLOPPY_OVER_VFS 1
 volatile uint nmi_fuse = 0;
 std::atomic<uint8_t> floppy_w256_busy_mask{0};
-#define ASSERT_NMI() do { gpio_set_dir(NMI, GPIO_OUT); nmi_fuse = 8; } while (0)
+static constexpr uint kFloppyNmiHoldCycles = 8u;
+static constexpr uint kFloppyReadNmiDelayCycles = 11u;
+#define ASSERT_NMI() do { gpio_set_dir(NMI, GPIO_OUT); nmi_fuse = kFloppyNmiHoldCycles; } while (0)
+#define SCHEDULE_FLOPPY_READ_NMI() do { nmi_fuse = kFloppyNmiHoldCycles + kFloppyReadNmiDelayCycles; } while (0)
 #include "config.h"
 #include "floppy.h"
 struct TfrFloppyTraits {
@@ -435,7 +438,7 @@ void PollTermInput() {
           byte c = cmd;
           if (c == 10) c = 13;
           term_input.Put(c);
-        } else if (g_term_acia_arrow_keys && cmd >= 128 && cmd <= 133) {
+        } else if (g_term_acia_arrow_keys && cmd >= 128 && cmd <= 159) {
           term_input.Put(cmd);
         }
         break;

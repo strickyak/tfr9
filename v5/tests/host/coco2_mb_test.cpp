@@ -129,6 +129,14 @@ static void TestPiaMirrorIrqKeyboardAnd64kSense() {
   CHECK((coco2_pia0_reader(0xFF00) & 0x7Fu) == (0x7Fu & ~(1u << 6)), "col 7 senses Shift (row 6) low");
   coco2_pia0_writer(0xFF02, (uint8_t)~(1u << 0));
   CHECK((coco2_pia0_reader(0xFF00) & 0x7Fu) == 0x7Fu, "unpressed col 0 senses 0x7F");
+  // CoCo 3 CTRL (col 4, row 6) + ALT (col 3, row 6) + F1 (col 5, row 6):
+  coco2_kb_set_live_key(/*col=*/5, /*row=*/6, /*shift=*/false, /*clear=*/false, /*ctrl=*/true, /*alt=*/true);
+  coco2_pia0_writer(0xFF02, (uint8_t)~(1u << 5));
+  CHECK((coco2_pia0_reader(0xFF00) & 0x7Fu) == (0x7Fu & ~(1u << 6)), "col 5 senses F1 (row 6) low");
+  coco2_pia0_writer(0xFF02, (uint8_t)~(1u << 4));
+  CHECK((coco2_pia0_reader(0xFF00) & 0x7Fu) == (0x7Fu & ~(1u << 6)), "col 4 senses CoCo 3 CTRL (row 6) low");
+  coco2_pia0_writer(0xFF02, (uint8_t)~(1u << 3));
+  CHECK((coco2_pia0_reader(0xFF00) & 0x7Fu) == (0x7Fu & ~(1u << 6)), "col 3 senses CoCo 3 ALT (row 6) low");
   coco2_kb_clear_live();
 
   // 5. Verify VDG video geometry decode for Text ($0400, 512 B) and PMODE 4 ($0E00, 6144 B)

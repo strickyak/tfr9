@@ -443,35 +443,74 @@ EOF
   pack_dir coco3-nitros9-l2 "$d"
 fi
 
-# 8c. coco3-nitros9-eou.pak (NitrOS-9 Level 2 Ease of Use 1.0.1 M6809: 68EMU.dsk floppy + 68SDC.VHD hard disk)
-EOU_DIR="${V5_IMG_EOU_DIR:-$V5_ROOT/build/eou-101-m6809}"
-EOU_ZIP="${V5_IMG_EOU_ZIP:-$SHELF/inputs/eou-101-m6809.zip}"
-if { [ ! -f "$EOU_DIR/68EMU.dsk" ] || [ ! -f "$EOU_DIR/68SDC.VHD" ]; } && [ -f "$EOU_ZIP" ]; then
-  if command -v unzip >/dev/null 2>&1; then
-    mkdir -p "$EOU_DIR"
-    unzip -q -o "$EOU_ZIP" -d "$EOU_DIR"
-  fi
-fi
-if [ -f "$EOU_DIR/68EMU.dsk" ] && [ -f "$EOU_DIR/68SDC.VHD" ]; then
-  d="$STAGE_ROOT/coco3-nitros9-eou"
-  mkdir -p "$d"
-  cp "$EOU_DIR/68EMU.dsk" "$d/68EMU.dsk"
-  cp "$EOU_DIR/68SDC.VHD" "$d/68SDC.VHD"
-  # Activate EOU's emulator RGB / 80-column profile (`BOOTS/env.file.emusoftclock`: MONTYPE=1, DEFTYPE=7)
-  # so GShell and /Term use RGB grayscale/colors out of the box instead of Composite (`MONTYPE=0`).
-  if command -v os9 >/dev/null 2>&1; then
-    if os9 copy "$d/68SDC.VHD,BOOTS/env.file.emusoftclock" "$d/env.file.emusoftclock" >/dev/null 2>&1; then
-      os9 copy -r "$d/env.file.emusoftclock" "$d/68SDC.VHD,SYS/env.file"
-      os9 attr -q -r -w -pr -npw -ne -npe -ns "$d/68SDC.VHD,SYS/env.file"
-      rm -f "$d/env.file.emusoftclock"
+# Helper: build a CoCo 3 NitrOS-9 Level 2 Ease of Use (EOU 1.0.1) .pak (M6809 or H6309 edition)
+build_eou_pak() {
+  eou_pak_name=$1
+  eou_cpu_label=$2
+  eou_boards=$3
+  eou_dir=$4
+  eou_zip=$5
+  eou_dsk_stem=$6
+  eou_vhd_stem=$7
+
+  eou_src_dsk=$(find_first "$eou_dir/$eou_dsk_stem.dsk" "$eou_dir/$eou_dsk_stem.DSK" || true)
+  eou_src_vhd=$(find_first "$eou_dir/$eou_vhd_stem.VHD" "$eou_dir/$eou_vhd_stem.vhd" || true)
+  if { [ -z "$eou_src_dsk" ] || [ -z "$eou_src_vhd" ]; } && [ -f "$eou_zip" ]; then
+    if command -v unzip >/dev/null 2>&1; then
+      mkdir -p "$eou_dir"
+      unzip -q -o "$eou_zip" -d "$eou_dir"
+      eou_src_dsk=$(find_first "$eou_dir/$eou_dsk_stem.dsk" "$eou_dir/$eou_dsk_stem.DSK" || true)
+      eou_src_vhd=$(find_first "$eou_dir/$eou_vhd_stem.VHD" "$eou_dir/$eou_vhd_stem.vhd" || true)
     fi
   fi
-  # Patch Track 34 REL (`stb >$FFD9` -> `stb >$FFD8`) and recompute REL's OS-9 24-bit CRC so
-  # Centipede 32z on a real CoCo 2 stays at 0.895 MHz (harmless on TFR/911H, which runs full speed).
-  python3 - "$d/68EMU.dsk" <<'PY'
+
+  if [ -z "$eou_src_dsk" ] || [ -z "$eou_src_vhd" ]; then
+    echo "make-paks.sh: skipping $eou_pak_name.pak ($eou_zip and $eou_dir/{$eou_dsk_stem.dsk,$eou_vhd_stem.VHD} not found)" >&2
+    return 0
+  fi
+
+  eou_dsk_file="$eou_dsk_stem.dsk"
+  eou_vhd_file="$eou_vhd_stem.VHD"
+  d="$STAGE_ROOT/$eou_pak_name"
+  mkdir -p "$d"
+  cp "$eou_src_dsk" "$d/$eou_dsk_file"
+  cp "$eou_src_vhd" "$d/$eou_vhd_file"
+
+  # Activate EOU's emulator RGB / 80-column profile (`BOOTS/env.file.emusoftclock`: MONTYPE=1, DEFTYPE=7)
+  # and hardware-RTC startup (`BOOTS/startup.emuhwareclock`: skips interactive `Time ?` prompt).
+  if command -v os9 >/dev/null 2>&1; then
+    if os9 copy "$d/$eou_vhd_file,BOOTS/env.file.emusoftclock" "$d/env.file.emusoftclock" >/dev/null 2>&1; then
+      os9 copy -r "$d/env.file.emusoftclock" "$d/$eou_vhd_file,SYS/env.file"
+      os9 attr -q -r -w -pr -npw -ne -npe -ns "$d/$eou_vhd_file,SYS/env.file"
+      rm -f "$d/env.file.emusoftclock"
+    fi
+    if os9 copy "$d/$eou_vhd_file,BOOTS/startup.emuhwareclock" "$d/startup.emuhwareclock" >/dev/null 2>&1; then
+      os9 copy -r "$d/startup.emuhwareclock" "$d/$eou_vhd_file,startup"
+      os9 attr -q -r -w -pr -npw -ne -npe -ns "$d/$eou_vhd_file,startup"
+      rm -f "$d/startup.emuhwareclock"
+    fi
+  fi
+
+  # 1) Patch Track 34 REL (`stb >$FFD9` -> `stb >$FFD8`) for Centipede 32z CoCo 2 safety.
+  # 2) Replace the 102-byte `clock2_soft` module at the end of `OS9Boot` in-place with a 102-byte
+  #    6809/6309 `Clock2` driver reading our e1 RtcPort at $FF72-$FF79 (fed live by tether T_WALLTIME).
+  python3 - "$d/$eou_dsk_file" <<'PY'
 import sys
+
+def os9_crc24(data_without_crc):
+    crc = 0xFFFFFF
+    for b in data_without_crc:
+        crc ^= b << 16
+        for _ in range(8):
+            crc <<= 1
+            if crc & 0x1000000:
+                crc ^= 0x1800063
+    return crc ^ 0xFFFFFF
+
 p = sys.argv[1]
 buf = bytearray(open(p, "rb").read())
+dirty = False
+
 for sides in (1, 2):
     trk34_off = (34 * sides) * 18 * 256
     if len(buf) >= trk34_off + 18 * 256 and buf[trk34_off:trk34_off+2] == b"OS" and buf[trk34_off+6:trk34_off+8] == b"\x87\xcd":
@@ -481,52 +520,102 @@ for sides in (1, 2):
         idx = rel.find(b"\xf7\xff\xd9")
         if idx >= 0:
             rel[idx + 2] = 0xD8
-            crc = 0xFFFFFF
-            for b in rel[:-3]:
-                crc ^= b << 16
-                for _ in range(8):
-                    crc <<= 1
-                    if crc & 0x1000000:
-                        crc ^= 0x1800063
-            crc ^= 0xFFFFFF
+            crc = os9_crc24(rel[:-3])
             rel[-3] = (crc >> 16) & 0xFF
             rel[-2] = (crc >> 8) & 0xFF
             rel[-1] = crc & 0xFF
             buf[mod_off:mod_off + mod_sz] = rel
-            open(p, "wb").write(buf)
+            dirty = True
         break
+
+bt_lsn = (buf[0x15] << 16) | (buf[0x16] << 8) | buf[0x17]
+bt_sz = (buf[0x18] << 8) | buf[0x19]
+bt_end = bt_lsn * 256 + bt_sz
+c2_off = bt_end - 0x66
+if c2_off >= 0xC00 and bt_end <= len(buf) and buf[c2_off:c2_off+4] == b"\x87\xcd\x00\x66" and buf[c2_off+0x0D:c2_off+0x13] == b"Clock\xb2":
+    c2 = bytearray(0x66)
+    hdr8 = [0x87, 0xCD, 0x00, 0x66, 0x00, 0x0D, 0x21, 0x80]
+    par = 0xFF
+    for b in hdr8:
+        par ^= b
+    body = bytes(hdr8 + [par, 0x00, 0x14, 0x00, 0x00]) + b"Clock\xb2\x02" + bytes([
+        0x20, 0x06, 0x12,              # Init:    BRA GetTime ; NOP
+        0x20, 0x03, 0x12,              # GetTime: BRA GetTime ; NOP
+        0x20, 0x00,                    # SetTime: BRA GetTime
+        0x8E, 0xFF, 0x72,              # GetTime: LDX #$FF72 (e1 RtcPort)
+        0xEC, 0x84,                    #          LDD ,X     (CC, YY)
+        0x80, 0x14,                    #          SUBA #20
+        0x2B, 0x05,                    #          BMI yr1
+        0xCB, 0x64, 0x4A, 0x2A, 0xFB,  # yr0:     ADDB #100 ; DECA ; BPL yr0
+        0xD7, 0x28,                    # yr1:     STB <D.Year
+        0xEC, 0x02, 0xDD, 0x29,        #          LDD 2,X ; STD <D.Month
+        0xEC, 0x04, 0x97, 0x34,        #          LDD 4,X ; STA <D.Daywk
+        0xD7, 0x2B,                    #          STB <D.Hour
+        0xEC, 0x06, 0xDD, 0x2C,        #          LDD 6,X ; STD <D.Min
+        0x86, 0x3C, 0x97, 0x2E,        #          LDA #60 ; STA <D.Tick
+        0x39,                          #          RTS
+    ])
+    c2[:len(body)] = body
+    crc = os9_crc24(c2[:-3])
+    c2[-3] = (crc >> 16) & 0xFF
+    c2[-2] = (crc >> 8) & 0xFF
+    c2[-1] = crc & 0xFF
+    buf[c2_off:bt_end] = c2
+    dirty = True
+
+if dirty:
+    open(p, "wb").write(buf)
 PY
-  cat > "$d/manifest.txt" <<'EOF'
-name = coco3-nitros9-eou
+
+  cat > "$d/manifest.txt" <<EOF
+name = $eou_pak_name
 version = v5
-description = NitrOS-9 Level 2 Ease of Use (EOU 1.0.1, M6809) for CoCo 3 (auto-types DOS)
-boards = tfr911h, centipede32z
+description = NitrOS-9 Level 2 Ease of Use (EOU 1.0.1, $eou_cpu_label) for CoCo 3 (auto-types DOS)
+boards = $eou_boards
 coco3_display = true
-rw = 68EMU.dsk, 68SDC.VHD
+rw = $eou_dsk_file, $eou_vhd_file
 EOF
-  cat > "$d/run.tcl" <<'EOF'
-if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+  cat > "$d/run.tcl" <<EOF
+if {[string compare \$board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
 set ram_opt ""
-foreach arg $argv {
-  if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
-  if {[string compare $arg 128k] == 0 || [string compare $arg 256k] == 0 || [string compare $arg 512k] == 0 || [string compare $arg 2m] == 0} { set ram_opt " with ram = $arg" }
+foreach arg \$argv {
+  if {[string compare \$arg coco3] == 0 || [string compare \$arg coco2] == 0} { set host \$arg }
+  if {[string compare \$arg 128k] == 0 || [string compare \$arg 256k] == 0 || [string compare \$arg 512k] == 0 || [string compare \$arg 2m] == 0} { set ram_opt " with ram = \$arg" }
 }
-if {[string compare $host coco3] != 0 && [string compare $ram_opt ""] == 0} {
+if {[string compare \$host coco3] != 0 && [string compare \$ram_opt ""] == 0} {
   set ram_opt " with ram = 512k"
 }
-eval "on $host run rsbasic for coco3 with e1 with emudsk with info with rtc$ram_opt"
+eval "on \$host run rsbasic for coco3 with e1 with emudsk with info with rtc\$ram_opt"
 set Config(floppy_pc) 1
 set Config(floppy_fd) 0
-set Config(drive0) [which-file /pak/rw/68EMU.dsk "$pak_dir/68EMU.dsk"]
-set Config(vhd0)   [which-file /pak/rw/68SDC.VHD "$pak_dir/68SDC.VHD"]
+set Config(drive0) [which-file /pak/rw/$eou_dsk_file "\$pak_dir/$eou_dsk_file"]
+set Config(vhd0)   [which-file /pak/rw/$eou_vhd_file "\$pak_dir/$eou_vhd_file"]
 set Config(vhd1)   ""
 autotype -delay 2500 "DOS\r"
 bye
 EOF
-  pack_dir coco3-nitros9-eou "$d"
-else
-  echo "make-paks.sh: skipping coco3-nitros9-eou.pak ($EOU_ZIP and $EOU_DIR/{68EMU.dsk,68SDC.VHD} not found)" >&2
-fi
+  pack_dir "$eou_pak_name" "$d"
+}
+
+# 8c. coco3-nitros9-eou.pak (NitrOS-9 Level 2 Ease of Use 1.0.1 M6809: 68EMU.dsk floppy + 68SDC.VHD hard disk)
+build_eou_pak \
+  coco3-nitros9-eou \
+  M6809 \
+  "tfr911h, centipede32z" \
+  "${V5_IMG_EOU_DIR:-$V5_ROOT/build/eou-101-m6809}" \
+  "${V5_IMG_EOU_ZIP:-$SHELF/inputs/eou-101-m6809.zip}" \
+  68EMU \
+  68SDC
+
+# 8d. h6309-coco3-nitros9-eou.pak (NitrOS-9 Level 2 Ease of Use 1.0.1 H6309 native mode: 63EMU.DSK + 63SDC.VHD)
+build_eou_pak \
+  h6309-coco3-nitros9-eou \
+  H6309 \
+  "tfr911h, centipede32z" \
+  "${V5_IMG_EOU63_DIR:-$V5_ROOT/build/eou-101-h6309}" \
+  "${V5_IMG_EOU63_ZIP:-$SHELF/inputs/eou-101-h6309.zip}" \
+  63EMU \
+  63SDC
 
 # 9. gep9-hatvan.pak (TFR/911H)
 HV_BUILD_DIR="${V5_IMG_HATVAN_DIR:-$HOME/github.com/strickyak/hatvan-os/build}"

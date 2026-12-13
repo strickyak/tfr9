@@ -710,6 +710,9 @@ func handleWebSocket(wcc *WebConsoleConfig) func(w http.ResponseWriter, r *http.
 				buf.WriteString(statusText)
 
 				hint := "Esc:BREAK  F1/Home:CLEAR  Shift+0:Case"
+				if isCoco3KeyboardMode() {
+					hint = "Esc:BREAK  Home:CLEAR  F1/F2:F-Keys  CapsLock:Case"
+				}
 				buf.WriteByte(OpSetColor)
 				buf.Write([]byte{160, 165, 160})
 				buf.WriteByte(OpText)
@@ -748,50 +751,196 @@ func handleWebSocket(wcc *WebConsoleConfig) func(w http.ResponseWriter, r *http.
 	}
 }
 
+// CoCo 3 virtual key codes matching firmware/lib/core/keyboard_injector.h:
+const (
+	VK_COCO3_F1          byte = 134
+	VK_COCO3_F2          byte = 135
+	VK_COCO3_SHIFT_F1    byte = 136
+	VK_COCO3_SHIFT_F2    byte = 137
+	VK_COCO3_CTRL_F1     byte = 138
+	VK_COCO3_CTRL_F2     byte = 139
+	VK_COCO3_ALT_F1      byte = 140
+	VK_COCO3_ALT_F2      byte = 141
+	VK_COCO3_SHIFT_CLEAR byte = 142
+	VK_COCO3_CTRL_CLEAR  byte = 143
+	VK_COCO3_CTRL_BREAK  byte = 144
+	VK_COCO3_CTRL_UP     byte = 145
+	VK_COCO3_CTRL_DOWN   byte = 146
+	VK_COCO3_CTRL_LEFT   byte = 147
+	VK_COCO3_CTRL_RIGHT  byte = 148
+	VK_COCO3_CAPSLOCK    byte = 149
+	VK_COCO3_CTRL_0      byte = 150
+	VK_COCO3_CTRL_L      byte = 151
+)
+
+func isCoco3KeyboardMode() bool {
+	if _, ok := the_ram.(*Coco3Ram); ok {
+		return true
+	}
+	return COCO3 != nil && *COCO3
+}
+
 func KeystrokeValue(flags uint, s string) byte {
+	coco3 := isCoco3KeyboardMode()
+	hasShift := (flags & 1) != 0
+	hasCtrl := (flags & 2) != 0
+	hasAlt := (flags & 4) != 0
+
 	if len(s) == 1 {
-		return s[0]
-	} else {
-		switch s {
-		case "Enter":
-			return '\n'
-		case "Backspace":
-			return 8
-		case "Tab":
-			return 9
-		case "Escape":
-			if (flags & 1) != 0 {
-				return 127 // Shift+Break
+		ch := s[0]
+		if hasCtrl {
+			switch {
+			case ch == 'l' || ch == 'L':
+				if coco3 {
+					return VK_COCO3_CTRL_L // distinct from 12 = CLEAR
+				}
+				return 12
+			case ch >= 'a' && ch <= 'z':
+				return ch - 'a' + 1
+			case ch >= 'A' && ch <= 'Z':
+				return ch - 'A' + 1
+			case ch == '[' && coco3:
+				return VK_COCO3_CTRL_BREAK // ASCII 0x1B ESC in CoCo 3 VTIO
+			case ch == '\\':
+				return 0x1C
+			case ch == ']':
+				return 0x1D
+			case ch == '^' || ch == '6':
+				return 0x1E
+			case ch == '_':
+				return 0x1F
+			case ch == '0' && coco3:
+				return VK_COCO3_CTRL_0
 			}
-			return 27 // CoCo Break
-		case "Delete":
-			return 127 // CoCo Shift+Break
-		case "F1", "Home", "Clear":
-			return 12 // CoCo Clear
-		case "ArrowUp":
-			if (flags & 1) != 0 {
-				return 132
-			}
-			return 128
-		case "ArrowDown":
-			if (flags & 1) != 0 {
-				return 133
-			}
-			return 129
-		case "ArrowLeft":
-			return 130
-		case "ArrowRight":
-			return 131
-		case "PageUp":
-			return 132
-		case "PageDown":
-			return 133
-		case "Shift", "Control", "Alt", "Meta", "CapsLock":
-			return 0
-		default:
-			log.Printf("KV?  [[[%x,%q]]]  ", flags, s)
+		}
+		if coco3 && hasAlt && ch >= 0x20 && ch <= 0x7E {
+			return 0x80 | ch
+		}
+		return ch
+	}
+
+	switch s {
+	case "Enter":
+		return '\n'
+	case "Backspace":
+		return 8
+	case "Tab":
+		return 9
+	case "Escape":
+		if coco3 && hasCtrl {
+			return VK_COCO3_CTRL_BREAK // Ctrl+BREAK = 0x1B ESC in CoCo 3 VTIO
+		}
+		if hasShift {
+			return 127 // Shift+Break
+		}
+		return 27 // CoCo Break
+	case "Delete":
+		return 127 // CoCo Shift+Break
+	case "Home", "Clear", "F12":
+		if coco3 && hasCtrl {
+			return VK_COCO3_CTRL_CLEAR
+		}
+		if coco3 && hasShift {
+			return VK_COCO3_SHIFT_CLEAR
+		}
+		return 12 // CoCo Clear
+	case "F1":
+		if !coco3 {
+			return 12 // CoCo 2 alias: F1 = CLEAR
+		}
+		if hasAlt {
+			return VK_COCO3_ALT_F1
+		}
+		if hasCtrl {
+			return VK_COCO3_CTRL_F1
+		}
+		if hasShift {
+			return VK_COCO3_SHIFT_F1
+		}
+		return VK_COCO3_F1
+	case "F2":
+		if !coco3 {
 			return 0
 		}
+		if hasAlt {
+			return VK_COCO3_ALT_F2
+		}
+		if hasCtrl {
+			return VK_COCO3_CTRL_F2
+		}
+		if hasShift {
+			return VK_COCO3_SHIFT_F2
+		}
+		return VK_COCO3_F2
+	case "F3":
+		if coco3 {
+			return VK_COCO3_SHIFT_F1
+		}
+		return 0
+	case "F4":
+		if coco3 {
+			return VK_COCO3_SHIFT_F2
+		}
+		return 0
+	case "F5":
+		if coco3 {
+			return VK_COCO3_CTRL_F1
+		}
+		return 0
+	case "F6":
+		if coco3 {
+			return VK_COCO3_CTRL_F2
+		}
+		return 0
+	case "ArrowUp":
+		if coco3 && hasCtrl {
+			return VK_COCO3_CTRL_UP
+		}
+		if hasShift {
+			return 132
+		}
+		return 128
+	case "ArrowDown":
+		if coco3 && hasCtrl {
+			return VK_COCO3_CTRL_DOWN
+		}
+		if hasShift {
+			return 133
+		}
+		return 129
+	case "ArrowLeft":
+		if coco3 && hasCtrl {
+			return VK_COCO3_CTRL_LEFT
+		}
+		if coco3 && !hasShift {
+			return 8 // Unshifted CoCo 3 Left arrow (130 is Shift+Left = $18 in VTIO)
+		}
+		return 130
+	case "ArrowRight":
+		if coco3 && hasCtrl {
+			return VK_COCO3_CTRL_RIGHT
+		}
+		if coco3 && !hasShift {
+			return 9 // Unshifted CoCo 3 Right arrow (131 is Shift+Right = $19 in VTIO)
+		}
+		return 131
+	case "PageUp":
+		return 132
+	case "PageDown":
+		return 133
+	case "CapsLock":
+		if coco3 {
+			if hasShift {
+				return VK_COCO3_CAPSLOCK // Shift+0 toggles CoCo BASIC case lock
+			}
+			return VK_COCO3_CTRL_0 // Ctrl+0 toggles CoCo 3 OS-9 VTIO CapsLock (Shift+0 types '0' in VTIO!)
+		}
+		return 0
+	case "Shift", "Control", "Alt", "Meta":
+		return 0
+	default:
+		log.Printf("KV?  [[[%x,%q]]]  ", flags, s)
+		return 0
 	}
 }
 
@@ -1037,9 +1186,10 @@ const CONTENT = `
                 if (e.ctrlKey && (e.key === 'r' || e.key === 'R' || e.key === 'l' || e.key === 'L' || e.key === 'w' || e.key === 'W')) {
                     return; // Allow standard browser reload/location shortcuts
                 }
-                // Prevent default for CoCo control keys, arrows, space, F1, Backspace, Tab
-                if (["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Backspace","Tab","Escape","F1","Home","PageUp","PageDown","Delete"].indexOf(e.code) > -1 ||
-                    ["Escape","F1","Home","Backspace","Tab"].indexOf(e.key) > -1) {
+                // Prevent default for CoCo control/function keys, arrows, space, Alt combos, Backspace, Tab
+                if (e.altKey ||
+                    ["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","Backspace","Tab","Escape","F1","F2","F3","F4","F5","F6","F12","Home","PageUp","PageDown","Delete"].indexOf(e.code) > -1 ||
+                    ["Escape","F1","F2","F3","F4","F5","F6","F12","Home","Backspace","Tab"].indexOf(e.key) > -1) {
                     e.preventDefault();
                 }
 

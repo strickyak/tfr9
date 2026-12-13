@@ -225,6 +225,7 @@ static void enable_trace_writes_unless_overridden() {
 // ── 1. coco2 / rsbasic / coco2 (`gerbil_sam64k`) ──
 static void setup_centipede_rsbasic_coco2() {
   is_an_os9 = false;
+  keyboard_injector::coco3_mode = false;
   enable_trace_writes_unless_overridden();
   IoReset();
   SamP1Bit = false;
@@ -262,6 +263,7 @@ static void setup_centipede_rsbasic_coco2() {
 // ── 2. coco2 / rsbasic / coco3 (`gerbil_gime`, "Become CoCo 3") ──
 static void setup_centipede_rsbasic_coco3() {
   is_an_os9 = false;
+  keyboard_injector::coco3_mode = true;
   enable_trace_writes_unless_overridden();
   IoReset();
   SamP1Bit = false;

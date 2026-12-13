@@ -125,7 +125,10 @@ FORCE_INLINE void IN_RAM Say(byte c) {
   ((void)fg2bg.push(((uint)(cmd) << 24) | (((uint)(addr) & 0xFFFFu) << 8) | ((uint)(data) & 0xFFu)))
 
 extern volatile uint nmi_fuse;
-#define ASSERT_NMI() do { gpio_set_dir(G_NMI, GPIO_OUT); nmi_fuse = 6; } while (0)
+static constexpr uint kFloppyNmiHoldCycles = 6u;
+static constexpr uint kFloppyReadNmiDelayCycles = 11u;
+#define ASSERT_NMI() do { gpio_set_dir(G_NMI, GPIO_OUT); nmi_fuse = kFloppyNmiHoldCycles; } while (0)
+#define SCHEDULE_FLOPPY_READ_NMI() do { nmi_fuse = kFloppyNmiHoldCycles + kFloppyReadNmiDelayCycles; } while (0)
 
 // Reboot persistence (`boot_mode`)
 #define BOOT_MODE_CHECKER 0x5A3C96E1u
@@ -467,7 +470,7 @@ static inline void PollRuntimeUsbInput() {
           if (ch == 10) ch = 13;
           if (ch >= 1 && ch <= 127) term_input.Put(ch);
         }
-      } else if (g_term_acia_arrow_keys && cmd >= 128 && cmd <= 133 && pkt->size() == 1) {
+      } else if (g_term_acia_arrow_keys && cmd >= 128 && cmd <= 159 && pkt->size() == 1) {
         term_input.Put(cmd);
       }
     } else {

@@ -127,12 +127,15 @@ inline void coco2_kb_clear_live() {
   }
 }
 
-inline void coco2_kb_set_live_key(int col, int row, bool shift = false, bool clear = false) {
+inline void coco2_kb_set_live_key(int col, int row, bool shift = false, bool clear = false,
+                                  bool ctrl = false, bool alt = false) {
   uint8_t col_resp[8] = {0x7Fu, 0x7Fu, 0x7Fu, 0x7Fu, 0x7Fu, 0x7Fu, 0x7Fu, 0x7Fu};
   if (col >= 0 && col < 8 && row >= 0 && row < 7) {
     col_resp[col] &= (uint8_t)~(1u << row);
-    if (shift) col_resp[7] &= (uint8_t)~(1u << 6);
-    if (clear) col_resp[1] &= (uint8_t)~(1u << 6);
+    if (shift) col_resp[7] &= (uint8_t)~(1u << 6);  // PB7, PA6 = SHIFT
+    if (clear) col_resp[1] &= (uint8_t)~(1u << 6);  // PB1, PA6 = CLEAR
+    if (ctrl)  col_resp[4] &= (uint8_t)~(1u << 6);  // PB4, PA6 = CoCo 3 CTRL
+    if (alt)   col_resp[3] &= (uint8_t)~(1u << 6);  // PB3, PA6 = CoCo 3 ALT
   }
   for (int probe = 0; probe < 256; probe++) {
     uint8_t sense = 0x7Fu;

@@ -758,5 +758,68 @@ func TestWebJoystickTrackerAndAxes(t *testing.T) {
 	}
 }
 
+func TestCoco3KeyboardFeatures(t *testing.T) {
+	savedRam := the_ram
+	savedCoco3 := *COCO3
+	defer func() {
+		the_ram = savedRam
+		*COCO3 = savedCoco3
+	}()
+
+	// 1. CoCo 2 mode keeps F1 = CLEAR (12) and Shift-arrow legacy codes:
+	the_ram = new(Coco1Ram)
+	*COCO3 = false
+	if got := KeystrokeValue(0, "F1"); got != 12 {
+		t.Errorf("CoCo 2 F1: got %d, want 12 (CLEAR)", got)
+	}
+	if got := KeystrokeValue(0, "ArrowLeft"); got != 130 {
+		t.Errorf("CoCo 2 ArrowLeft: got %d, want 130", got)
+	}
+
+	// 2. CoCo 3 mode enables F1/F2 (plus Shift/Ctrl/Alt & F3..F6), Shift+CLEAR window cycling,
+	//    Ctrl+BREAK (ESC), Ctrl+<letter>, Alt+<key> (0x80|ch), CapsLock, and unshifted Left/Right arrows:
+	the_ram = new(Coco3Ram)
+	cases := []struct {
+		flags uint
+		key   string
+		want  byte
+	}{
+		{0, "F1", VK_COCO3_F1},
+		{0, "F2", VK_COCO3_F2},
+		{1, "F1", VK_COCO3_SHIFT_F1},
+		{0, "F3", VK_COCO3_SHIFT_F1},
+		{1, "F2", VK_COCO3_SHIFT_F2},
+		{0, "F4", VK_COCO3_SHIFT_F2},
+		{2, "F1", VK_COCO3_CTRL_F1},
+		{0, "F5", VK_COCO3_CTRL_F1},
+		{2, "F2", VK_COCO3_CTRL_F2},
+		{0, "F6", VK_COCO3_CTRL_F2},
+		{4, "F1", VK_COCO3_ALT_F1},
+		{4, "F2", VK_COCO3_ALT_F2},
+		{0, "Home", 12},
+		{1, "Home", VK_COCO3_SHIFT_CLEAR},
+		{2, "Home", VK_COCO3_CTRL_CLEAR},
+		{2, "Escape", VK_COCO3_CTRL_BREAK},
+		{2, "c", 3},
+		{2, "C", 3},
+		{2, "l", VK_COCO3_CTRL_L},
+		{4, "a", 0x80 | 'a'},
+		{5, "A", 0x80 | 'A'},
+		{0, "CapsLock", VK_COCO3_CTRL_0},
+		{1, "CapsLock", VK_COCO3_CAPSLOCK},
+		{0, "ArrowLeft", 8},
+		{1, "ArrowLeft", 130},
+		{2, "ArrowLeft", VK_COCO3_CTRL_LEFT},
+		{0, "ArrowRight", 9},
+		{1, "ArrowRight", 131},
+		{2, "ArrowRight", VK_COCO3_CTRL_RIGHT},
+	}
+	for _, tc := range cases {
+		if got := KeystrokeValue(tc.flags, tc.key); got != tc.want {
+			t.Errorf("CoCo 3 KeystrokeValue(flags=%d, %q) = %d, want %d", tc.flags, tc.key, got, tc.want)
+		}
+	}
+}
+
 
 

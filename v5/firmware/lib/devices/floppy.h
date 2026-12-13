@@ -16,6 +16,10 @@
 #define IN_RAM __not_in_flash("centipede")
 #endif
 
+#ifndef SCHEDULE_FLOPPY_READ_NMI
+#define SCHEDULE_FLOPPY_READ_NMI() do { floppy_latch &= ~0x80u; ASSERT_NMI(); } while (0)
+#endif
+
 // ============================================================================
 // Floppy Disk Controller Emulation
 //
@@ -391,11 +395,14 @@ struct DoFloppy {
             floppy_status.store((byte)(st & ~0x03u), std::memory_order_relaxed);
             floppy_ptr = floppy_buf;
             if ((floppy_latch & 0x80) != 0) {
-              // On real Tandy FD-502 hardware, INTRQ/NMI resets bit 7 (HALTENA)
-              // of the $FF40 latch flip-flop so the next $FF48 command does not
-              // immediately re-halt the 6809 before it updates $FF40 (SIDESEL).
-              floppy_latch &= ~0x80u;
-              ASSERT_NMI();
+              // On real WD1773 + FD-502 hardware, INTRQ/NMI fires only after the 2-byte
+              // sector CRC finishes (~64 us after the 256th data byte is read), giving
+              // the CPU time to execute `STA ,X+` (and DSKCON's `STA >$FF40`) before NMI
+              // aborts the transfer loop and resets bit 7 (HALTENA) of the $FF40 latch.
+              // Firing NMI synchronously on the $FF4B read cycle causes an HD6309E in
+              // 6309 native mode (`MD.NM=1`) to vector to NMI immediately after `LDA $FF4B`,
+              // skipping `STA ,X+` for byte 255 of every sector.
+              SCHEDULE_FLOPPY_READ_NMI();
             }
           }
         } else {

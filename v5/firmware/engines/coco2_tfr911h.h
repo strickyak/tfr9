@@ -125,6 +125,7 @@ static void setup_coco2_basic() {
   set_floppy_names();
 
   // 3. Install CoCo 2 motherboard + Disk 1.1 I/O ports and user enhancements.
+  keyboard_injector::coco3_mode = false;
   Install_Coco2_Basic_IO();
   coco2_active = true;
 
@@ -225,6 +226,7 @@ static void setup_coco3_basic() {
   set_floppy_names();
 
   // 4. Install CoCo 3 GIME/MMU/Palette + PIA/SAM + Disk 1.1 I/O ports.
+  keyboard_injector::coco3_mode = true;
   Install_Coco3_Basic_IO();
   coco2_active = true;
   coco3_basic_active = true;
