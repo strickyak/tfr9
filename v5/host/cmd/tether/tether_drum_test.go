@@ -138,5 +138,36 @@ func TestCoco3_512K_And_2M_MmuAndGimeScreens(t *testing.T) {
 			t.Errorf("%s: HSCREEN 2 pixel 0 expected Red (220,50,50), got RGB(%d,%d,%d)",
 				tc.name, frameHs2[9], frameHs2[10], frameHs2[11])
 		}
+
+		// In 2MB mode, verify NitrOS-9 Level 2 GrfDrv/Co3HiRes 512 KB video bank select ($FF9B = 0..3):
+		// GrfDrv allocates /Term near the top of 2 MB RAM (e.g. Block $FE = 0x1FC000: $FF9B=3, $FF9D=$F8, $FF9E=$00),
+		// even when Block $3E (0x07C000, bank 0) contains unrelated ROM/program bytes!
+		if tc.mask == 0xFF {
+			c3.trackRam[0x07C000] = '?'
+			c3.trackRam[0x07C001] = 0x1F // bogus colorful attr in bank 0
+			c3.Poke1(0xFF98, 0x03)       // GIME text mode
+			c3.Poke1(0xFF99, 0x15)       // 80x24 attributed text
+			c3.Poke1(0xFF9B, 0x03)       // 512 KB video bank 3 (+0x180000)
+			c3.Poke1(0xFF9D, 0xF8)       // +0x7C000 -> 0x1FC000 (Block $FE)
+			c3.Poke1(0xFF9E, 0x00)
+			c3.Poke1(0xFFB2, 11)         // bg slot 2 = blue (50, 80, 220)
+			c3.Poke1(0xFFBB, 63)         // fg slot 8+3 = white (240, 240, 240)
+			c3.trackRam[0x1FC000] = 'x'
+			c3.trackRam[0x1FC001] = (3 << 3) | 2 // white on blue
+
+			if got := gimeVideoBase(); got != 0x1FC000 {
+				t.Fatalf("2M gimeVideoBase() = 0x%06X, want 0x1FC000", got)
+			}
+			frame2m := GetScreenForWebsocket()
+			fgOff := 9 + (3*640+1)*3
+			if frame2m[fgOff] != 240 || frame2m[fgOff+1] != 240 || frame2m[fgOff+2] != 240 {
+				t.Errorf("2M $FF9B=3 text fg expected white (240,240,240), got RGB(%d,%d,%d)",
+					frame2m[fgOff], frame2m[fgOff+1], frame2m[fgOff+2])
+			}
+			if frame2m[9] != 50 || frame2m[10] != 80 || frame2m[11] != 220 {
+				t.Errorf("2M $FF9B=3 text bg expected blue (50,80,220), got RGB(%d,%d,%d)",
+					frame2m[9], frame2m[10], frame2m[11])
+			}
+		}
 	}
 }

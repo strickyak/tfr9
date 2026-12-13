@@ -20,6 +20,8 @@ V5=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 RECIPE_DIR="$SHELF/nitros9/recipes/coco3/floppy"
 CLOCK_ASM="$V5/os/jamesbrown-32z/modules/clock.asm"
+L2_SRC=${DILLERA_L2_DIR:-$HOME/github.com/dillera/tfr9/v4/nitros9-l2}
+INFO_SRC="$L2_SRC/games/info.c"
 WORK="$V5/build/coco3-l2-work"
 OUT=${1:-"$V5/build/l2_coco3.dsk"}
 
@@ -79,4 +81,45 @@ if len(buf) >= trk34_off + 18 * 256 and buf[trk34_off:trk34_off+2] == b"OS" and 
         open(p, "wb").write(buf)
 PY
 
-echo "built $OUT (80-track 720KB 6809 CoCo 3 NitrOS-9 L2, PIA0 60Hz clock, full L2 CMDS + basic09/runb)"
+# Build and install CMDS/info targeting the e1 InfoPort at $FF7C-$FF7D (plain text for CoCo 3 vtio).
+if [ -f "$INFO_SRC" ] && command -v cmoc >/dev/null 2>&1; then
+  python3 - "$INFO_SRC" "$WORK/info.c" <<'PY'
+import pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text()
+repls = [
+    ("0xFF43", "0xFF7C"),
+    ("0xFF44", "0xFF7D"),
+    ("$FF43", "$FF7C"),
+    ("$FF44", "$FF7D"),
+    ("byte ll, plain;", "byte ll, plain = 1;"),
+    ("    put(\", as the TFR/911H pretends to be\");\n", ""),
+    (" on the TFR/911H", " (CoCo 3)"),
+    ("the clock runs from the GIME's VBORD IRQ", "the clock runs from PIA0 60Hz VSYNC IRQ"),
+    ("Hardware (from the TFR/911H firmware)", "Hardware (from firmware)"),
+    (
+        "        clusters = total / spc;\n",
+        "        if (!total || !mapbytes || mapbytes > 8192 || (spc & (spc - 1)) ||\n"
+        "            lsn0[0x1B] < 1 || lsn0[0x1B] > 12 || lsn0[0x1C] < 1 || lsn0[0x1C] > 31) {\n"
+        "            put(\"not an OS-9 disk\");\n"
+        "            endline();\n"
+        "            os9_close(path);\n"
+        "            continue;\n"
+        "        }\n"
+        "        clusters = total / spc;\n",
+    ),
+]
+for old, new in repls:
+    if old not in src:
+        raise SystemExit(f"make-coco3-l2-dsk: expected {old!r} in info.c")
+    src = src.replace(old, new)
+pathlib.Path(sys.argv[2]).write_text(src)
+PY
+  (cd "$WORK" && cmoc --os9 --function-stack=0 --add-os9-stack-space=1024 -o info info.c)
+  os9 copy -r "$WORK/info" "$OUT,CMDS/info"
+  os9 attr -q -r -e -pr -pe -nw -npw -ns "$OUT,CMDS/info"
+else
+  echo "error: missing $INFO_SRC or cmoc; cannot build CMDS/info for $OUT" >&2
+  exit 1
+fi
+
+echo "built $OUT (80-track 720KB 6809 CoCo 3 NitrOS-9 L2, PIA0 60Hz clock, full L2 CMDS + basic09/runb/info)"

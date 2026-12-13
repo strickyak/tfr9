@@ -195,6 +195,32 @@ func TestGetGimeTextModes(t *testing.T) {
 		}
 	}
 
+	// 3b. Test NitrOS-9 Level 2 REL 80-column non-attributed ("monochrome") boot screen:
+	// REL sets $FF99 = $34 (80 cols, CRES=0 -> no attribute bytes) and writes $013F to $FFB0..$FFB1
+	// ($FFB0 = $01 dark blue bg, $FFB1 = $3F bright white fg), leaving $FFB8 = $00 (black) from BASIC.
+	ram.Poke1(0xFF99, 0x34)
+	ram.Poke1(0xFFB0, 0x01) // dark blue (0, 0, 85)
+	ram.Poke1(0xFFB1, 0x3F) // white (240, 240, 240)
+	ram.Poke1(0xFFB8, 0x00) // black (must NOT be used as fg when hasAttrs == false!)
+	ram.trackRam[base+0] = 'x'
+
+	mono80 := GetScreenForWebsocket()
+	expectedLenMono := 9 + (640 * 200 * 3) // $FF99 = $34 has LPF=1 (200 scanlines = 25 rows of 80 cols)
+	if len(mono80) != expectedLenMono {
+		t.Fatalf("monochrome WIDTH 80: expected len %d, got %d", expectedLenMono, len(mono80))
+	}
+	// Stroke pixel (1,3) of 'x' must be white (240,240,240); background pixel (0,0) must be dark blue (0,0,85).
+	fgOff := 9 + (3*640+1)*3
+	if mono80[fgOff] != 240 || mono80[fgOff+1] != 240 || mono80[fgOff+2] != 240 {
+		t.Errorf("REL monochrome 80-col fg: expected white (240,240,240), got RGB(%d,%d,%d)",
+			mono80[fgOff], mono80[fgOff+1], mono80[fgOff+2])
+	}
+	bgOff := 9
+	if mono80[bgOff] != 0 || mono80[bgOff+1] != 0 || mono80[bgOff+2] != 85 {
+		t.Errorf("REL monochrome 80-col bg: expected blue (0,0,85), got RGB(%d,%d,%d)",
+			mono80[bgOff], mono80[bgOff+1], mono80[bgOff+2])
+	}
+
 	// 4. Test CoCo 1/2 mode (Coco1Ram):
 	the_ram = new(Coco1Ram)
 	if IsGimeText() {

@@ -57,17 +57,63 @@ func SamPoke1(addr uint) {
 	}
 }
 
+// gimeVideoBase returns the 21-bit physical video start address for native CoCo 3 GIME text and
+// graphics modes.
+//
+// Why $FF9B ("Disto video bank select"):
+//   Tandy's TCC1014 GIME chip only has a 19-bit video address counter ($FF9D..$FF9E * 8 = 0..512 KB).
+//   To allow video displays anywhere in 2 MB of RAM, Tony Distefano's Disto Enterprises (makers of the
+//   original 1 MB / 2 MB CoCo 3 RAM upgrade in the late 1980s) added an external 2-bit latch at the
+//   otherwise-unused GIME register $FF9B (bits 0..1) to drive A19..A20 during video refresh cycles,
+//   selecting which of the four 512 KB banks (0..3) the GIME scans. Later 2 MB upgrades (Cloud-9 Triad,
+//   CoCo3FPGA, MAME, VCC) and NitrOS-9 Level 2 (GrfDrv, Co3HiRes, CoVDG — called "Disto's DAT" in
+//   grfdrv.asm) adopted $FF9B as the standard 2 MB video bank extension register.
+func gimeVideoBase() uint {
+	if the_ram == nil {
+		return 0
+	}
+	vbank := (uint(the_ram.Peek1(0xFF9B)) & 0x03) << 19
+	voff := (uint(the_ram.Peek1(0xFF9D))<<8 | uint(the_ram.Peek1(0xFF9E))) << 3
+	return (vbank | voff) & the_ram.RamMask()
+}
+
+func coco3CompatVideoAddr(c3 *Coco3Ram, addr uint) uint {
+	vbank := (uint(c3.Peek1(0xFF9B)) & 0x03) << 19
+	ff9d := uint(c3.Peek1(0xFF9D)) & 0xE0
+	if vbank != 0 || (ff9d != 0 && ff9d != 0xE0) {
+		seg64k := vbank | (ff9d << 11)
+		return (seg64k + (addr & 0xFFFF)) & c3.RamMask()
+	}
+	compatBase := (uint(0x38) & c3.activeBlockMask()) << 13
+	return (compatBase + (addr & 0x7FFF)) & c3.RamMask()
+}
+
+func copyCoco3RamPreservingIo(c3 *Coco3Ram, raw []byte, start uint, data []byte) {
+	io := c3.IoPhys()
+	end := start + uint(len(data))
+	if end <= io || start >= io+256 {
+		copy(raw[start:], data)
+		return
+	}
+	if start < io {
+		n := io - start
+		copy(raw[start:io], data[:n])
+	}
+	if end > io+256 {
+		off := (io + 256) - start
+		copy(raw[io+256:end], data[off:])
+	}
+}
+
 // coco2VideoPhysAddr returns the physical RAM address scanned by SAM/VDG or GIME in CoCo-compatible
-// mode (COCO=1). On CoCo 3 BASIC (128K or 256K), GIME always scans compatibility modes from physical
-// Bank $38..$3B ($10000..$17FFF in 128K, $30000..$37FFF in 256K), independent of the CPU's active
-// MMU task registers ($FFA0..$FFAF).
+// mode (COCO=1). On CoCo 3 BASIC, GIME scans compatibility modes from physical Bank $38..$3B; in
+// NitrOS-9 Level 2 CoVDG (>512K), $FF9B (bits 0..1) and $FF9D (bits 7..5) select any 64 KB segment.
 func coco2VideoPhysAddr(addr uint) uint {
 	if the_ram == nil {
 		return addr & 0xFFFF
 	}
 	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		compatBase := (uint(0x38) & c3.activeBlockMask()) << 13
-		return (compatBase + (addr & 0x7FFF)) & c3.RamMask()
+		return coco3CompatVideoAddr(c3, addr)
 	}
 	if (*BOOTMODE & 1024) != 0 {
 		return addr & the_ram.RamMask()
@@ -80,8 +126,7 @@ func coco2VideoPeek1(addr uint) byte {
 		return 0
 	}
 	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
-		compatBase := (uint(0x38) & c3.activeBlockMask()) << 13
-		return c3.PPeek1(compatBase + (addr & 0x7FFF))
+		return c3.PPeek1(coco3CompatVideoAddr(c3, addr))
 	}
 	if (*BOOTMODE & 1024) != 0 {
 		return the_ram.PPeek1(addr)
@@ -301,9 +346,7 @@ func GetHscreenScreen() []byte {
 		}
 	}
 
-	offset1 := uint(the_ram.Peek1(0xFF9D))
-	offset0 := uint(the_ram.Peek1(0xFF9E))
-	base := ((offset1<<8 | offset0) * 8) & the_ram.RamMask()
+	base := gimeVideoBase()
 
 	renderHeight := height
 	if renderHeight > 200 {
@@ -440,9 +483,7 @@ func GetGimeTextScreen() []byte {
 		}
 	}
 
-	offset1 := uint(the_ram.Peek1(0xFF9D))
-	offset0 := uint(the_ram.Peek1(0xFF9E))
-	base := ((offset1<<8 | offset0) * 8) & the_ram.RamMask()
+	base := gimeVideoBase()
 	hoff := the_ram.Peek1(0xFF9F)
 
 	stride := uint(1)
@@ -495,8 +536,12 @@ func GetGimeTextScreen() []byte {
 					bg = palette[attr&7]
 					underline = (attr&0x40) != 0 && py == 7
 				} else {
-					fg = palette[8] // default black
-					bg = palette[0] // default green
+					if hasNonZero {
+						fg = palette[1] // GIME non-attributed text mode uses $FFB1 (fg) on $FFB0 (bg)
+					} else {
+						fg = palette[8] // uninitialized palette fallback: black on green
+					}
+					bg = palette[0]
 				}
 
 				for px := 0; px < 8; px++ {
@@ -618,7 +663,11 @@ func SyncLiveScreenRam(addr uint, size int) {
 		if err == nil && len(data) == size && the_ram != nil {
 			raw := the_ram.GetTrackRam()
 			if raw != nil && int(addr)+size <= len(raw) {
-				copy(raw[addr:], data)
+				if c3, ok := the_ram.(*Coco3Ram); ok {
+					copyCoco3RamPreservingIo(c3, raw, addr, data)
+				} else {
+					copy(raw[addr:], data)
+				}
 			}
 		}
 	}()
@@ -675,7 +724,7 @@ func Coco2StatusLine() string {
 		bpr := [8]int{16, 20, 32, 40, 64, 80, 128, 160}[hres]
 		w := bpr * (8 / bpp)
 		ncolors := 1 << bpp
-		base := ((uint(the_ram.Peek1(0xFF9D))<<8 | uint(the_ram.Peek1(0xFF9E))) * 8) & the_ram.RamMask()
+		base := gimeVideoBase()
 		return fmt.Sprintf("GIME GFX %dx192x%d @$%05X", w, ncolors, base)
 	}
 	if IsGimeText() {
@@ -689,7 +738,7 @@ func Coco2StatusLine() string {
 		} else if hres == 4 || hres == 6 {
 			cols = 64
 		}
-		base := ((uint(the_ram.Peek1(0xFF9D))<<8 | uint(the_ram.Peek1(0xFF9E))) * 8) & the_ram.RamMask()
+		base := gimeVideoBase()
 		return fmt.Sprintf("GIME TEXT %dx%d @$%05X", cols, gimeTextRows(), base)
 	}
 	fb := SamScreenAddress()

@@ -1302,9 +1302,12 @@ func RunJustGetHscreen(arg string) {
 			blockMask = 0x1F
 		}
 		ramMask := ((blockMask + 1) << 13) - 1
+		// $FF9B bits 0..1 select the 512 KB video bank (0..3) on 2 MB CoCo 3 systems
+		// (the Disto 2 MB video bank extension register; see comment on gimeVideoBase in samvdg.go).
+		vbank := (uint(vsResp.Data[6+11]) & 0x03) << 19
 		vsc := (uint(vsResp.Data[6+13]) << 8) | uint(vsResp.Data[6+14])
 		if (vsResp.Data[6]&0x80) == 0 && (vsResp.Data[6+8]&0x80) != 0 {
-			addr = int((vsc * 8) & ramMask)
+			addr = int((vbank | (vsc * 8)) & ramMask)
 		} else {
 			addr = int((uint(0x30) & blockMask) << 13)
 		}

@@ -503,7 +503,11 @@ func serveRam(w http.ResponseWriter, r *http.Request) {
 			data, err = fetchRamRange(currentChannelToPico, int(start), int(syncLen))
 		}
 		if err == nil && len(data) > 0 {
-			copy(raw[start:], data)
+			if c3, ok := the_ram.(*Coco3Ram); ok {
+				copyCoco3RamPreservingIo(c3, raw, start, data)
+			} else {
+				copy(raw[start:], data)
+			}
 		}
 	}
 
