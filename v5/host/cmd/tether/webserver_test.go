@@ -638,4 +638,50 @@ func TestServeSessionAndAutoPortStep(t *testing.T) {
 	}
 }
 
+func TestCoco3PaletteRGBAndComposite(t *testing.T) {
+	savedCmp := *COCO3_CMP
+	defer func() { *COCO3_CMP = savedCmp }()
+	*COCO3_CMP = false
+
+	// 1. Multi-Vue / GShell RGB grayscale (`GSHPAL0..3` = 0,0,0 -> 0; 1,1,1 -> 7; 2,2,2 -> 56; 3,3,3 -> 63)
+	// plus pure RGB Red (36 = 3,0,0) and pure RGB Blue (9 = 0,0,3) must NOT be hijacked by Composite codes.
+	gshCodes := [16]byte{0, 7, 56, 63, 36, 18, 9}
+	rgbPal := coco3DecodePalette(gshCodes)
+	wantGray := [4][3]uint8{{0, 0, 0}, {85, 85, 85}, {170, 170, 170}, {240, 240, 240}}
+	for i, w := range wantGray {
+		if rgbPal[i].R != w[0] || rgbPal[i].G != w[1] || rgbPal[i].B != w[2] {
+			t.Errorf("RGB GSHPAL%d (code %d): got (%d,%d,%d), want (%d,%d,%d)",
+				i, gshCodes[i], rgbPal[i].R, rgbPal[i].G, rgbPal[i].B, w[0], w[1], w[2])
+		}
+	}
+	if rgbPal[4].R != 255 || rgbPal[4].G != 0 || rgbPal[4].B != 0 {
+		t.Errorf("RGB code 36 (3,0,0): got (%d,%d,%d), want (255,0,0)", rgbPal[4].R, rgbPal[4].G, rgbPal[4].B)
+	}
+	if rgbPal[6].R != 0 || rgbPal[6].G != 0 || rgbPal[6].B != 255 {
+		t.Errorf("RGB code 9 (0,0,3): got (%d,%d,%d), want (0,0,255)", rgbPal[6].R, rgbPal[6].G, rgbPal[6].B)
+	}
+
+	// 2. Unmodified CoCo 3 BASIC cold-boot `PALETTE CMP` ROM table still auto-decodes as Composite.
+	basPal := coco3DecodePalette(coco3BasicColdCmpPalette)
+	if basPal[1].R != 220 || basPal[1].G != 220 || basPal[1].B != 50 {
+		t.Errorf("BASIC cold CMP slot 1 (code 36): got (%d,%d,%d), want Yellow (220,220,50)",
+			basPal[1].R, basPal[1].G, basPal[1].B)
+	}
+	if basPal[3].R != 220 || basPal[3].G != 50 || basPal[3].B != 50 {
+		t.Errorf("BASIC cold CMP slot 3 (code 7): got (%d,%d,%d), want Red (220,50,50)",
+			basPal[3].R, basPal[3].G, basPal[3].B)
+	}
+
+	// 3. Explicit -cmp decodes Composite grayscale ($00, $10, $20, $30).
+	*COCO3_CMP = true
+	cmpGray := coco3DecodePalette([16]byte{0x00, 0x10, 0x20, 0x30})
+	for i, w := range wantGray {
+		if cmpGray[i].R != w[0] || cmpGray[i].G != w[1] || cmpGray[i].B != w[2] {
+			t.Errorf("Composite gray %d: got (%d,%d,%d), want (%d,%d,%d)",
+				i, cmpGray[i].R, cmpGray[i].G, cmpGray[i].B, w[0], w[1], w[2])
+		}
+	}
+}
+
+
 

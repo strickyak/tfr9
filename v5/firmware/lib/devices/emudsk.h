@@ -146,6 +146,33 @@ struct EmuDsk {   // 7 registers: LSN (3), command/status, buffer/FIFO (2), driv
     IoSet(base + 5, emudsk_read_buf1, emudsk_write_buf1);
     IoSet(base + 6, emudsk_read_drv,  emudsk_write_drv);
   }
+
+  static void OpenVhdDrives() {
+    for (int d = 0; d < 2; d++) {
+      g_drive_nodes[d] = nullptr;
+      const char* path = (d == 0) ? g_config.vhd0 : g_config.vhd1;
+      if (path && path[0]) {
+        g_drive_nodes[d] = vfs_resolve(path);
+        if (g_drive_nodes[d]) {
+          int err = g_drive_nodes[d]->open_file(LFS_O_RDWR);
+          if (err < 0) {
+            cobs_printf("[emudsk: vhd%d open RDWR failed (err %d), trying RDONLY: %s]\n", d, err, path);
+            err = g_drive_nodes[d]->open_file(LFS_O_RDONLY);
+            if (err >= 0) {
+              cobs_printf("[emudsk: opened vhd%d read-only: %s]\n", d, path);
+            } else {
+              cobs_printf("[emudsk: vhd%d open failed: %s]\n", d, path);
+              g_drive_nodes[d] = nullptr;
+            }
+          } else {
+            cobs_printf("[emudsk: opened vhd%d: %s]\n", d, path);
+          }
+        } else {
+          cobs_printf("[emudsk: could not resolve vhd%d path: %s]\n", d, path);
+        }
+      }
+    }
+  }
 };
 
 // Shared Core-0 background handler for FG2BG_EMUDSK (both DMA commands 0/1 and FIFO commands 0x10/0x12).
@@ -164,6 +191,27 @@ inline void emudsk_service_bg(Coro* self) {
     } else {
       uint16_t buf_addr = g_emudsk_req.buffer_addr;
       byte sec_buf[256];
+#if USE_TETHER_DRUM
+      if (g_deep_mmu_active && (g_emudsk_req.command == 0 || g_emudsk_req.command == 1)) {
+        uint8_t s0 = (uint8_t)(buf_addr >> 13);
+        uint8_t s1 = (uint8_t)((uint16_t)(buf_addr + 255) >> 13);
+        uint8_t b0 = g_gime_mmu_enabled ? deep65280_mmu[deep65280_active_task][s0] : (uint8_t)(0x38 + s0);
+        uint8_t b1 = g_gime_mmu_enabled ? deep65280_mmu[deep65280_active_task][s1] : (uint8_t)(0x38 + s1);
+        int f0 = drum_ensure_block_core0(self, b0);
+        uint32_t prot = (f0 >= 0 && f0 < DRUM_MAX_FRAMES) ? (1u << f0) : 0u;
+        int f1 = (b1 == b0) ? f0 : drum_ensure_block_core0(self, b1, prot);
+        if (f0 >= 0 && f0 < DRUM_MAX_FRAMES) {
+          active_mmu_blk[s0] = (uint8_t)(b0 & g_deep_mmu_mask);
+          task_mmu_base[s0] = (uint32_t)f0 << 13;
+          if (g_emudsk_req.command == 0) drum_touch_frame_sram((uint8_t)f0);
+        }
+        if (f1 >= 0 && f1 < DRUM_MAX_FRAMES) {
+          active_mmu_blk[s1] = (uint8_t)(b1 & g_deep_mmu_mask);
+          task_mmu_base[s1] = (uint32_t)f1 << 13;
+          if (g_emudsk_req.command == 0) drum_touch_frame_sram((uint8_t)f1);
+        }
+      }
+#endif
       if (g_emudsk_req.command == 0) {
         lfs_ssize_t n = node->read(sec_buf, 256);
         if (n >= 0) {

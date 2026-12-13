@@ -272,6 +272,16 @@ int menu_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
             strncpy((char*)g_config.drive3, val, sizeof(g_config.drive3)-1);
             g_config.drive3[sizeof(g_config.drive3)-1] = 0;
         }
+        val = Tcl_GetVar2(interp, (char*)arr, (char*)"vhd0", 0);
+        if (val) {
+            strncpy((char*)g_config.vhd0, val, sizeof(g_config.vhd0)-1);
+            g_config.vhd0[sizeof(g_config.vhd0)-1] = 0;
+        }
+        val = Tcl_GetVar2(interp, (char*)arr, (char*)"vhd1", 0);
+        if (val) {
+            strncpy((char*)g_config.vhd1, val, sizeof(g_config.vhd1)-1);
+            g_config.vhd1[sizeof(g_config.vhd1)-1] = 0;
+        }
         val = Tcl_GetVar2(interp, (char*)arr, (char*)"task1", 0);
         if (val) {
             strncpy((char*)g_config.task1, val, sizeof(g_config.task1)-1);
@@ -305,6 +315,8 @@ int menu_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
         Tcl_SetVar2(interp, (char*)arr, (char*)"drive1", (char*)g_config.drive1, 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"drive2", (char*)g_config.drive2, 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"drive3", (char*)g_config.drive3, 0);
+        Tcl_SetVar2(interp, (char*)arr, (char*)"vhd0", (char*)g_config.vhd0, 0);
+        Tcl_SetVar2(interp, (char*)arr, (char*)"vhd1", (char*)g_config.vhd1, 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"task1", (char*)g_config.task1, 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"task2", (char*)g_config.task2, 0);
     } else if (sub == "just-exit") {

@@ -443,6 +443,91 @@ EOF
   pack_dir coco3-nitros9-l2 "$d"
 fi
 
+# 8c. coco3-nitros9-eou.pak (NitrOS-9 Level 2 Ease of Use 1.0.1 M6809: 68EMU.dsk floppy + 68SDC.VHD hard disk)
+EOU_DIR="${V5_IMG_EOU_DIR:-$V5_ROOT/build/eou-101-m6809}"
+EOU_ZIP="${V5_IMG_EOU_ZIP:-$SHELF/inputs/eou-101-m6809.zip}"
+if { [ ! -f "$EOU_DIR/68EMU.dsk" ] || [ ! -f "$EOU_DIR/68SDC.VHD" ]; } && [ -f "$EOU_ZIP" ]; then
+  if command -v unzip >/dev/null 2>&1; then
+    mkdir -p "$EOU_DIR"
+    unzip -q -o "$EOU_ZIP" -d "$EOU_DIR"
+  fi
+fi
+if [ -f "$EOU_DIR/68EMU.dsk" ] && [ -f "$EOU_DIR/68SDC.VHD" ]; then
+  d="$STAGE_ROOT/coco3-nitros9-eou"
+  mkdir -p "$d"
+  cp "$EOU_DIR/68EMU.dsk" "$d/68EMU.dsk"
+  cp "$EOU_DIR/68SDC.VHD" "$d/68SDC.VHD"
+  # Activate EOU's emulator RGB / 80-column profile (`BOOTS/env.file.emusoftclock`: MONTYPE=1, DEFTYPE=7)
+  # so GShell and /Term use RGB grayscale/colors out of the box instead of Composite (`MONTYPE=0`).
+  if command -v os9 >/dev/null 2>&1; then
+    if os9 copy "$d/68SDC.VHD,BOOTS/env.file.emusoftclock" "$d/env.file.emusoftclock" >/dev/null 2>&1; then
+      os9 copy -r "$d/env.file.emusoftclock" "$d/68SDC.VHD,SYS/env.file"
+      os9 attr -q -r -w -pr -npw -ne -npe -ns "$d/68SDC.VHD,SYS/env.file"
+      rm -f "$d/env.file.emusoftclock"
+    fi
+  fi
+  # Patch Track 34 REL (`stb >$FFD9` -> `stb >$FFD8`) and recompute REL's OS-9 24-bit CRC so
+  # Centipede 32z on a real CoCo 2 stays at 0.895 MHz (harmless on TFR/911H, which runs full speed).
+  python3 - "$d/68EMU.dsk" <<'PY'
+import sys
+p = sys.argv[1]
+buf = bytearray(open(p, "rb").read())
+for sides in (1, 2):
+    trk34_off = (34 * sides) * 18 * 256
+    if len(buf) >= trk34_off + 18 * 256 and buf[trk34_off:trk34_off+2] == b"OS" and buf[trk34_off+6:trk34_off+8] == b"\x87\xcd":
+        mod_off = trk34_off + 6
+        mod_sz = (buf[mod_off + 2] << 8) | buf[mod_off + 3]
+        rel = buf[mod_off:mod_off + mod_sz]
+        idx = rel.find(b"\xf7\xff\xd9")
+        if idx >= 0:
+            rel[idx + 2] = 0xD8
+            crc = 0xFFFFFF
+            for b in rel[:-3]:
+                crc ^= b << 16
+                for _ in range(8):
+                    crc <<= 1
+                    if crc & 0x1000000:
+                        crc ^= 0x1800063
+            crc ^= 0xFFFFFF
+            rel[-3] = (crc >> 16) & 0xFF
+            rel[-2] = (crc >> 8) & 0xFF
+            rel[-1] = crc & 0xFF
+            buf[mod_off:mod_off + mod_sz] = rel
+            open(p, "wb").write(buf)
+        break
+PY
+  cat > "$d/manifest.txt" <<'EOF'
+name = coco3-nitros9-eou
+version = v5
+description = NitrOS-9 Level 2 Ease of Use (EOU 1.0.1, M6809) for CoCo 3 (auto-types DOS)
+boards = tfr911h, centipede32z
+coco3_display = true
+rw = 68EMU.dsk, 68SDC.VHD
+EOF
+  cat > "$d/run.tcl" <<'EOF'
+if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+set ram_opt ""
+foreach arg $argv {
+  if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
+  if {[string compare $arg 128k] == 0 || [string compare $arg 256k] == 0 || [string compare $arg 512k] == 0 || [string compare $arg 2m] == 0} { set ram_opt " with ram = $arg" }
+}
+if {[string compare $host coco3] != 0 && [string compare $ram_opt ""] == 0} {
+  set ram_opt " with ram = 512k"
+}
+eval "on $host run rsbasic for coco3 with e1 with emudsk with info with rtc$ram_opt"
+set Config(floppy_pc) 1
+set Config(floppy_fd) 0
+set Config(drive0) [which-file /pak/rw/68EMU.dsk "$pak_dir/68EMU.dsk"]
+set Config(vhd0)   [which-file /pak/rw/68SDC.VHD "$pak_dir/68SDC.VHD"]
+set Config(vhd1)   ""
+autotype -delay 2500 "DOS\r"
+bye
+EOF
+  pack_dir coco3-nitros9-eou "$d"
+else
+  echo "make-paks.sh: skipping coco3-nitros9-eou.pak ($EOU_ZIP and $EOU_DIR/{68EMU.dsk,68SDC.VHD} not found)" >&2
+fi
+
 # 9. gep9-hatvan.pak (TFR/911H)
 HV_BUILD_DIR="${V5_IMG_HATVAN_DIR:-$HOME/github.com/strickyak/hatvan-os/build}"
 HV_KERN=$(find_first \

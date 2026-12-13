@@ -46,6 +46,8 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_str("drive1",        g_config.drive1,       sizeof(g_config.drive1));
   sync_str("drive2",        g_config.drive2,       sizeof(g_config.drive2));
   sync_str("drive3",        g_config.drive3,       sizeof(g_config.drive3));
+  sync_str("vhd0",          g_config.vhd0,         sizeof(g_config.vhd0));
+  sync_str("vhd1",          g_config.vhd1,         sizeof(g_config.vhd1));
   sync_str("task1",         g_config.task1,        sizeof(g_config.task1));
   sync_str("task2",         g_config.task2,        sizeof(g_config.task2));
   sync_str("preload_decb",  g_config.preload_decb, sizeof(g_config.preload_decb));

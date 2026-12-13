@@ -143,15 +143,20 @@ func coco3CompatPalette() ([16][]byte, bool) {
 		return pal, false
 	}
 	io := c3.IoPhys()
-	first := c3.PPeek1(io+0xB0) & 0x3F
-	distinct := false
+	var codes [16]byte
 	for i := uint(0); i < 16; i++ {
-		code := c3.PPeek1(io+0xB0+i) & 0x3F
-		if code != first {
+		codes[i] = c3.PPeek1(io+0xB0+i) & 0x3F
+	}
+	distinct := false
+	for i := 1; i < 16; i++ {
+		if codes[i] != codes[0] {
 			distinct = true
+			break
 		}
-		rgba := coco3ColorToRGBA(code)
-		pal[i] = []byte{rgba.R, rgba.G, rgba.B}
+	}
+	decoded := coco3DecodePalette(codes)
+	for i := 0; i < 16; i++ {
+		pal[i] = []byte{decoded[i].R, decoded[i].G, decoded[i].B}
 	}
 	return pal, distinct
 }
@@ -331,13 +336,16 @@ func GetHscreenScreen() []byte {
 
 	palette := make([][]byte, 16)
 	hasNonZero := false
+	var codes [16]byte
 	for i := uint(0); i < 16; i++ {
-		code := the_ram.Peek1(0xFFB0 + i) & 0x3F
-		if code != 0 {
+		codes[i] = the_ram.Peek1(0xFFB0+i) & 0x3F
+		if codes[i] != 0 {
 			hasNonZero = true
 		}
-		c := coco3ColorToRGBA(code)
-		palette[i] = []byte{c.R, c.G, c.B}
+	}
+	decoded := coco3DecodePalette(codes)
+	for i := 0; i < 16; i++ {
+		palette[i] = []byte{decoded[i].R, decoded[i].G, decoded[i].B}
 	}
 	if !hasNonZero {
 		for i := 0; i < 16; i++ {
@@ -468,13 +476,16 @@ func GetGimeTextScreen() []byte {
 
 	palette := make([][]byte, 16)
 	hasNonZero := false
+	var codes [16]byte
 	for i := uint(0); i < 16; i++ {
-		code := the_ram.Peek1(0xFFB0 + i) & 0x3F
-		if code != 0 {
+		codes[i] = the_ram.Peek1(0xFFB0+i) & 0x3F
+		if codes[i] != 0 {
 			hasNonZero = true
 		}
-		c := coco3ColorToRGBA(code)
-		palette[i] = []byte{c.R, c.G, c.B}
+	}
+	decoded := coco3DecodePalette(codes)
+	for i := 0; i < 16; i++ {
+		palette[i] = []byte{decoded[i].R, decoded[i].G, decoded[i].B}
 	}
 	if !hasNonZero {
 		for i := 0; i < 16; i++ {

@@ -1204,40 +1204,75 @@ func parseJustGetHscreenArg(arg string) (int, string) {
 	return mode, filename
 }
 
-// coco3ColorToRGBA converts a 6-bit CoCo 3 palette code (0..63) to color.RGBA.
-func coco3ColorToRGBA(code byte) color.RGBA {
-	switch code {
-	case 0:
-		return color.RGBA{R: 0, G: 0, B: 0, A: 255} // Black
-	case 63:
-		return color.RGBA{R: 240, G: 240, B: 240, A: 255} // White
-	case 18:
-		return color.RGBA{R: 50, G: 200, B: 50, A: 255} // Green
-	case 36:
-		return color.RGBA{R: 220, G: 220, B: 50, A: 255} // Yellow
-	case 11:
-		return color.RGBA{R: 50, G: 80, B: 220, A: 255} // Blue
-	case 7:
-		return color.RGBA{R: 220, G: 50, B: 50, A: 255} // Red
-	case 31:
-		return color.RGBA{R: 50, G: 200, B: 200, A: 255} // Cyan
-	case 9:
-		return color.RGBA{R: 200, G: 50, B: 200, A: 255} // Magenta
-	case 38:
-		return color.RGBA{R: 240, G: 140, B: 40, A: 255} // Orange
-	case 54:
-		return color.RGBA{R: 220, G: 220, B: 50, A: 255} // RGB Yellow
-	case 27:
-		return color.RGBA{R: 50, G: 200, B: 200, A: 255} // RGB Cyan
-	case 45:
-		return color.RGBA{R: 200, G: 50, B: 200, A: 255} // RGB Magenta
-	default:
-		// CoCo 3 GIME 6-bit RGB layout: bit5=R1, bit4=G1, bit3=B1, bit2=R0, bit1=G0, bit0=B0
-		r := uint8((((code >> 4) & 2) | ((code >> 2) & 1)) * 85)
-		g := uint8((((code >> 3) & 2) | ((code >> 1) & 1)) * 85)
-		b := uint8((((code >> 2) & 2) | (code & 1)) * 85)
-		return color.RGBA{R: r, G: g, B: b, A: 255}
+// coco3BasicColdCmpPalette is the 16-byte Composite palette written to $FFB0..$FFBF by CoCo 3
+// Super Extended Color BASIC 2.1 (`coco3.rom` offset $4236) at cold boot before `PALETTE RGB`.
+var coco3BasicColdCmpPalette = [16]byte{18, 36, 11, 7, 63, 31, 9, 38, 0, 18, 0, 63, 0, 18, 0, 38}
+
+// coco3CompositeTable maps all 64 CoCo 3 GIME NTSC Composite codes (bits 5..4 = intensity 0..3,
+// bits 3..0 = hue 0 grayscale or 1..15 NTSC phase) to sRGB.
+var coco3CompositeTable = [64]color.RGBA{
+	// Intensity 0 ($00..$0F)
+	{0, 0, 0, 255}, {0, 92, 0, 255}, {36, 104, 0, 255}, {84, 88, 0, 255},
+	{120, 60, 0, 255}, {140, 28, 0, 255}, {144, 0, 28, 255}, {220, 50, 50, 255},
+	{104, 0, 116, 255}, {200, 50, 200, 255}, {24, 0, 148, 255}, {50, 80, 220, 255},
+	{0, 48, 128, 255}, {0, 80, 88, 255}, {0, 96, 36, 255}, {0, 96, 0, 255},
+	// Intensity 1 ($10..$1F)
+	{85, 85, 85, 255}, {24, 156, 0, 255}, {50, 200, 50, 255}, {148, 152, 0, 255},
+	{188, 120, 0, 255}, {212, 84, 16, 255}, {216, 52, 88, 255}, {200, 40, 148, 255},
+	{168, 44, 188, 255}, {124, 60, 212, 255}, {80, 84, 216, 255}, {36, 112, 200, 255},
+	{0, 136, 168, 255}, {0, 156, 120, 255}, {0, 164, 68, 255}, {50, 200, 200, 255},
+	// Intensity 2 ($20..$2F)
+	{170, 170, 170, 255}, {88, 216, 48, 255}, {140, 224, 28, 255}, {200, 212, 24, 255},
+	{220, 220, 50, 255}, {255, 148, 72, 255}, {240, 140, 40, 255}, {255, 108, 204, 255},
+	{228, 112, 244, 255}, {184, 128, 255, 255}, {140, 148, 255, 255}, {96, 176, 255, 255},
+	{60, 200, 228, 255}, {44, 216, 180, 255}, {48, 224, 128, 255}, {68, 224, 76, 255},
+	// Intensity 3 ($30..$3F)
+	{240, 240, 240, 255}, {168, 255, 136, 255}, {204, 255, 116, 255}, {244, 255, 112, 255},
+	{255, 236, 128, 255}, {255, 212, 160, 255}, {255, 188, 216, 255}, {255, 180, 255, 255},
+	{255, 184, 255, 255}, {236, 196, 255, 255}, {204, 212, 255, 255}, {172, 232, 255, 255},
+	{144, 248, 255, 255}, {132, 255, 240, 255}, {136, 255, 200, 255}, {240, 240, 240, 255},
+}
+
+// coco3RGBToRGBA converts a 6-bit CoCo 3 GIME RGB palette code (0..63) to color.RGBA.
+// Layout: bit5=R1, bit4=G1, bit3=B1, bit2=R0, bit1=G0, bit0=B0 (0..3 -> 0, 85, 170, 255; 63 -> 240 soft white).
+func coco3RGBToRGBA(code byte) color.RGBA {
+	code &= 0x3F
+	if code == 63 {
+		return color.RGBA{R: 240, G: 240, B: 240, A: 255}
 	}
+	r := uint8((((code >> 4) & 2) | ((code >> 2) & 1)) * 85)
+	g := uint8((((code >> 3) & 2) | ((code >> 1) & 1)) * 85)
+	b := uint8((((code >> 2) & 2) | (code & 1)) * 85)
+	return color.RGBA{R: r, G: g, B: b, A: 255}
+}
+
+// coco3CompositeToRGBA converts a 6-bit CoCo 3 GIME NTSC Composite code (0..63) to color.RGBA.
+func coco3CompositeToRGBA(code byte) color.RGBA {
+	return coco3CompositeTable[code&0x3F]
+}
+
+// coco3ColorToRGBA converts a single 6-bit CoCo 3 palette code using -cmp (Composite) or 6-bit RGB.
+func coco3ColorToRGBA(code byte) color.RGBA {
+	if COCO3_CMP != nil && *COCO3_CMP {
+		return coco3CompositeToRGBA(code)
+	}
+	return coco3RGBToRGBA(code)
+}
+
+// coco3DecodePalette decodes all 16 GIME palette registers ($FFB0..$FFBF).
+// Uses Composite decoding when -cmp is set or when the registers still hold CoCo 3 BASIC's
+// unmodified cold-boot `PALETTE CMP` ROM table; otherwise decodes pure 6-bit GIME RGB.
+func coco3DecodePalette(codes [16]byte) [16]color.RGBA {
+	useCmp := (COCO3_CMP != nil && *COCO3_CMP) || (codes == coco3BasicColdCmpPalette)
+	var out [16]color.RGBA
+	for i := 0; i < 16; i++ {
+		if useCmp {
+			out[i] = coco3CompositeToRGBA(codes[i])
+		} else {
+			out[i] = coco3RGBToRGBA(codes[i])
+		}
+	}
+	return out
 }
 
 // RunJustGetHscreen fetches the CoCo 3 HSCREEN framebuffer from Pico RAM via get-ram,
@@ -1311,9 +1346,12 @@ func RunJustGetHscreen(arg string) {
 		} else {
 			addr = int((uint(0x30) & blockMask) << 13)
 		}
+		var codes [16]byte
 		for i := 0; i < 16; i++ {
-			palette[i] = coco3ColorToRGBA(vsResp.Data[38+i] & 0x3F)
+			codes[i] = vsResp.Data[38+i] & 0x3F
 		}
+		decoded := coco3DecodePalette(codes)
+		palette = decoded[:]
 		haveLivePalette = true
 	}
 
@@ -1327,10 +1365,12 @@ func RunJustGetHscreen(arg string) {
 		// Fallback for firmware without get-video-state: fetch $FFB0-$FFBF from Pico RAM
 		palData, err := fetchRamRange(ch, 0xFFB0, 16)
 		if err == nil && len(palData) == 16 {
+			var codes [16]byte
 			for i := 0; i < 16; i++ {
-				code := palData[i] & 0x3F
-				palette[i] = coco3ColorToRGBA(code)
+				codes[i] = palData[i] & 0x3F
 			}
+			decoded := coco3DecodePalette(codes)
+			palette = decoded[:]
 		}
 	}
 

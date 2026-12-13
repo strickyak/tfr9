@@ -27,6 +27,9 @@ inline void IoInstallEnhancementDevice(const char* dev, uint16_t base, uint16_t 
     Orchestra90::Install(base);
   } else if (!strcmp(dev, "info")) {
     InfoPort::Install(base);
+  } else if (!strcmp(dev, "emudsk")) {
+    EmuDsk::Install(base);
+    EmuDsk::OpenVhdDrives();
   } else {
     IoClaim(base, last, dev);
     cobs_printf("[io-map: %s reserved at 0x%04x-0x%04x for %s/%s: no handler in this firmware yet]\n",

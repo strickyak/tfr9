@@ -10,7 +10,7 @@
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
 
-static const char* kEnh[] = {"becker", "audio", "rtc", "orchestra90", "info"};
+static const char* kEnh[] = {"becker", "audio", "rtc", "orchestra90", "info", "emudsk"};
 
 static void TestIoMapBasics() {
   IoMap m;
@@ -52,8 +52,9 @@ static void TestCoreAndHostNeverOverlap() {
   }
 }
 
-// Enhancements in map e1: skipping devices already built into a target (jamesbrown), the ONLY clash across all
-// targets is tfr911h/hatvan/gep9 (embiggen_mmu 0xff40-47) vs becker (0xff41-42).
+// Enhancements in map e1: skipping devices already built into a target, the ONLY clashes across all
+// targets are tfr911h/hatvan/gep9 (embiggen_mmu 0xff40-47) vs becker (0xff41-42) and
+// */hatvan/coco2 (fuse_dma 0xff80-8f) vs emudsk (0xff80-86).
 static void TestEnhancementsFitEverywhere() {
   int conflicts = 0;
   for (size_t i = 0; i < kNumTargets; i++) {
@@ -74,13 +75,14 @@ static void TestEnhancementsFitEverywhere() {
         conflicts++;
         bool is_gep = !strcmp(t.on_host, "tfr911h") && !strcmp(t.run_os, "hatvan") &&
                       !strcmp(t.for_hw, "gep9");
-        bool expected = is_gep && !strcmp(enh, "becker");
+        bool is_hv_c2 = !strcmp(t.run_os, "hatvan") && !strcmp(t.for_hw, "coco2");
+        bool expected = (is_gep && !strcmp(enh, "becker")) || (is_hv_c2 && !strcmp(enh, "emudsk"));
         CHECK(expected, "unexpected conflict: %s/%s/%s + %s at 0x%04x (owner %s)",
               t.on_host, t.run_os, t.for_hw, enh, r.addr, r.owner ? r.owner : "?");
       }
     }
   }
-  CHECK(conflicts == 1, "expected exactly 1 known conflict (gep9 + becker), saw %d", conflicts);
+  CHECK(conflicts == 4, "expected exactly 4 known conflicts (gep9 + becker, 3x hatvan/coco2 + emudsk), saw %d", conflicts);
 }
 
 // CoCo 2 vs CoCo 3 GIME/MMU rule: `on coco2 run nitros9l2 for coco3` simulates GIME/MMU/vectors (`gerbil_gime`),

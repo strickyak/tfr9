@@ -321,6 +321,19 @@ int main() {
     CHECK(!bad_sz.ok && Has(bad_sz, "invalid ram"), "bad ram=640k rejected: '%s'", bad_sz.msg);
     PortsCheck no_eq = ParseAndValidate("ON tfr911h RUN nitros9l2 FOR deep65280 WITH ram 512k");
     CHECK(!no_eq.ok && Has(no_eq, "expects '= <value>'"), "missing '=' on ram caught: '%s'", no_eq.msg);
+
+    // CoCo 3 EOU (`rsbasic for coco3 with e1 with emudsk with info with rtc with ram = 512k`):
+    PortSettings eou_tfr, eou_c2;
+    IoMap eou_m1, eou_m2;
+    CHECK(ParseLine("on tfr911h run rsbasic for coco3 with e1 with emudsk with info with rtc with ram = 512k", eou_tfr, "tfr911h").ok &&
+          PortsValidate(eou_tfr, eou_m1, true, "tfr911h").ok &&
+          eou_m1.OwnerOf(0xFF80) && !strcmp(eou_m1.OwnerOf(0xFF80), "emudsk") &&
+          eou_m1.OwnerOf(0xFF48) && !strcmp(eou_m1.OwnerOf(0xFF48), "floppy_fdc"),
+          "EOU rsbasic/coco3 + emudsk + floppy_fdc validates on tfr911h");
+    CHECK(ParseLine("on coco2 run rsbasic for coco3 with e1 with emudsk with info with rtc with ram = 512k", eou_c2, "coco2").ok &&
+          PortsValidate(eou_c2, eou_m2, true, "coco2").ok &&
+          eou_m2.OwnerOf(0xFF80) && !strcmp(eou_m2.OwnerOf(0xFF80), "emudsk"),
+          "EOU rsbasic/coco3 + emudsk validates on coco2");
   }
 
   // 10. Address parsing & table limits.
