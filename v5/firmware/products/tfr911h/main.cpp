@@ -329,6 +329,9 @@ bool prev_irq_needed;
 #ifndef P_FOGGYNET
 #define P_FOGGYNET 184
 #endif
+#ifndef T_JOYSTICK
+#define T_JOYSTICK 190
+#endif
 
 // Tcl I/O — TFR911 uses USB only (no CoCo2 screen)
 #include "tcl_io.h"
@@ -391,6 +394,7 @@ using FloppyImpl = DoFloppy<TfrFloppyTraits>;
 // ═══════════════════════════════════════════════════════════════════
 static bool g_term_acia_arrow_keys = false;
 inline void turbolab_on_sigint();
+inline void coco2_set_joystick(uint8_t rx, uint8_t ry, uint8_t lx, uint8_t ly, uint8_t buttons);
 
 void PollTermInput() {
   // Take non-RPC, non-PicoRPC, non-WallTime, non-FoggyNet packets from usb_packet_buf as terminal input
@@ -418,6 +422,13 @@ void PollTermInput() {
         break;
       case 183:  // T_SIGINT (host Ctrl-C interrupt for turbolab)
         turbolab_on_sigint();
+        break;
+      case T_JOYSTICK:
+        if (pkt->size() >= 6) {
+          coco2_set_joystick((byte)(*pkt)[1], (byte)(*pkt)[2],
+                             (byte)(*pkt)[3], (byte)(*pkt)[4],
+                             (byte)(*pkt)[5]);
+        }
         break;
       default:
         if (cmd >= 1 && cmd <= 127) {

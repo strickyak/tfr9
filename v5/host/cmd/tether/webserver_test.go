@@ -683,5 +683,80 @@ func TestCoco3PaletteRGBAndComposite(t *testing.T) {
 	}
 }
 
+func TestWebJoystickTrackerAndAxes(t *testing.T) {
+	// 1. Coordinate mapping for GIME native (640x400) and CoCo 2 VDG (512x384 at (64,8)):
+	if jx, jy, ok := CanvasToJoystickAxes(0, 0, true); jx != 0 || jy != 0 || !ok {
+		t.Errorf("GIME (0,0): got (%d,%d,%v), want (0,0,true)", jx, jy, ok)
+	}
+	if jx, jy, ok := CanvasToJoystickAxes(320, 192, true); jx != 32 || jy != 30 || !ok {
+		t.Errorf("GIME (320,192): got (%d,%d,%v), want (32,30,true)", jx, jy, ok)
+	}
+	if jx, jy, ok := CanvasToJoystickAxes(634, 398, true); jx != 63 || jy != 63 || !ok {
+		t.Errorf("GIME (634,398): got (%d,%d,%v), want (63,63,true)", jx, jy, ok)
+	}
+	if _, _, ok := CanvasToJoystickAxes(100, 440, true); ok {
+		t.Errorf("status strip y=440 should report inScreen=false")
+	}
+	if jx, jy, ok := CanvasToJoystickAxes(64, 8, false); jx != 0 || jy != 0 || !ok {
+		t.Errorf("VDG (64,8): got (%d,%d,%v), want (0,0,true)", jx, jy, ok)
+	}
+	if jx, jy, ok := CanvasToJoystickAxes(575, 391, false); jx != 63 || jy != 63 || !ok {
+		t.Errorf("VDG (575,391): got (%d,%d,%v), want (63,63,true)", jx, jy, ok)
+	}
+
+	// 2. Deduplication, status-strip ignore, Right-click Btn 2, and fast double-click pulse stretching:
+	var mu sync.Mutex
+	var pkts [][5]byte
+	tr := NewWebJoystickTracker(
+		12*time.Millisecond,
+		func() bool { return false },
+		func() bool { return true },
+		func(rx, ry, lx, ly, btns byte) {
+			mu.Lock()
+			pkts = append(pkts, [5]byte{rx, ry, lx, ly, btns})
+			mu.Unlock()
+		},
+	)
+
+	// Move within same 10px bucket -> emits exactly 1 packet:
+	tr.HandleMouseEvent(InputEvent{Type: "mousemove", X: 100, Y: 63})
+	tr.HandleMouseEvent(InputEvent{Type: "mousemove", X: 102, Y: 64})
+	// Passive hover in status bar y=450 -> ignored:
+	tr.HandleMouseEvent(InputEvent{Type: "mousemove", X: 500, Y: 450})
+
+	mu.Lock()
+	if len(pkts) != 1 || pkts[0] != [5]byte{10, 10, 32, 32, 0} {
+		t.Fatalf("after deduplicated move + status hover: got %v, want [[10 10 32 32 0]]", pkts)
+	}
+	pkts = nil
+	mu.Unlock()
+
+	// Fast double-click (< 2 ms total) must stretch into DOWN -> UP -> DOWN -> UP!
+	tr.HandleMouseEvent(InputEvent{Type: "mousedown", X: 40, Y: 80, Button: 0, Buttons: 1, HasButtons: true})
+	tr.HandleMouseEvent(InputEvent{Type: "mouseup", X: 40, Y: 80, Button: 0, Buttons: 0, HasButtons: true})
+	tr.HandleMouseEvent(InputEvent{Type: "mousedown", X: 40, Y: 80, Button: 0, Buttons: 1, HasButtons: true})
+	tr.HandleMouseEvent(InputEvent{Type: "mouseup", X: 40, Y: 80, Button: 0, Buttons: 0, HasButtons: true})
+
+	time.Sleep(70 * time.Millisecond)
+
+	mu.Lock()
+	defer mu.Unlock()
+	var btnSeq []byte
+	for _, p := range pkts {
+		if len(btnSeq) == 0 || btnSeq[len(btnSeq)-1] != p[4] {
+			btnSeq = append(btnSeq, p[4])
+		}
+	}
+	wantSeq := []byte{CoCoJoyRightBtn1, 0, CoCoJoyRightBtn1, 0}
+	if len(btnSeq) != len(wantSeq) {
+		t.Fatalf("double-click button sequence = %v, want %v (pkts=%v)", btnSeq, wantSeq, pkts)
+	}
+	for i := range wantSeq {
+		if btnSeq[i] != wantSeq[i] {
+			t.Errorf("btnSeq[%d] = 0x%02x, want 0x%02x", i, btnSeq[i], wantSeq[i])
+		}
+	}
+}
+
 
 

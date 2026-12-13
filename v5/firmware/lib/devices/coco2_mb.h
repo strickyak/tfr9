@@ -106,8 +106,20 @@ inline volatile bool coco2_active = false;           // True when `rsbasic / coc
 // when keyboard_injector is active.
 inline volatile uint8_t coco2_kb_live_probe[256];
 
-// Joystick axis target (0..63, default 32 -> GETJOY converges to centered 31).
-inline volatile uint8_t coco2_joy_target = 32;
+// 4 joystick analog axes (0..63, default 32 -> GETJOY/JoyDrv centered) indexed by
+// `((PIA0_CRB.CB2 << 1) | PIA0_CRA.CA2)`: 0 = Right X, 1 = Right Y, 2 = Left X, 3 = Left Y.
+// Plus 4 active-high button flags pulling PA0..PA3 low:
+//   bit 0 = Right Btn 1, bit 1 = Left Btn 1, bit 2 = Right Btn 2, bit 3 = Left Btn 2.
+inline volatile uint8_t coco2_joy_axes[4] = {32, 32, 32, 32};
+inline volatile uint8_t coco2_joy_buttons = 0;
+
+inline void coco2_set_joystick(uint8_t rx, uint8_t ry, uint8_t lx, uint8_t ly, uint8_t buttons) {
+  coco2_joy_axes[0] = (rx > 63u) ? 63u : rx;
+  coco2_joy_axes[1] = (ry > 63u) ? 63u : ry;
+  coco2_joy_axes[2] = (lx > 63u) ? 63u : lx;
+  coco2_joy_axes[3] = (ly > 63u) ? 63u : ly;
+  coco2_joy_buttons = (uint8_t)(buttons & 0x0Fu);
+}
 
 inline void coco2_kb_clear_live() {
   for (int i = 0; i < 256; i++) {
@@ -139,7 +151,8 @@ inline void coco2_mb_reset() {
   coco2_sam_bits = 0;
   coco2_sam_ty = false;
   coco2_sam_p1_offset = 0;
-  coco2_joy_target = 32;
+  for (int i = 0; i < 4; i++) coco2_joy_axes[i] = 32;
+  coco2_joy_buttons = 0;
   coco2_kb_clear_live();
 }
 
@@ -199,9 +212,13 @@ static unsigned char IN_RAM coco2_pia0_reader(unsigned int addr) {
     sense &= keyboard_injector::probe_table[keyboard_injector::active_table_idx][col_probe];
   }
 #endif
-  // Bit 7 of $FF00 is the DAC/joystick comparator output (high while 6-bit DAC < target).
+  // Joystick fire buttons pull PA0..PA3 low directly (bit0=R1, bit1=L1, bit2=R2, bit3=L2).
+  sense &= (uint8_t)~(coco2_joy_buttons & 0x0Fu);
+  // Bit 7 of $FF00 is the DAC/joystick comparator output (high while 6-bit DAC < selected axis target).
+  // PIA0 CB2 ($FF03 bit 3): 0 = Right port, 1 = Left port; PIA0 CA2 ($FF01 bit 3): 0 = X axis, 1 = Y axis.
+  const uint8_t mux = (uint8_t)((((coco2_pia0.crb >> 3) & 1u) << 1) | ((coco2_pia0.cra >> 3) & 1u));
   const uint8_t dac6 = (uint8_t)(coco2_pia1.EffectiveOutA(0x01u) >> 2);
-  const uint8_t comp = (dac6 < coco2_joy_target) ? 0x80u : 0x00u;
+  const uint8_t comp = (dac6 < coco2_joy_axes[mux]) ? 0x80u : 0x00u;
   return coco2_pia0.Read((uint8_t)(addr & 3u), (uint8_t)((sense & 0x7Fu) | comp), 0xFFu);
 }
 

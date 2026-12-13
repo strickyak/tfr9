@@ -33,13 +33,16 @@ const (
 // --- Input Structure (JSON) ---
 // This matches the JSON sent by your index.html
 type InputEvent struct {
-	Type  string `json:"type"`
-	Key   string `json:"key,omitempty"`
-	X     int    `json:"x,omitempty"`
-	Y     int    `json:"y,omitempty"`
-	Ctrl  bool   `json:"ctrl,omitempty"`
-	Shift bool   `json:"shift,omitempty"`
-	Alt   bool   `json:"alt,omitempty"`
+	Type       string `json:"type"`
+	Key        string `json:"key,omitempty"`
+	X          int    `json:"x,omitempty"`
+	Y          int    `json:"y,omitempty"`
+	Button     int    `json:"button,omitempty"`
+	Buttons    int    `json:"buttons,omitempty"`
+	HasButtons bool   `json:"has_buttons,omitempty"`
+	Ctrl       bool   `json:"ctrl,omitempty"`
+	Shift      bool   `json:"shift,omitempty"`
+	Alt        bool   `json:"alt,omitempty"`
 }
 
 var upgrader = websocket.Upgrader{
@@ -61,6 +64,7 @@ type WebConsoleConfig struct {
 	Move         func(x, y int)
 	Down         func(x, y int)
 	Up           func(x, y int)
+	Mouse        func(ev InputEvent)
 }
 
 type SessionInfo struct {
@@ -631,16 +635,25 @@ func handleWebSocket(wcc *WebConsoleConfig) func(w http.ResponseWriter, r *http.
 					wcc.Key(flags, input.Key)
 
 				} else if input.Type == "mousemove" {
-					// fmt.Printf("MOVE: (%d, %d)\n", input.X, input.Y)
-					wcc.Move(input.X, input.Y)
+					if wcc.Mouse != nil {
+						wcc.Mouse(input)
+					} else if wcc.Move != nil {
+						wcc.Move(input.X, input.Y)
+					}
 
 				} else if input.Type == "mousedown" {
-					// fmt.Printf("DOWN: (%d, %d)\n", input.X, input.Y)
-					wcc.Down(input.X, input.Y)
+					if wcc.Mouse != nil {
+						wcc.Mouse(input)
+					} else if wcc.Down != nil {
+						wcc.Down(input.X, input.Y)
+					}
 
 				} else if input.Type == "mouseup" {
-					// fmt.Printf("UP: (%d, %d)\n", input.X, input.Y)
-					wcc.Up(input.X, input.Y)
+					if wcc.Mouse != nil {
+						wcc.Mouse(input)
+					} else if wcc.Up != nil {
+						wcc.Up(input.X, input.Y)
+					}
 				}
 			}
 		}()
@@ -1041,38 +1054,43 @@ const CONTENT = `
             }
         });
 
-        // 2. Mouse Movement
-        canvas.addEventListener('mousemove', (e) => {
+        // 2. Mouse Movement & Buttons (CoCo Joystick + Button 1 / Button 2)
+        function canvasCoords(e) {
+            const rect = canvas.getBoundingClientRect();
+            const sx = rect.width > 0 ? (canvas.width / rect.width) : 1;
+            const sy = rect.height > 0 ? (canvas.height / rect.height) : 1;
+            return {
+                x: Math.floor((e.clientX - rect.left) * sx),
+                y: Math.floor((e.clientY - rect.top) * sy)
+            };
+        }
+        function sendMouse(type, e) {
             if (socket && socket.readyState === WebSocket.OPEN) {
-                const rect = canvas.getBoundingClientRect();
+                const pt = canvasCoords(e);
                 socket.send(JSON.stringify({
-                    type: "mousemove",
-                    x: Math.floor(e.clientX - rect.left),
-                    y: Math.floor(e.clientY - rect.top)
+                    type: type,
+                    x: pt.x,
+                    y: pt.y,
+                    button: e.button || 0,
+                    buttons: (typeof e.buttons === "number") ? e.buttons : 0,
+                    has_buttons: (typeof e.buttons === "number")
                 }));
             }
+        }
+        canvas.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
         });
-
-        // 3. Mouse Clicks
+        canvas.addEventListener('mousemove', (e) => {
+            sendMouse("mousemove", e);
+        });
         canvas.addEventListener('mousedown', (e) => {
-             if (socket && socket.readyState === WebSocket.OPEN) {
-                socket.send(JSON.stringify({
-                    type: "mousedown",
-                    key: "mouse_left",
-                    x: e.offsetX, // Simpler way to get coordinates relative to element
-                    y: e.offsetY
-                }));
+            if (e.button === 0 || e.button === 2) {
+                e.preventDefault();
             }
+            sendMouse("mousedown", e);
         });
-        canvas.addEventListener('mouseup', (e) => {
-             if (socket && socket.readyState === WebSocket.OPEN) {
-                socket.send(JSON.stringify({
-                    type: "mouseup",
-                    key: "mouse_left",
-                    x: e.offsetX, // Simpler way to get coordinates relative to element
-                    y: e.offsetY
-                }));
-            }
+        window.addEventListener('mouseup', (e) => {
+            sendMouse("mouseup", e);
         });
 
     </script>

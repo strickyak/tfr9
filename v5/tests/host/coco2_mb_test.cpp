@@ -148,9 +148,67 @@ static void TestPiaMirrorIrqKeyboardAnd64kSense() {
   CHECK(vbase == 0x0E00 && vbytes == 6144, "PMODE 4 geometry ($0E00, 6144B), got $%04x/%u", vbase, vbytes);
 }
 
+// Simulate NitrOS-9 JoyDrv's 6-bit DAC binary search ($FF20 bits 7..2 -> $FF00 bit 7 comparator).
+static uint8_t RunJoyDrvBinarySearch(bool left_port, bool y_axis) {
+  coco2_pia0_writer(0xFF01, y_axis ? 0x3Cu : 0x34u);     // CA2: 0 = X, 1 = Y
+  coco2_pia0_writer(0xFF03, left_port ? 0x3Cu : 0x34u);  // CB2: 0 = Right, 1 = Left
+  uint8_t a = 0x7Fu;
+  uint8_t b = 0x40u;
+  while (true) {
+    coco2_pia1_writer(0xFF20, a);
+    bool comp_high = (coco2_pia0_reader(0xFF00) & 0x80u) != 0;
+    a = comp_high ? (uint8_t)(a + b) : (uint8_t)(a - b);
+    b >>= 1;
+    if (b <= 1u) break;
+  }
+  return (uint8_t)((a >> 2) & 0x3Fu);
+}
+
+static void TestJoystickMuxComparatorAndButtons() {
+  coco2_mb_reset();
+  coco2_pia0_writer(0xFF01, 0x00);
+  coco2_pia0_writer(0xFF03, 0x00);
+  coco2_pia0_writer(0xFF00, 0x00);  // DDRA = inputs
+  coco2_pia0_writer(0xFF02, 0xFF);  // DDRB = outputs
+  coco2_pia0_writer(0xFF01, 0x34);
+  coco2_pia0_writer(0xFF03, 0x34);
+  coco2_pia0_writer(0xFF02, 0xFF);  // All keyboard columns idle high
+
+  coco2_pia1_writer(0xFF21, 0x00);
+  coco2_pia1_writer(0xFF20, 0xFE);  // PA7..PA2 DAC outputs
+  coco2_pia1_writer(0xFF21, 0x34);
+
+  // Default centered (32) across all 4 axes, no buttons pressed:
+  CHECK(RunJoyDrvBinarySearch(false, false) == 32, "default Right X = 32");
+  CHECK(RunJoyDrvBinarySearch(false, true)  == 32, "default Right Y = 32");
+  CHECK(RunJoyDrvBinarySearch(true,  false) == 32, "default Left X = 32");
+  CHECK(RunJoyDrvBinarySearch(true,  true)  == 32, "default Left Y = 32");
+  CHECK((coco2_pia0_reader(0xFF00) & 0x0Fu) == 0x0Fu, "all 4 buttons released (0x0F)");
+
+  // Distinct coordinates on all 4 axes + overflow clamping + Right Btn 1 (0x01) & Right Btn 2 (0x04):
+  coco2_set_joystick(/*rx=*/5, /*ry=*/60, /*lx=*/19, /*ly=*/99, /*buttons=*/0x05);
+  CHECK(RunJoyDrvBinarySearch(false, false) == 5,  "Right X = 5");
+  CHECK(RunJoyDrvBinarySearch(false, true)  == 60, "Right Y = 60");
+  CHECK(RunJoyDrvBinarySearch(true,  false) == 19, "Left X = 19");
+  CHECK(RunJoyDrvBinarySearch(true,  true)  == 63, "Left Y clamped to 63");
+
+  // JoyDrv button read (`LDB #$FF; STB $FF02; LDB $FF00; COMB; ANDB #$0F`):
+  coco2_pia0_writer(0xFF02, 0xFF);
+  uint8_t active_btns = (uint8_t)((~coco2_pia0_reader(0xFF00)) & 0x0Fu);
+  CHECK(active_btns == 0x05u, "Right Btn 1 + Right Btn 2 active (0x05), got 0x%02x", active_btns);
+
+  // Left port buttons (0x02 | 0x08 = 0x0A):
+  coco2_set_joystick(0, 63, 63, 0, 0x0Au);
+  CHECK(RunJoyDrvBinarySearch(false, false) == 0,  "Right X = 0");
+  CHECK(RunJoyDrvBinarySearch(false, true)  == 63, "Right Y = 63");
+  active_btns = (uint8_t)((~coco2_pia0_reader(0xFF00)) & 0x0Fu);
+  CHECK(active_btns == 0x0Au, "Left Btn 1 + Left Btn 2 active (0x0A), got 0x%02x", active_btns);
+}
+
 int main() {
   TestSamMemoryAndVectors();
   TestPiaMirrorIrqKeyboardAnd64kSense();
+  TestJoystickMuxComparatorAndButtons();
   if (failures) {
     printf("coco2_mb_test: %d FAILURES\n", failures);
     return 1;

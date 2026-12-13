@@ -179,6 +179,10 @@ static void tcl_repl_task(Coro& self) {
       });
       if (pkt) {
         byte ch = (byte)(*pkt)[0];
+        if (ch == T_JOYSTICK || ch == T_HELLO) {
+          delete pkt;
+          continue;
+        }
         if (ch == C_PUTCHAR && pkt->size() >= 2) ch = (byte)(*pkt)[1];
         delete pkt;
         if (ch == 13 || ch == 10) {  // End of line

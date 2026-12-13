@@ -167,6 +167,9 @@ CobsDecoder<1024, 64> cobs_decoder(usb_raw_buf, usb_packet_buf);
 #ifndef P_FOGGYNET
 #define P_FOGGYNET 184
 #endif
+#ifndef T_JOYSTICK
+#define T_JOYSTICK 190
+#endif
 
 #include "bug.h"
 #include "console.h"
@@ -441,6 +444,10 @@ static inline void PollRuntimeUsbInput() {
     });
     if (!pkt) break;
     byte cmd = (byte)(*pkt)[0];
+    if (cmd == T_JOYSTICK) {
+      delete pkt;
+      continue;
+    }
     if (cmd == T_HELLO) {
       // Discard tether's 3-byte startup handshake {T_HELLO=178, 129, 0} so 129/0
       // are never misread as keystrokes on /Term or the CoCo keyboard injector,

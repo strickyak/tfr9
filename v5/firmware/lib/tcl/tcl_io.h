@@ -28,6 +28,9 @@
 #ifndef P_TETHER_DRUM
 #define P_TETHER_DRUM 185
 #endif
+#ifndef T_JOYSTICK
+#define T_JOYSTICK 190
+#endif
 
 namespace tcl_io {
 
@@ -83,7 +86,7 @@ inline unsigned char poll_key(console::inkey_state* iks) {
       if (!pkt) break;
       unsigned char uch = (unsigned char)(*pkt)[0];
       delete pkt;
-      if (uch == T_HELLO) continue;  // discard tether's {178, 129, 0} handshake packet
+      if (uch == T_HELLO || uch == T_JOYSTICK) continue;  // discard handshake / runtime joystick packets
       return uch;
     }
   }

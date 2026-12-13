@@ -85,6 +85,7 @@ var PASS_CTRL_C = flag.Bool("pass_ctrl_c", false, "send ^C (and ^\\, ^Z) to the 
 var BOOT = flag.String("boot", "", "Tcl command to run at the TCL> prompt, e.g. l2 (ignored if the 6309 is already running)")
 var COCO3 = flag.Bool("coco3", false, "Start with CoCo 3 128K RAM enabled")
 var COCO3_CMP = flag.Bool("cmp", false, "Decode CoCo 3 GIME 6-bit palette as NTSC Composite instead of RGB")
+var JOY_LEFT = flag.Bool("joy-left", false, "Route web mouse/buttons to CoCo Left joystick port instead of Right")
 var COBS_CHECKSUMS = flag.Bool("cobs_checksums", true, "Enable COBS packet checksums")
 var FOGGYNET = flag.Bool("foggynet", false, "Enable foggynet simulated FujiNet server over COBS tunnel")
 var FOGGYNET_DIR = flag.String("foggynet-dir", "", "State directory for foggynet (default: <pc>/foggynet)")
@@ -157,6 +158,7 @@ const (
 	T_WALLTIME  = 182 // Payload: local time as 4-byte big-endian Unix seconds.
 	P_FOGGYNET  = 184 // Bidirectional Becker serial tunnel for foggynet.
 	// P_TETHER_DRUM = 185 is defined in tether_drum.go.
+	T_JOYSTICK = 190 // Payload: [rx, ry, lx, ly, buttons] (0..63 axes, PA0..PA3 button mask).
 )
 
 // SessionPhase tracks the operational phase of the system:
@@ -252,6 +254,7 @@ var CommandStrings = map[byte]string{
 	C_CORE_DUMP:      "C_CORE_DUMP",
 	P_FOGGYNET:       "P_FOGGYNET",
 	P_TETHER_DRUM:    "P_TETHER_DRUM",
+	T_JOYSTICK:       "T_JOYSTICK",
 }
 
 var Swi2Num byte
@@ -794,6 +797,12 @@ func main() {
 	}
 
 	if *BIND != "" && (explicitBind || (*JUST_INJECT == "" && *JUST_TYPE == "")) {
+		joyTracker := NewWebJoystickTracker(
+			DefaultJoyMinButtonHold,
+			func() bool { return JOY_LEFT != nil && *JOY_LEFT },
+			func() bool { return IsGimeGraphics() || IsGimeText() },
+			SendJoystickPacketToPico,
+		)
 		ready := make(chan struct{})
 		go WebServer(&WebConsoleConfig{
 			Bind:         *BIND,
@@ -806,9 +815,7 @@ func main() {
 					inkey <- ch
 				}
 			},
-			Move: func(x, y int) {},
-			Down: func(x, y int) {},
-			Up:   func(x, y int) {},
+			Mouse: joyTracker.HandleMouseEvent,
 		})
 		select {
 		case <-ready:
