@@ -1,0 +1,6 @@
+name = flat65280-nitros9-l1
+version = v5
+description = NitrOS-9 Level 1 (flat65280) for TFR/911H and Centipede 32z
+boards = tfr911h, centipede32z
+os9_level = 1
+rw = flat0.dsk

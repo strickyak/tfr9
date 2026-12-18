@@ -1,0 +1,6 @@
+name = deep65280-nitros9-l2
+version = v5
+description = NitrOS-9 Level 2 (deep65280) for TFR/911H and Centipede 32z
+boards = tfr911h, centipede32z
+os9_level = 2
+rw = deep0.dsk

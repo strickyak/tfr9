@@ -1,0 +1,5 @@
+name = coco2-nitros9-l1
+version = v5
+description = NitrOS-9 Level 1 via Disk BASIC 1.1 floppy boot (auto-types DOS)
+boards = tfr911h, centipede32z
+rw = l1_coco.dsk

@@ -1,0 +1,8 @@
+name = foggy-jamesbrown
+version = v5
+description = NitrOS-9 Level 2 + FoggyNet (USB simulated FujiNet) + Basic09
+boards = tfr911h, centipede32z
+pass_ctrl_c = true
+os9_level = 2
+foggynet = true
+rw = tfr911-jamesbrown.dsk, centipede32z-jamesbrown.dsk

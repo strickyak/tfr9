@@ -1,0 +1,6 @@
+name = coco3-nitros9-l2
+version = v5
+description = NitrOS-9 Level 2 (CoCo 3) via Super Extended BASIC 2.1 floppy boot (auto-types DOS)
+boards = tfr911h, centipede32z
+coco3_display = true
+rw = l2_coco3.dsk

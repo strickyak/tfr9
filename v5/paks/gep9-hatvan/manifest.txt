@@ -1,0 +1,6 @@
+name = gep9-hatvan
+version = v5
+description = Hatvan OS on TFR/911H (gep9 engine)
+boards = tfr911h
+pass_ctrl_c = true
+rw = hatvan0.dsk

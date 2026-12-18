@@ -1,0 +1,7 @@
+name = jamesbrown
+version = v5
+description = NitrOS-9 Level 2 + FujiNet + Basic09 (JamesBrown)
+boards = tfr911h, centipede32z
+pass_ctrl_c = true
+os9_level = 2
+rw = tfr911-jamesbrown.dsk, centipede32z-jamesbrown.dsk

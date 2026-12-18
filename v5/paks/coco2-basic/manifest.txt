@@ -1,0 +1,5 @@
+name = coco2-basic
+version = v5
+description = Color BASIC / Extended BASIC / Disk BASIC 1.1 (CoCo 2)
+boards = tfr911h, centipede32z
+rw = coco2_basic.dsk

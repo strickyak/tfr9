@@ -1,0 +1,6 @@
+name = coco3-basic
+version = v5
+description = CoCo 3 Super Extended Color BASIC 2.1 (TFR/911H & Centipede 32z)
+boards = tfr911h, centipede32z
+coco3_display = true
+rw = coco3_basic.dsk

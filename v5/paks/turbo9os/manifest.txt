@@ -1,0 +1,4 @@
+name = turbo9os
+version = v5
+description = Turbo9OS on TFR/911H (built-in ROM)
+boards = tfr911h

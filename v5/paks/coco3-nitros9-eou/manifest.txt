@@ -1,0 +1,6 @@
+name = coco3-nitros9-eou
+version = v5
+description = NitrOS-9 Level 2 Ease of Use (EOU 1.0.1, M6809) for CoCo 3 (auto-types DOS)
+boards = tfr911h, centipede32z
+coco3_display = true
+rw = 68EMU.dsk, 68SDC.VHD

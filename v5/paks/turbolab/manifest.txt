@@ -1,0 +1,4 @@
+name = turbolab
+version = v5
+description = TurboLab interactive 6309 workbench (pass WITH clauses in argv)
+boards = tfr911h
