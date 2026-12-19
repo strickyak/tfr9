@@ -18,7 +18,7 @@ byte IN_RAM deep65280_read_task(uint) {
 
 void IN_RAM deep65280_write_task(uint, byte d) {
   deep65280_active_task = d & 1;
-  update_task_mmu();
+  fast_switch_task_mmu();
 }
 
 byte IN_RAM deep65280_read_mmu(uint addr) {
@@ -34,10 +34,11 @@ void IN_RAM deep65280_write_mmu(uint addr, byte d) {
   uint slot = reg & 7;
   deep65280_mmu[task][slot] = d;
 #if USE_TETHER_DRUM
-  uint8_t raw_blk = (task == deep65280_active_task && !g_gime_mmu_enabled) ? (uint8_t)(0x38 + slot) : d;
-  uint8_t blk = (uint8_t)(raw_blk & g_deep_mmu_mask);
+  uint8_t blk = (uint8_t)(d & g_deep_mmu_mask);
+  mmu_task_blk[task][slot] = blk;
   int f = drum_touch_or_alloc_sram(blk);
   if (unlikely(f < 0)) {
+    mmu_task_base[task][slot] = kMmuUnmappedBase;
     if (task == deep65280_active_task && g_gime_mmu_enabled) {
       active_mmu_blk[slot] = blk;
       task_mmu_base[slot] = 0;
@@ -45,16 +46,20 @@ void IN_RAM deep65280_write_mmu(uint addr, byte d) {
     drum_request_halt_sync();
     return;
   }
-  if (task == deep65280_active_task) {
+  uint32_t base = (uint32_t)f << 13;
+  mmu_task_base[task][slot] = base;
+  if (task == deep65280_active_task && g_gime_mmu_enabled) {
     active_mmu_blk[slot] = blk;
-    task_mmu_base[slot] = (uint32_t)f << 13;
+    task_mmu_base[slot] = base;
   }
 #else
-  if (task == deep65280_active_task) {
-    uint8_t raw_blk = g_gime_mmu_enabled ? d : (uint8_t)(0x38 + slot);
-    uint8_t blk = (uint8_t)(raw_blk & g_deep_mmu_mask & 0x1Fu);
+  uint8_t blk = (uint8_t)(d & g_deep_mmu_mask & 0x1Fu);
+  uint32_t base = (uint32_t)blk << 13;
+  mmu_task_blk[task][slot] = blk;
+  mmu_task_base[task][slot] = base;
+  if (task == deep65280_active_task && g_gime_mmu_enabled) {
     active_mmu_blk[slot] = blk;
-    task_mmu_base[slot] = (uint32_t)blk << 13;
+    task_mmu_base[slot] = base;
   }
 #endif
 }

@@ -140,8 +140,7 @@ static void setup_coco2_basic() {
 //   - 32 KB SRAM-cached CoCo 3 ROM in dedicated sram_coco3_rom[]
 //   -  8 KB SRAM-cached Disk 1.1 ROM in dedicated sram_disk11_rom[]
 // ═══════════════════════════════════════════════════════════════════
-static byte sram_coco3_rom[32 * 1024];
-static byte sram_disk11_rom[8 * 1024];
+// sram_coco3_rom[32 KB] and sram_disk11_rom[8 KB] live in g_engine_sram_overlay (gep9_mmu.h).
 inline volatile bool coco3_basic_active = false;
 
 static byte IN_RAM coco3_tfr_vector_reader(uint addr) {

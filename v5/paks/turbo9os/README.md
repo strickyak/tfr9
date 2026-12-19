@@ -11,5 +11,5 @@ Runs **Turbo9OS** (built-in ROM image with Basic09) on the **TFR/911H** using th
 ## Notes
 
 - **Boards:** TFR/911H only (uses the firmware's built-in Turbo9OS ROM; no external disk image needed).
-- **Try in guest:** `mdir`, `basic09`, `free`.
+- **Try in guest:** `mdir`, `basic09`, `mfree`.
 - **Quit tether:** Press `^C` (`Ctrl-C`).

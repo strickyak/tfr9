@@ -353,6 +353,21 @@ struct Gep9MMU {
   }
 };
 
-inline Gep9MMU gep9_mmu;
+// Mutually exclusive SRAM scratch pool:
+//   - `gep9` engine uses `mmu` (54 KB), initialized by `gep9_mmu.Init()`.
+//   - `rsbasic` (`coco2`/`coco3`) engines use `roms` (32 KB CoCo 3 ROM + 8 KB Disk 1.1 ROM),
+//     populated from flash at setup time.
+// Sharing one BSS union saves 40 KB of RP2350B SRAM on both TFR/911H and Centipede 32z.
+union EngineSramOverlay {
+  Gep9MMU mmu;
+  struct {
+    byte coco3_rom[32 * 1024];
+    byte disk11_rom[8 * 1024];
+  } roms;
+};
+inline EngineSramOverlay g_engine_sram_overlay;
+inline Gep9MMU& gep9_mmu = g_engine_sram_overlay.mmu;
+inline byte (&sram_coco3_rom)[32 * 1024] = g_engine_sram_overlay.roms.coco3_rom;
+inline byte (&sram_disk11_rom)[8 * 1024] = g_engine_sram_overlay.roms.disk11_rom;
 
 #endif  // V4_GEP9_MMU_H_

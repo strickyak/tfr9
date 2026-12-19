@@ -5,10 +5,12 @@
 #   tfr9-release/
 #     README.md, jamesbrown-fujinet-guide.md, jamesbrown-manual.pdf, io-map.md
 #     tether.sh          (self-contained POSIX launcher; no scripts/ dir needed)
+#     systest-paks.sh    (self-contained live .pak test runner using bin/paks_test.py)
 #     *.pak              (stored-ZIP software packs; unzip any .pak for raw images)
 #     bin/
 #       tfr911h.uf2
 #       centipede32z.uf2
+#       paks_test.py
 #       tether.<plat>.exe (8 cross-platform static binaries)
 set -eu
 
@@ -47,6 +49,8 @@ need_file() {
   fi
 }
 
+need_file "$V5/systest-paks.sh" "release systest-paks launcher"
+need_file "$V5/tests/systests/paks_test.py" "release systest-paks runner"
 need_file "$V5/doc/release-README.md" "release README"
 need_file "$V5/doc/jamesbrown-fujinet-guide.md" "jamesbrown FujiNet guide"
 need_file "$V5/doc/jamesbrown-manual.pdf" "jamesbrown manual PDF"
@@ -88,9 +92,12 @@ cp "$V5/doc/jamesbrown-manual.pdf" "$REL/jamesbrown-manual.pdf"
 cp "$V5_BUILD/generated/io-map.md" "$REL/io-map.md"
 chmod 0644 "$REL/README.md" "$REL/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-manual.pdf" "$REL/io-map.md"
 
-# Self-contained top-level launcher (no scripts/ directory needed)
+# Self-contained top-level launchers (no scripts/ directory needed)
 cp "$V5/tether.sh" "$REL/tether.sh"
-chmod 0755 "$REL/tether.sh"
+cp "$V5/systest-paks.sh" "$REL/systest-paks.sh"
+chmod 0755 "$REL/tether.sh" "$REL/systest-paks.sh"
+cp "$V5/tests/systests/paks_test.py" "$REL/bin/paks_test.py"
+chmod 0755 "$REL/bin/paks_test.py"
 
 # Software packs (*.pak) in the release root so `./tether.sh coco3-basic.pak` works directly
 for pf in "$PAKS_DIR"/*.pak; do

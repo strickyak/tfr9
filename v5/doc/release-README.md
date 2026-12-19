@@ -29,6 +29,7 @@ tfr9-release-<date>/
 ├── jamesbrown-manual.pdf         # JamesBrown NitrOS-9 Level 2 user manual
 ├── io-map.md                     # Hardware $FFxx I/O address map reference
 ├── tether.sh                     # Self-contained POSIX launcher for bin/tether.<os>-<arch>.exe
+├── systest-paks.sh               # Self-contained live hardware .pak verification suite (stdlib Python 3)
 ├── *.pak                         # Immutable stored-ZIP software packs (unzip any .pak for raw images):
 │   ├── coco2-basic.pak           #   CoCo 2 64 KB Disk Extended Color BASIC 1.1 (TFR/911H & Centipede 32z)
 │   ├── coco3-basic.pak           #   CoCo 3 512 KB Super Extended Color BASIC 2.1 (TFR/911H & Centipede 32z)
@@ -45,6 +46,7 @@ tfr9-release-<date>/
 ├── bin/                          # Firmware UF2s + static tether binaries:
 │   ├── tfr911h.uf2               #   TFR/911H RP2350B firmware image
 │   ├── centipede32z.uf2          #   Centipede 32z RP2350B firmware image
+│   ├── paks_test.py              #   Stdlib-only Python 3 .pak test runner (invoked by systest-paks.sh)
 │   ├── tether.linux-amd64.exe    #   Linux x86_64
 │   ├── tether.linux-386.exe      #   Linux 32-bit x86 (full release)
 │   ├── tether.linux-arm-7.exe    #   Linux 32-bit ARMv7 / Raspberry Pi OS 32-bit (full release)
@@ -250,7 +252,8 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
   * List all attached labeled boards: `./tether.sh -just-scan`
   * Select a specific board: `./tether.sh --id=t1 jamesbrown.pak` (or `-wire=name=Desk911` or `-wire=/dev/ttyACM0`).
   * When running multiple `tether` sessions at once, the web server automatically steps across `:8080..:8099`; pass `--session=Bilbo` and run `./tether.sh -just-list-sessions` to list active sessions (`<port> <session> <b> <v> <id> <name>`).
-* **Hardware & FujiNet diagnostics:**
+* **Hardware, FujiNet & automated `.pak` verification:**
   * Run `./tether.sh -just-diagnose-rp2350b` to test all 48 RP2350B GPIOs, clocks, and bus lines.
   * Run `./tether.sh -just-diagnose-fujinet` to check FujiNet hat wiring, 921,600-baud UART link health, and WiFi status.
+  * Run `sh systest-paks.sh` (requires Python 3, standard library only) to validate every `.pak` archive and boot-test each compatible `.pak` across all attached boards (including `fnstatus` on `jamesbrown.pak` if a FujiNet hat is detected). Filter with e.g. `PAKS="coco3-basic jamesbrown" IDS=yksi sh systest-paks.sh`.
 * **Terminal reset:** If `tether` is ever killed abruptly and leaves your Unix terminal without echo, type `Ctrl-J` `reset` `Ctrl-J`.

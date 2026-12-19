@@ -21,8 +21,8 @@
 // Dedicated SRAM ROM staging arrays outside `ram[256 * 1024]` so all 32 x 8 KB frames of `ram[]`
 // remain available as pure 256 KB guest RAM in CoCo 3 / NitrOS-9 Level 2 modes while Core 1 reads
 // Disk 1.1 ROM and CoCo 3 ROM from zero-wait-state SRAM.
-static byte sram_coco3_rom[32 * 1024];
-static byte sram_disk11_rom[8 * 1024];
+// sram_coco3_rom[32 KB] and sram_disk11_rom[8 KB] live in g_engine_sram_overlay (gep9_mmu.h),
+// mutually exclusive with gep9_mmu so both boards save 40 KB of SRAM for heap.
 
 // Shared foreground state configured on core 0 before `BG2FG_EXIT_CONSOLE`:
 volatile bool SamTyBit = false;
@@ -95,15 +95,17 @@ FORCE_INLINE bool IN_RAM GerbilDrumWantsHalt() {
 #endif
 }
 
-FORCE_INLINE void IN_RAM GerbilFlowControlCheck() {
-  uint sz = fg2bg.size();
-  if (!fg_halt_for_flow_control) {
-    if (sz >= GERBIL_HIGH_WATERMARK) {
-      fg_halt_for_flow_control = true;
-    }
-  } else {
-    if (sz <= GERBIL_LOW_WATERMARK) {
-      fg_halt_for_flow_control = false;
+FORCE_INLINE void IN_RAM GerbilFlowControlCheck(bool check_fifo) {
+  if (check_fifo) {
+    uint sz = fg2bg.size();
+    if (!fg_halt_for_flow_control) {
+      if (sz >= GERBIL_HIGH_WATERMARK) {
+        fg_halt_for_flow_control = true;
+      }
+    } else {
+      if (sz <= GERBIL_LOW_WATERMARK) {
+        fg_halt_for_flow_control = false;
+      }
     }
   }
   bool want_halt = fg_halt_for_flow_control ||
@@ -125,10 +127,14 @@ FORCE_INLINE void IN_RAM GerbilPushRead(uint abus, byte dbus) {
   }
 }
 
-FORCE_INLINE void IN_RAM GerbilPushWrite(uint abus, byte dbus) {
-  if (unlikely(!fg2bg.push(((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus))) {
+FORCE_INLINE void IN_RAM GerbilPushChore(uint32_t chore) {
+  if (unlikely(!fg2bg.push(chore))) {
     g_fg2bg_push_fail++;
   }
+}
+
+FORCE_INLINE void IN_RAM GerbilPushWrite(uint abus, byte dbus) {
+  GerbilPushChore(((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus);
 }
 
 FORCE_INLINE void IN_RAM ShadowSamAndPiaWrite(uint abus, byte dbus) {
@@ -450,6 +456,10 @@ template <typename Policy>
 FORCE_INLINE void GerbilForegroundLoop() {
   const PIO pio = pio0;
   constexpr uint sm = 0;
+  // Defer `FG2BG_WRITE` FIFO push from write cycles (tight Phase-4 window) into the
+  // next read cycle's post-put idle window (~700 ns slack) to eliminate atomic barriers
+  // and Core-0 SRAM contention on the critical write->read path.
+  uint32_t pending_write_chore = 0;
 
   while (true) {
     const uint signals = gerbil_program_get_word(pio, sm);
@@ -496,6 +506,10 @@ FORCE_INLINE void GerbilForegroundLoop() {
         gerbil_program_put_word(pio, sm, 0x000u);
         dbus = (byte)gerbil_program_get_word(pio, sm);
       }
+      if (unlikely(pending_write_chore != 0)) {
+        GerbilPushChore(pending_write_chore);
+        pending_write_chore = 0;
+      }
       if (unlikely(g_config.trace_reads)) {
         GerbilPushRead(abus, dbus);
       }
@@ -510,7 +524,10 @@ FORCE_INLINE void GerbilForegroundLoop() {
           if (!g_drum_req_sent) {
             Policy::Write(signals, abus, dbus);
             if (unlikely(g_config.trace_writes)) {
-              GerbilPushWrite(abus, dbus);
+              if (unlikely(pending_write_chore != 0)) {
+                GerbilPushChore(pending_write_chore);
+              }
+              pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
             }
           }
           goto gerbil_drum_post_cycle;
@@ -519,7 +536,10 @@ FORCE_INLINE void GerbilForegroundLoop() {
 #endif
       Policy::Write(signals, abus, dbus);
       if (unlikely(g_config.trace_writes)) {
-        GerbilPushWrite(abus, dbus);
+        if (unlikely(pending_write_chore != 0)) {
+          GerbilPushChore(pending_write_chore);
+        }
+        pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
       }
     }
 
@@ -532,6 +552,7 @@ gerbil_drum_post_cycle:
         }
         if (--g_drum_req_countdown == 0) {
           g_drum_bra_phase = 2;
+          __dmb();
           g_drum_req_sent = true;
           __dmb();
           (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
@@ -547,7 +568,7 @@ gerbil_drum_post_cycle:
       g_cycle_history[h_idx].flags = reading ? 1u : 0u;
     }
 
-    GerbilFlowControlCheck();
+    GerbilFlowControlCheck(reading);
 
     // CoCo physical RESET button pressed -> notify Core 0 to reboot cleanly!
     if (unlikely((signals & (1u << G_RESET)) == 0)) {

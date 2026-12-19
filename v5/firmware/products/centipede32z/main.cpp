@@ -619,7 +619,8 @@ static void drain_task(Coro& self) {
 
     if (popped == 0) {
 #if USE_TETHER_DRUM
-      if (unlikely(!floppy_has_work && g_drum_sync_status.load(std::memory_order_acquire) < 0)) {
+      if (unlikely(!floppy_has_work && g_drum_req_sent &&
+                   g_drum_sync_status.load(std::memory_order_acquire) < 0)) {
         floppy_pending_chore = ((uint)FG2BG_DRUM_SYNC << 24);
         floppy_has_work = true;
       }

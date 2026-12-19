@@ -60,6 +60,7 @@ static uint32_t g_frame_lru_tick[DRUM_MAX_FRAMES];
 static uint8_t  g_block_ever_evicted[32];  // 256-bit bitmap: 1 once block has been flushed to TetherDrum
 static uint32_t g_lru_clock        = 1;
 static uint8_t  g_drum_num_frames  = DRUM_MAX_FRAMES;
+static uint8_t  g_drum_free_limit  = DRUM_MAX_FRAMES;  // Frames 0..(limit-1) are sequential free pool; frame 31 is pinned $3F
 static uint8_t  g_next_free_frame  = 0;
 static uint8_t  g_drum_seq         = 0;
 static uint32_t g_drum_swap_outs   = 0;
@@ -73,40 +74,38 @@ static volatile uint8_t  g_drum_req_countdown = 0;
 static volatile bool     g_drum_req_sent      = false;
 static std::atomic<int8_t> g_drum_sync_status{0};  // -1 while Core 0 swap pending, 0 when ready
 
+static __attribute__((noinline)) uint32_t IN_RAM drum_lru_clock_wrap() {
+  for (uint8_t i = 0; i < DRUM_MAX_FRAMES; i++) {
+    g_frame_lru_tick[i] = 1;
+  }
+  g_lru_clock = 2;
+  return 2;
+}
+
 static FORCE_INLINE void IN_RAM drum_touch_frame_sram(uint8_t f) {
   g_frame_dirty[f] = 1;
   uint32_t tick = ++g_lru_clock;
   if (unlikely(tick == 0)) {
-    for (uint8_t i = 0; i < DRUM_MAX_FRAMES; i++) {
-      g_frame_lru_tick[i] = 1;
-    }
-    g_lru_clock = 2;
-    tick = 2;
+    tick = drum_lru_clock_wrap();
   }
   g_frame_lru_tick[f] = tick;
 }
 
-// Fast Core-1 IN_RAM lookup/allocation: returns frame 0..31 on hit or free frame, or -1 on cache miss.
+// Fast Core-1 IN_RAM lookup/allocation: returns frame 0..31 on hit or virgin free frame, or -1 on cache miss.
 static FORCE_INLINE int IN_RAM drum_touch_or_alloc_sram(uint8_t blk) {
   uint8_t f = g_block_to_frame[blk];
   if (likely(f != DRUM_NO_FRAME)) {
     drum_touch_frame_sram(f);
     return (int)f;
   }
-  if (g_next_free_frame < g_drum_num_frames) {
-    // Skip any pre-pinned frame (such as frame 31 holding `$3F`).
-    while (g_next_free_frame < g_drum_num_frames &&
-           g_frame_to_block[g_next_free_frame] != DRUM_NO_BLOCK) {
-      g_next_free_frame++;
-    }
-    if (g_next_free_frame < g_drum_num_frames &&
-        (g_block_ever_evicted[blk >> 3] & (uint8_t)(1u << (blk & 7u))) == 0) {
-      f = g_next_free_frame++;
-      g_block_to_frame[blk] = f;
-      g_frame_to_block[f] = blk;
-      drum_touch_frame_sram(f);
-      return (int)f;
-    }
+  uint8_t nf = g_next_free_frame;
+  if (nf < g_drum_free_limit &&
+      (g_block_ever_evicted[blk >> 3] & (uint8_t)(1u << (blk & 7u))) == 0) {
+    g_next_free_frame = (uint8_t)(nf + 1u);
+    g_block_to_frame[blk] = nf;
+    g_frame_to_block[nf] = blk;
+    drum_touch_frame_sram(nf);
+    return (int)nf;
   }
   return -1;
 }
@@ -116,7 +115,8 @@ static FORCE_INLINE uint8_t IN_RAM drum_block_frame(uint8_t blk) {
 }
 
 // Arm Core-1 `BRA -2` + `HALT#` synchronization so the CPU halts cleanly before executing against a missing block.
-static FORCE_INLINE void IN_RAM drum_request_halt_sync() {
+// Kept out-of-line so Core-1 hot MMU handlers (`deep65280_write_mmu`, `fast_switch_task_mmu`) stay tiny and low-register.
+static __attribute__((noinline)) void IN_RAM drum_request_halt_sync() {
   if (!g_drum_halt_pending) {
     g_drum_sync_status.store(-1, std::memory_order_release);
     g_drum_bra_phase = 0;
@@ -150,6 +150,7 @@ static inline uint32_t drum_init_tables(uint8_t mask, bool pin_block0 = true,
   memset(g_block_ever_evicted, 0, sizeof(g_block_ever_evicted));
   g_lru_clock = 1;
   g_drum_num_frames = (num_frames <= DRUM_MAX_FRAMES) ? num_frames : DRUM_MAX_FRAMES;
+  g_drum_free_limit = g_drum_num_frames;
   g_next_free_frame = 0;
   g_drum_seq = 0;
   g_drum_swap_outs = 0;
@@ -169,6 +170,7 @@ static inline uint32_t drum_init_tables(uint8_t mask, bool pin_block0 = true,
       g_frame_lru_tick[b] = ++g_lru_clock;
     }
     g_next_free_frame = (uint8_t)(mask + 1u);
+    g_drum_free_limit = g_next_free_frame;
     uint8_t fe_blk = (uint8_t)(0x3Fu & mask);
     g_frame_pinned[fe_blk] = 1;
     if (pin_block0) g_frame_pinned[0] = 1;
@@ -179,6 +181,7 @@ static inline uint32_t drum_init_tables(uint8_t mask, bool pin_block0 = true,
   // and optionally block $00 in frame 0 (0x00000), leaving frames 0..30 sequential for initial allocations.
   uint8_t fe_blk = (uint8_t)(0x3Fu & mask);
   uint8_t fe_frame = (uint8_t)(g_drum_num_frames - 1u);
+  g_drum_free_limit = fe_frame;
   g_block_to_frame[fe_blk] = fe_frame;
   g_frame_to_block[fe_frame] = fe_blk;
   g_frame_pinned[fe_frame] = 1;

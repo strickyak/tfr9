@@ -44,11 +44,7 @@ static inline int drum_ensure_block_core0(Coro* self, uint8_t blk, uint32_t extr
   // Pick a victim frame: either a remaining virgin frame (when `blk` was previously evicted to drum)
   // or the least-recently-used unprotected frame.
   int victim = -1;
-  while (g_next_free_frame < g_drum_num_frames &&
-         g_frame_to_block[g_next_free_frame] != DRUM_NO_BLOCK) {
-    g_next_free_frame++;
-  }
-  if (g_next_free_frame < g_drum_num_frames) {
+  if (g_next_free_frame < g_drum_free_limit) {
     victim = (int)(g_next_free_frame++);
   } else {
     victim = drum_pick_lru_victim(deep65280_mmu, g_gime_mmu_enabled, g_deep_mmu_mask, extra_protected_mask);

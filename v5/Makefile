@@ -6,7 +6,7 @@ export SHELF
 # parallel jobs: getconf works on Linux and macOS
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
-.PHONY: help doctor check-sh check-io check-core1 clean tfr911h centipede32z test-host systest tether tether-amd64 tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk paks flash-fujinet check-fujinet check-rp2350b release amd64-release
+.PHONY: help doctor check-sh check-io check-core1 clean tfr911h centipede32z test-host systest systest-paks tether tether-amd64 tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk paks flash-fujinet check-fujinet check-rp2350b release amd64-release
 help:
 	@echo "targets:"
 	@echo "  tfr911h      build the TFR/911H firmware -> build/tfr911h.uf2"
@@ -23,6 +23,7 @@ help:
 	@echo "  doctor       check toolchain (SHELF=$(SHELF))"
 	@echo "  gen-ports    generate build/generated/{ports_gen.h,io-map.md} from firmware/engines/ports.tsv"
 	@echo "  systest      hardware system tests (needs a board; skips cleanly without one)"
+	@echo "  systest-paks slow end-to-end tests of build/paks/*.pak on every attached board"
 	@echo "  test-host    run the no-board host tests (C++ cobs test + go test)"
 	@echo "  check-io     I/O handlers must be named IN_RAM functions, not lambdas"
 	@echo "  check-core1  report flash calls made from SRAM (core-1) code"
@@ -39,6 +40,9 @@ test-host:
 
 systest: tether
 	@sh tests/systests/run_all.sh
+
+systest-paks: tether
+	@sh tests/systests/paks_test.sh
 
 gen-ports:
 	@sh scripts/gen-ports.sh

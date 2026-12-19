@@ -34,14 +34,14 @@ void IN_RAM coco3_gime_write_init0(uint, byte d) {
   g_gime_init0 = d;
   g_gime_mmu_enabled = (d & 0x40) != 0;
   g_gime_irq_enabled = (d & 0x20) != 0;
-  update_task_mmu();
+  fast_switch_task_mmu();
 }
 
 byte IN_RAM coco3_gime_read_init1(uint) { return g_gime_init1; }
 void IN_RAM coco3_gime_write_init1(uint, byte d) {
   g_gime_init1 = d;
   deep65280_active_task = d & 1;
-  update_task_mmu();
+  fast_switch_task_mmu();
 }
 
 // Reading $FF92 reports currently pending & enabled IRQ bits and clears the pending latch.
