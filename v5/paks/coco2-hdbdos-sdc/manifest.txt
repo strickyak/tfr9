@@ -1,0 +1,5 @@
+name = coco2-hdbdos-sdc
+version = v5
+description = CoCo 2 HDB-DOS 1.5 CoCoSDC Virtual Hard Disks + Floppies
+boards = tfr911h, centipede32z
+rw = hdb_sdc0.vhd, hdb_sdc1.vhd, floppy0.dsk, floppy1.dsk

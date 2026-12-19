@@ -292,6 +292,11 @@ int menu_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
             strncpy((char*)g_config.task2, val, sizeof(g_config.task2)-1);
             g_config.task2[sizeof(g_config.task2)-1] = 0;
         }
+        val = Tcl_GetVar2(interp, (char*)arr, (char*)"disk_rom", 0);
+        if (val) {
+            strncpy((char*)g_config.disk_rom, val, sizeof(g_config.disk_rom)-1);
+            g_config.disk_rom[sizeof(g_config.disk_rom)-1] = 0;
+        }
 
         set_floppy_names();
         
@@ -319,6 +324,7 @@ int menu_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
         Tcl_SetVar2(interp, (char*)arr, (char*)"vhd1", (char*)g_config.vhd1, 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"task1", (char*)g_config.task1, 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"task2", (char*)g_config.task2, 0);
+        Tcl_SetVar2(interp, (char*)arr, (char*)"disk_rom", (char*)g_config.disk_rom, 0);
     } else if (sub == "just-exit") {
         g_menu.active = false;
     } else if (sub == "save-and-exit") {

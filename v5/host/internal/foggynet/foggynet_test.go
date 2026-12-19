@@ -358,3 +358,82 @@ func TestTNFSTCPClient(t *testing.T) {
 		t.Fatalf("ReadSector mismatch: rc=0x%02X got=%q", rc, sec[:17])
 	}
 }
+
+func TestInitialDisksDriveWire(t *testing.T) {
+	tmp := t.TempDir()
+	imgPath := filepath.Join(tmp, "hdb_multi.dsk")
+	// 4 x 630 sectors (HDBDOS drives 0..3) = 645,120 bytes.
+	data := make([]byte, 4*630*256)
+	copy(data[0:], "HDB-DRIVE-0-LSN-0")
+	copy(data[1260*256:], "HDB-DRIVE-2-LSN-1260")
+	if err := os.WriteFile(imgPath, data, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	srv := NewServer(c2sR, s2cW, Options{
+		StateDir:     filepath.Join(tmp, "state"),
+		InitialDisks: [4]string{imgPath},
+	})
+	defer srv.Close()
+	go func() { _ = srv.Serve() }()
+	defer c2sW.Close()
+
+	// 1. Read LSN 0 (HDBDOS drive 0) without any prior FujiNet mount commands.
+	_, _ = c2sW.Write([]byte{0xD2, 0, 0, 0, 0})
+	sec := make([]byte, 256)
+	if _, err := io.ReadFull(s2cR, sec); err != nil {
+		t.Fatal(err)
+	}
+	var csum [2]byte
+	binary.BigEndian.PutUint16(csum[:], drivewireChecksum(sec))
+	_, _ = c2sW.Write(csum[:])
+	var rc [1]byte
+	if _, err := io.ReadFull(s2cR, rc[:]); err != nil {
+		t.Fatal(err)
+	}
+	if rc[0] != 0x00 || string(sec[:17]) != "HDB-DRIVE-0-LSN-0" {
+		t.Fatalf("LSN 0 read failed: rc=0x%02x got=%q", rc[0], string(sec[:17]))
+	}
+
+	// 2. Read LSN 1260 (0x0004EC, HDBDOS drive 2 under DRIVE OFF 1).
+	_, _ = c2sW.Write([]byte{0xD2, 0, 0x00, 0x04, 0xEC})
+	if _, err := io.ReadFull(s2cR, sec); err != nil {
+		t.Fatal(err)
+	}
+	binary.BigEndian.PutUint16(csum[:], drivewireChecksum(sec))
+	_, _ = c2sW.Write(csum[:])
+	if _, err := io.ReadFull(s2cR, rc[:]); err != nil {
+		t.Fatal(err)
+	}
+	if rc[0] != 0x00 || string(sec[:20]) != "HDB-DRIVE-2-LSN-1260" {
+		t.Fatalf("LSN 1260 read failed: rc=0x%02x got=%q", rc[0], string(sec[:20]))
+	}
+
+	// 3. Write LSN 1261 and read it back to verify read/write persistence.
+	var wsec [256]byte
+	copy(wsec[:], "WRITTEN-TO-DRIVE-2")
+	binary.BigEndian.PutUint16(csum[:], drivewireChecksum(wsec[:]))
+	_, _ = c2sW.Write([]byte{0x57, 0, 0x00, 0x04, 0xED})
+	_, _ = c2sW.Write(wsec[:])
+	_, _ = c2sW.Write(csum[:])
+	if _, err := io.ReadFull(s2cR, rc[:]); err != nil {
+		t.Fatal(err)
+	}
+	if rc[0] != 0x00 {
+		t.Fatalf("OP_WRITE LSN 1261 rc=0x%02x", rc[0])
+	}
+	_, _ = c2sW.Write([]byte{0xD2, 0, 0x00, 0x04, 0xED})
+	if _, err := io.ReadFull(s2cR, sec); err != nil {
+		t.Fatal(err)
+	}
+	binary.BigEndian.PutUint16(csum[:], drivewireChecksum(sec))
+	_, _ = c2sW.Write(csum[:])
+	if _, err := io.ReadFull(s2cR, rc[:]); err != nil {
+		t.Fatal(err)
+	}
+	if rc[0] != 0x00 || string(sec[:18]) != "WRITTEN-TO-DRIVE-2" {
+		t.Fatalf("LSN 1261 verify failed: rc=0x%02x got=%q", rc[0], string(sec[:18]))
+	}
+}

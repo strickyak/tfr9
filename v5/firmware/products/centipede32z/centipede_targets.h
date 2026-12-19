@@ -247,10 +247,11 @@ static void setup_centipede_rsbasic_coco2() {
   } else {
     g_sam64k_ram_enabled = g_config.ram_64k;
     g_disk11_rom_enabled = g_config.rom_disk11;
-    g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc;
+    g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
+                       g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0';
     memset(ram, 0, 65536);
     if (g_disk11_rom_enabled) {
-      memcpy(sram_disk11_rom, kDisk11RomFlash, sizeof(kDisk11RomFlash));
+      LoadDiskRom8K(sram_disk11_rom);
     }
     set_floppy_names();
     g_launch_mode = LAUNCH_RSBASIC_COCO2;
@@ -271,14 +272,15 @@ static void setup_centipede_rsbasic_coco3() {
   g_deep_mmu_active = true;
   g_gime_rom_mode = true;
   g_disk11_rom_enabled = g_config.rom_disk11;
-  g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc;
+  g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
+                     g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0';
 
   memset(ram, 0, 256 * 1024);
   uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
   drum_init(mmu_mask, /*pin_block0=*/true);
   memcpy(sram_coco3_rom, kCoco3RomFlash, sizeof(kCoco3RomFlash));
   if (g_disk11_rom_enabled) {
-    memcpy(sram_disk11_rom, kDisk11RomFlash, sizeof(kDisk11RomFlash));
+    LoadDiskRom8K(sram_disk11_rom);
   }
 
   // Apply proven CoCo 2 host compatibility patches to the SRAM CoCo 3 ROM copy (see v4 coco128k.h):

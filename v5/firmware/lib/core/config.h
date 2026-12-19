@@ -21,6 +21,7 @@ struct Config {
     char             task1[128];
     char             task2[128];
     char             preload_decb[128];
+    char             disk_rom[128];
 
     void SetAll(bool b) {
         this->become_coco3 = false;
@@ -41,6 +42,7 @@ struct Config {
         this->task1[0] = 0;
         this->task2[0] = 0;
         this->preload_decb[0] = 0;
+        this->disk_rom[0] = 0;
     }
 
     void SetStandard() {

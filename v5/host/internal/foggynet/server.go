@@ -46,9 +46,10 @@ const (
 
 // Options configures a foggynet Server instance.
 type Options struct {
-	StateDir string
-	Logger   func(format string, args ...any)
-	HTTP     *http.Client
+	StateDir     string
+	Logger       func(format string, args ...any)
+	HTTP         *http.Client
+	InitialDisks [maxDeviceSlots]string // Optional pre-mounted DriveWire disk image host paths (slots 0..3).
 }
 
 // Server processes a DriveWire + FujiNet byte stream (from Becker port $FF45-$FF46).
@@ -100,6 +101,7 @@ func NewServer(rx io.Reader, tx io.Writer, opts Options) *Server {
 		netUnits:    make(map[byte]*netUnit),
 	}
 	s.loadOrInitConfig()
+	s.mountInitialDisks(opts.InitialDisks)
 	return s
 }
 

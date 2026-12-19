@@ -90,6 +90,10 @@ var COBS_CHECKSUMS = flag.Bool("cobs_checksums", true, "Enable COBS packet check
 var FOGGYNET = flag.Bool("foggynet", false, "Enable foggynet simulated FujiNet server over COBS tunnel")
 var FOGGYNET_DIR = flag.String("foggynet-dir", "", "State directory for foggynet (default: <pc>/foggynet)")
 var FOGGYNET_LOG = flag.Bool("foggynet-log", false, "Log foggynet FujiNet/DriveWire requests")
+var DW_DRIVE0 = flag.String("dw0", "", "Pre-mounted DriveWire slot 0 disk image for foggynet")
+var DW_DRIVE1 = flag.String("dw1", "", "Pre-mounted DriveWire slot 1 disk image for foggynet")
+var DW_DRIVE2 = flag.String("dw2", "", "Pre-mounted DriveWire slot 2 disk image for foggynet")
+var DW_DRIVE3 = flag.String("dw3", "", "Pre-mounted DriveWire slot 3 disk image for foggynet")
 
 var the_ram Rammer
 var person Personality
@@ -1675,6 +1679,12 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 		srv := foggynet.NewServer(rxR, txW, foggynet.Options{
 			StateDir: stateDir,
 			Logger:   logger,
+			InitialDisks: [4]string{
+				*DW_DRIVE0,
+				*DW_DRIVE1,
+				*DW_DRIVE2,
+				*DW_DRIVE3,
+			},
 		})
 		defer func() {
 			_ = rxW.Close()

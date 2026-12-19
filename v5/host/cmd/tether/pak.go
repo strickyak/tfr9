@@ -35,10 +35,11 @@ type PakManifest struct {
 	HasOs9Level  bool
 	Coco3Display bool
 	HasCoco3     bool
-	Foggynet     bool
-	HasFoggynet  bool
-	Terminal     string // cbreak | cooked | readline
-	RwFiles      []string
+	Foggynet       bool
+	HasFoggynet    bool
+	FoggynetDrives [4]string
+	Terminal       string // cbreak | cooked | readline
+	RwFiles        []string
 }
 
 type PakMount struct {
@@ -113,6 +114,14 @@ func parseManifestReader(r io.Reader) PakManifest {
 		case "foggynet":
 			m.HasFoggynet = true
 			m.Foggynet = (val == "true" || val == "1" || val == "yes")
+		case "foggynet_drive0":
+			m.FoggynetDrives[0] = val
+		case "foggynet_drive1":
+			m.FoggynetDrives[1] = val
+		case "foggynet_drive2":
+			m.FoggynetDrives[2] = val
+		case "foggynet_drive3":
+			m.FoggynetDrives[3] = val
 		case "terminal":
 			m.Terminal = strings.ToLower(val)
 		case "rw", "rw_drives":
@@ -282,6 +291,41 @@ func CleanupPak() {
 	}
 }
 
+// ResolvePakDiskPath resolves a manifest foggynet_driveN filename to a host path,
+// preferring the staged writable copy in activePak.RwDir, then an unpacked pak dir,
+// then extracting from a .pak zip into RwDir if needed.
+func ResolvePakDiskPath(name string) string {
+	if name == "" {
+		return ""
+	}
+	if filepath.IsAbs(name) {
+		return name
+	}
+	if activePak != nil {
+		if activePak.RwDir != "" {
+			cand := filepath.Join(activePak.RwDir, name)
+			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+				return cand
+			}
+		}
+		if activePak.IsDir {
+			cand := filepath.Join(activePak.HostPath, name)
+			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+				return cand
+			}
+		} else if activePak.RwDir != "" {
+			// Extract a copy from the .pak archive so foggynet can open it as an os.File.
+			dst := filepath.Join(activePak.RwDir, name)
+			if err := os.MkdirAll(filepath.Dir(dst), 0755); err == nil {
+				if err := activePak.extractMemberTo(name, dst); err == nil {
+					return dst
+				}
+			}
+		}
+	}
+	return name
+}
+
 // ApplyPakManifestDefaults applies manifest.txt defaults for flags the user
 // did not explicitly specify on the command line.
 func ApplyPakManifestDefaults(m PakManifest, explicitFlags map[string]bool) {
@@ -296,6 +340,13 @@ func ApplyPakManifestDefaults(m PakManifest, explicitFlags map[string]bool) {
 	}
 	if m.HasFoggynet && !explicitFlags["foggynet"] {
 		*FOGGYNET = m.Foggynet
+	}
+	dwFlags := [4]*string{DW_DRIVE0, DW_DRIVE1, DW_DRIVE2, DW_DRIVE3}
+	dwNames := [4]string{"dw0", "dw1", "dw2", "dw3"}
+	for i := 0; i < 4; i++ {
+		if m.FoggynetDrives[i] != "" && !explicitFlags[dwNames[i]] {
+			*dwFlags[i] = ResolvePakDiskPath(m.FoggynetDrives[i])
+		}
 	}
 	if m.Terminal != "" && !explicitFlags["cooked"] && !explicitFlags["readline"] {
 		switch m.Terminal {

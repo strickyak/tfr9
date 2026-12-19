@@ -81,6 +81,9 @@ std::atomic<bool> floppy_latch_written{false};
 
 #if FLOPPY_OVER_VFS
 #include "vfs.h"
+#endif
+#include "cocosdc.h"
+#if FLOPPY_OVER_VFS
 inline vfs_file_t floppy_vfs_files[4];
 inline bool floppy_vfs_opened[4] = {false, false, false, false};
 inline bool floppy_vfs_ro[4] = {false, false, false, false};
@@ -113,6 +116,7 @@ void set_floppy_names() {
   floppy_in_read = false;
   floppy_in_write = false;
   floppy_latch_written.store(false, std::memory_order_relaxed);
+  cocosdc::ResetAndConfigure();
 }
 
 // Open drive hnum if not yet opened, and infer single/double density,
@@ -368,6 +372,10 @@ struct DoFloppy {
   FORCE_INLINE static void IN_RAM ReadScsFloppy(const uint &abus, byte &dbus) {
     // SAY('S');
     // CASE special read SCS
+    if (cocosdc::sdc_cmd_mode) {
+      cocosdc::ReadReg(abus & 15u, dbus);
+      return;
+    }
     switch (abus & 15) {
       case 0x8:  // ReadStatus ($FF48 read)
         // acquire: ensures floppy_buf writes (by BG) are visible when DRQ is set.
@@ -418,7 +426,21 @@ struct DoFloppy {
 
   FORCE_INLINE static void IN_RAM WriteScsFloppy(const uint &abus, byte &dbus) {
     // WRITE SCS
-    switch (abus & 15) {
+    const uint reg_lo = abus & 15u;
+    if (reg_lo == 0x0u) {
+      if (cocosdc::OnLatchWrite(dbus, floppy_track, floppy_sector, floppy_data)) {
+        return;
+      }
+    } else if (cocosdc::sdc_cmd_mode) {
+      uint8_t bg_op = cocosdc::WriteReg(reg_lo, dbus, floppy_track, floppy_sector, floppy_data);
+      if (bg_op == 1u) {
+        PUSH_TO_BG(FG2BG_SDC_CMD, 0, dbus);
+      } else if (bg_op == 2u) {
+        PUSH_TO_BG(FG2BG_SDC_WRITE, 0, cocosdc::sdc_req_cmd);
+      }
+      return;
+    }
+    switch (reg_lo) {
       case 0x0:  // WriteLatch
         floppy_latch = dbus;
         floppy_latch_written.store(true, std::memory_order_release);

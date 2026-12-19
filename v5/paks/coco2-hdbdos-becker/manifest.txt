@@ -1,0 +1,7 @@
+name = coco2-hdbdos-becker
+version = v5
+description = CoCo 2 HDB-DOS 1.5 Becker DriveWire + 2 Floppies
+boards = tfr911h, centipede32z
+foggynet = true
+foggynet_drive0 = hdb_dw0.dsk
+rw = hdb_dw0.dsk, floppy0.dsk, floppy1.dsk

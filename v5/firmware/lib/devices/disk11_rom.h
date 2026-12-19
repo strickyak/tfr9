@@ -686,3 +686,36 @@ const byte kDisk11RomFlash[8192] = {
     0x41, 0x96, 0x4f, 0x8b, 0x06, 0x97, 0x4f, 0xbd, 0xb7, 0x0e, 0xc4, 0x3f,
     0x1f, 0x98, 0xc4, 0x07, 0x44, 0x44, 0x44, 0x39,
 };
+
+// Load the 8 KB Disk BASIC / HDBDOS ROM into `dst` ($C000..$DFFF).
+// Uses `g_config.disk_rom` via VFS when set, falling back to compiled-in `kDisk11RomFlash`.
+inline bool LoadDiskRom8K(byte* dst) {
+  if (g_config.disk_rom[0] != '\0') {
+    vfs_file_t f;
+    int err = vfs_file_open(&f, g_config.disk_rom, LFS_O_RDONLY);
+    if (err >= 0) {
+      size_t got = 0;
+      while (got < sizeof(kDisk11RomFlash)) {
+        size_t chunk = sizeof(kDisk11RomFlash) - got;
+        if (chunk > 512) chunk = 512;
+        lfs_ssize_t r = vfs_file_read(&f, dst + got, chunk);
+        if (r <= 0) break;
+        got += (size_t)r;
+      }
+      vfs_file_close(&f);
+      if (got > 0) {
+        if (got < sizeof(kDisk11RomFlash)) {
+          memset(dst + got, 0xFF, sizeof(kDisk11RomFlash) - got);
+        }
+        cobs_printf("[disk_rom: loaded %s (%u bytes)]\n", g_config.disk_rom, (unsigned)got);
+        return true;
+      }
+      cobs_printf("[disk_rom: %s empty, falling back to Disk 1.1]\n", g_config.disk_rom);
+    } else {
+      cobs_printf("[disk_rom: open %s failed (%d), falling back to Disk 1.1]\n",
+                  g_config.disk_rom, err);
+    }
+  }
+  memcpy(dst, kDisk11RomFlash, sizeof(kDisk11RomFlash));
+  return false;
+}

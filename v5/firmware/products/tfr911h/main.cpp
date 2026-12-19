@@ -153,6 +153,8 @@ enum FG2BG_Tags {
   FG2BG_GEP9_DISK = 14, // gep9 Hatvan disk sector transfer request
   FG2BG_MC_SD = 15,   // multicomp09 SPI SD sector transfer request
   FG2BG_DRUM_SYNC = 16, // TetherDrum MMU block swap request to background
+  FG2BG_SDC_CMD = 17,   // CoCoSDC read/extended command request to background
+  FG2BG_SDC_WRITE = 18, // CoCoSDC 256-byte sector write request to background
 };
 
 // Say: push a console character to the high-priority chars FIFO.

@@ -98,6 +98,8 @@ enum : byte {
   FG2BG_FUZIX_SD_WRITE = 19,
   FG2BG_HOST_RESET = 20,
   FG2BG_DRUM_SYNC = 21,
+  FG2BG_SDC_CMD = 22,
+  FG2BG_SDC_WRITE = 23,
 };
 
 enum : byte {
@@ -551,6 +553,8 @@ static void drain_task(Coro& self) {
         case FG2BG_FUZIX_SD_WRITE:
         case FG2BG_EMUDSK:
         case FG2BG_DRUM_SYNC:
+        case FG2BG_SDC_CMD:
+        case FG2BG_SDC_WRITE:
           if (g_cycle_buf_count > 0 && usb_ok) {
             FlushCyclesWithCompression();
           }
@@ -652,6 +656,12 @@ static void floppy_task(Coro& self) {
         break;
       case FG2BG_W_256:
         FloppyImpl::BackgroundFifoFloppyW256(self, data);
+        break;
+      case FG2BG_SDC_CMD:
+        cocosdc::BackgroundCmd(self, data, floppy_track, floppy_sector, floppy_data);
+        break;
+      case FG2BG_SDC_WRITE:
+        cocosdc::BackgroundWrite(self, data);
         break;
       case FG2BG_FUZIX_SD_READ: {
         Coro* saved = rpc::g_vfs_coro;

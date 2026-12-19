@@ -49,6 +49,8 @@ pass_ctrl_c = true
 os9_level = 2
 coco3_display = false
 foggynet = true
+foggynet_drive0 = hdb_dw0.dsk
+foggynet_drive1 = hdb_dw1.dsk
 terminal = cooked # inline comment
 rw = disk0.dsk, disk1.dsk
 `
@@ -68,6 +70,9 @@ rw = disk0.dsk, disk1.dsk
 	if !m.HasFoggynet || !m.Foggynet {
 		t.Fatalf("expected foggynet=true, got %+v", m)
 	}
+	if m.FoggynetDrives[0] != "hdb_dw0.dsk" || m.FoggynetDrives[1] != "hdb_dw1.dsk" {
+		t.Fatalf("unexpected foggynet drives: %+v", m.FoggynetDrives)
+	}
 	if m.Terminal != "cooked" {
 		t.Fatalf("expected terminal=cooked, got %q", m.Terminal)
 	}
@@ -76,18 +81,30 @@ rw = disk0.dsk, disk1.dsk
 	}
 
 	prevFoggy := *FOGGYNET
-	defer func() { *FOGGYNET = prevFoggy }()
+	prevDw0 := *DW_DRIVE0
+	defer func() {
+		*FOGGYNET = prevFoggy
+		*DW_DRIVE0 = prevDw0
+	}()
 
-	fm := PakManifest{Foggynet: true, HasFoggynet: true}
+	fm := PakManifest{Foggynet: true, HasFoggynet: true, FoggynetDrives: [4]string{"hdb_dw0.dsk"}}
 	*FOGGYNET = false
+	*DW_DRIVE0 = ""
 	ApplyPakManifestDefaults(fm, map[string]bool{})
 	if !*FOGGYNET {
 		t.Fatalf("expected ApplyPakManifestDefaults to enable *FOGGYNET")
 	}
+	if *DW_DRIVE0 != "hdb_dw0.dsk" {
+		t.Fatalf("expected ApplyPakManifestDefaults to set *DW_DRIVE0, got %q", *DW_DRIVE0)
+	}
 	*FOGGYNET = false
-	ApplyPakManifestDefaults(fm, map[string]bool{"foggynet": true})
+	*DW_DRIVE0 = "/custom.dsk"
+	ApplyPakManifestDefaults(fm, map[string]bool{"foggynet": true, "dw0": true})
 	if *FOGGYNET {
 		t.Fatalf("expected explicit -foggynet=false to win over manifest foggynet=true")
+	}
+	if *DW_DRIVE0 != "/custom.dsk" {
+		t.Fatalf("expected explicit -dw0 to win over manifest foggynet_drive0, got %q", *DW_DRIVE0)
 	}
 }
 

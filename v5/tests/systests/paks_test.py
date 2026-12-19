@@ -549,6 +549,7 @@ class WebPakSession:
                     ev = {"type": "keydown", "key": ch, "shift": ch.isupper()}
                 ws_send_text(s, json.dumps(ev))
                 time.sleep(key_delay)
+            time.sleep(0.25)
         finally:
             s.close()
 
@@ -953,6 +954,105 @@ def test_coco3_basic(board, pak_path):
         sess.close()
 
 
+def _test_hdbdos_common(board, pak_path, pak_name, is_coco3, banner_substr, test_drive_hash1=False):
+    sess = WebPakSession(board, pak_path, log_path=log_for(board, pak_name))
+    def wait_text(needle, timeout=15.0):
+        if is_coco3:
+            ok, _mode, scr = sess.wait_gime_text_contains(needle, timeout=timeout)
+            if not ok:
+                ok, scr = sess.wait_vdg_contains(needle, timeout=3.0)
+            return ok, scr
+        return sess.wait_vdg_contains(needle, timeout=timeout)
+
+    try:
+        assert sess.wait_http(20), "tether web server did not come up"
+        ok, scr = wait_text(banner_substr, timeout=25)
+        assert ok, f"{pak_name}: missing HDB-DOS banner {banner_substr!r}:\n{scr}"
+
+        # 1. Default DRIVE ON: DIR 0 reads HDB Volume 0 (DriveWire or CoCoSDC #0)
+        time.sleep(0.4)
+        sess.send_text_keys("DIR 0\r")
+        ok, scr = wait_text("VOL0", timeout=15)
+        assert ok, f"{pak_name}: 'DIR 0' did not list VOL0:\n{scr}"
+        time.sleep(0.4)
+
+        # 2. DRIVE OFF 1: 2 emulated WD1773 floppies (0, 1) + HDB volumes (2, 3)
+        sess.send_text_keys("DRIVE OFF 1\r")
+        time.sleep(0.6)
+        sess.send_text_keys("DIR 0\r")
+        ok, scr = wait_text("FLOPPY0", timeout=15)
+        assert ok, f"{pak_name}: after DRIVE OFF 1, 'DIR 0' did not list FLOPPY0:\n{scr}"
+        time.sleep(0.4)
+
+        sess.send_text_keys("DIR 1\r")
+        ok, scr = wait_text("FLOPPY1", timeout=15)
+        assert ok, f"{pak_name}: after DRIVE OFF 1, 'DIR 1' did not list FLOPPY1:\n{scr}"
+        time.sleep(0.4)
+
+        sess.send_text_keys("DIR 2\r")
+        ok, scr = wait_text("VOL2", timeout=15)
+        assert ok, f"{pak_name}: after DRIVE OFF 1, 'DIR 2' did not list VOL2:\n{scr}"
+        time.sleep(0.4)
+
+        sess.send_text_keys("DIR 3\r")
+        ok, scr = wait_text("VOL3", timeout=15)
+        assert ok, f"{pak_name}: after DRIVE OFF 1, 'DIR 3' did not list VOL3:\n{scr}"
+        time.sleep(0.4)
+
+        # 3. Read/write test on both emulated floppy (0) and HDB drive (2)
+        sess.send_text_keys('10 ?"OK"\r')
+        time.sleep(0.4)
+        sess.send_text_keys('SAVE "0:SAVF0"\r')
+        time.sleep(1.5)
+        sess.send_text_keys("DIR 0\r")
+        ok, scr = wait_text("SAVF0", timeout=15)
+        assert ok, f"{pak_name}: 'SAVE \"0:SAVF0\"' not visible in DIR 0:\n{scr}"
+
+        sess.send_text_keys('SAVE "2:SAVH2"\r')
+        time.sleep(1.5)
+        sess.send_text_keys("DIR 2\r")
+        ok, scr = wait_text("SAVH2", timeout=15)
+        assert ok, f"{pak_name}: 'SAVE \"2:SAVH2\"' not visible in DIR 2:\n{scr}"
+
+        # 4. CoCoSDC: test switching to DRIVE #1 (vhd1)
+        if test_drive_hash1:
+            sess.send_text_keys("DRIVE ON\r")
+            time.sleep(0.4)
+            sess.send_text_keys("DRIVE #1\r")
+            time.sleep(0.6)
+            sess.send_text_keys("DIR 0\r")
+            ok, scr = wait_text("SDC1V0", timeout=15)
+            assert ok, f"{pak_name}: after 'DRIVE #1', 'DIR 0' did not list SDC1V0:\n{scr}"
+
+        # 5. CoCo 3: verify 80-column GIME text
+        if is_coco3:
+            sess.send_text_keys("WIDTH 80\r")
+            ok, mode, _ = sess.wait_ws_mode_matches(r"GIME TEXT 80x2[45]", timeout=12)
+            assert ok, f"{pak_name}: 'WIDTH 80' did not switch to GIME TEXT 80x24/25 (mode={mode!r})"
+    finally:
+        sess.close()
+
+
+def test_coco2_hdbdos_becker(board, pak_path):
+    _test_hdbdos_common(board, pak_path, "coco2-hdbdos-becker", is_coco3=False,
+                        banner_substr="BECKER COCO 2", test_drive_hash1=False)
+
+
+def test_coco3_hdbdos_becker(board, pak_path):
+    _test_hdbdos_common(board, pak_path, "coco3-hdbdos-becker", is_coco3=True,
+                        banner_substr="BECKER COCO 3", test_drive_hash1=False)
+
+
+def test_coco2_hdbdos_sdc(board, pak_path):
+    _test_hdbdos_common(board, pak_path, "coco2-hdbdos-sdc", is_coco3=False,
+                        banner_substr="COCOSDC", test_drive_hash1=True)
+
+
+def test_coco3_hdbdos_sdc(board, pak_path):
+    _test_hdbdos_common(board, pak_path, "coco3-hdbdos-sdc", is_coco3=True,
+                        banner_substr="COCOSDC", test_drive_hash1=True)
+
+
 def test_coco2_nitros9_l1(board, pak_path):
     sess = WebPakSession(board, pak_path, log_path=log_for(board, "coco2-nitros9-l1"))
     try:
@@ -1113,6 +1213,10 @@ PAK_TESTS = {
     "fuzix-multicomp09": test_fuzix,
     "coco2-basic": test_coco2_basic,
     "coco3-basic": test_coco3_basic,
+    "coco2-hdbdos-becker": test_coco2_hdbdos_becker,
+    "coco3-hdbdos-becker": test_coco3_hdbdos_becker,
+    "coco2-hdbdos-sdc": test_coco2_hdbdos_sdc,
+    "coco3-hdbdos-sdc": test_coco3_hdbdos_sdc,
     "coco2-nitros9-l1": test_coco2_nitros9_l1,
     "coco3-nitros9-l2": test_coco3_nitros9_l2,
     "coco3-nitros9-eou": test_coco3_eou,

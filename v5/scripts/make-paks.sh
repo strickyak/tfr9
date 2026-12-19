@@ -175,6 +175,103 @@ if [ -n "$C3_DSK" ]; then
   pack_dir coco3-basic "$d"
 fi
 
+# 7b-e. HDB-DOS 1.5 paks (Becker DriveWire + CoCoSDC, CoCo 2 & CoCo 3)
+HDB_BCK2=$(find_first \
+  "$V5_ROOT/images/hdbdos/hdbdw3bckt.rom" \
+  "$SHELF/toolshed/hdbdos/hdbdw3bckt.rom" || true)
+HDB_BCK3=$(find_first \
+  "$V5_ROOT/images/hdbdos/hdbdw3bc3t.rom" \
+  "$SHELF/toolshed/hdbdos/hdbdw3bc3t.rom" || true)
+HDB_SDC=$(find_first \
+  "$V5_ROOT/images/hdbdos/hdbsdc.rom" \
+  "$SHELF/toolshed/hdbdos/hdbsdc.rom" || true)
+
+make_rsdos_vol() {
+  vol_path=$1
+  bas_name=$2
+  bas_text=$3
+  rm -f "$vol_path"
+  decb dskini -3 "$vol_path" >/dev/null
+  printf '%s\n' "$bas_text" > "$STAGE_ROOT/_tmp.bas"
+  decb copy -0 -a -t -r "$STAGE_ROOT/_tmp.bas" "$vol_path,$bas_name" >/dev/null
+  rm -f "$STAGE_ROOT/_tmp.bas"
+}
+
+if command -v decb >/dev/null 2>&1 && { [ -n "$HDB_BCK2" ] || [ -n "$HDB_BCK3" ] || [ -n "$HDB_SDC" ]; }; then
+  HDB_WORK="$STAGE_ROOT/_hdb_disks"
+  mkdir -p "$HDB_WORK"
+
+  # Two 35-track RS-DOS floppy images with distinct marker files for DRIVE OFF 1 testing.
+  make_rsdos_vol "$HDB_WORK/floppy0.dsk" "FLOPPY0.BAS" '10 PRINT "HELLO FROM FLOPPY 0!"'
+  make_rsdos_vol "$HDB_WORK/floppy1.dsk" "FLOPPY1.BAS" '10 PRINT "HELLO FROM FLOPPY 1!"'
+
+  # Four-volume (4 x 630 sectors = 645,120 bytes) HDB-DOS container image for Drive #0.
+  make_rsdos_vol "$HDB_WORK/v0.dsk" "VOL0.BAS" '10 PRINT "HELLO FROM HDB VOLUME 0!"'
+  printf '%s\n' '10 PRINT "HDB-DOS 1.5 READY! TRY DRIVE OFF 1"' > "$STAGE_ROOT/_tmp.bas"
+  decb copy -0 -a -t -r "$STAGE_ROOT/_tmp.bas" "$HDB_WORK/v0.dsk,HELLO.BAS" >/dev/null
+  rm -f "$STAGE_ROOT/_tmp.bas"
+  make_rsdos_vol "$HDB_WORK/v1.dsk" "VOL1.BAS" '10 PRINT "HELLO FROM HDB VOLUME 1!"'
+  make_rsdos_vol "$HDB_WORK/v2.dsk" "VOL2.BAS" '10 PRINT "HELLO FROM HDB VOLUME 2!"'
+  make_rsdos_vol "$HDB_WORK/v3.dsk" "VOL3.BAS" '10 PRINT "HELLO FROM HDB VOLUME 3!"'
+  cat "$HDB_WORK/v0.dsk" "$HDB_WORK/v1.dsk" "$HDB_WORK/v2.dsk" "$HDB_WORK/v3.dsk" > "$HDB_WORK/hdb_multi0.dsk"
+
+  # Two-volume (2 x 630 sectors = 322,560 bytes) HDB-DOS container image for CoCoSDC Drive #1.
+  make_rsdos_vol "$HDB_WORK/s1v0.dsk" "SDC1V0.BAS" '10 PRINT "HELLO FROM COCOSDC #1 VOL 0!"'
+  make_rsdos_vol "$HDB_WORK/s1v1.dsk" "SDC1V1.BAS" '10 PRINT "HELLO FROM COCOSDC #1 VOL 1!"'
+  cat "$HDB_WORK/s1v0.dsk" "$HDB_WORK/s1v1.dsk" > "$HDB_WORK/hdb_multi1.dsk"
+
+  if [ -n "$HDB_BCK2" ]; then
+    d="$STAGE_ROOT/coco2-hdbdos-becker"
+    stage_pak_src coco2-hdbdos-becker "$d"
+    cp "$HDB_BCK2" "$d/hdbdw3bckt.rom"
+    cp "$HDB_WORK/hdb_multi0.dsk" "$d/hdb_dw0.dsk"
+    cp "$HDB_WORK/floppy0.dsk"    "$d/floppy0.dsk"
+    cp "$HDB_WORK/floppy1.dsk"    "$d/floppy1.dsk"
+    pack_dir coco2-hdbdos-becker "$d"
+  fi
+  if [ -n "$HDB_BCK3" ]; then
+    d="$STAGE_ROOT/coco3-hdbdos-becker"
+    stage_pak_src coco3-hdbdos-becker "$d"
+    cp "$HDB_BCK3" "$d/hdbdw3bc3t.rom"
+    # Patch SENDY's CoCo 3 speed-poke (`leax 3,x` -> `$FFD9`) to `leax 2,x` (`$FFD8`, 0.895 MHz)
+    # so Centipede 32z in a real CoCo 2 does not overclock the motherboard SAM/VDG/DRAM
+    # (harmless on TFR/911H, which runs full speed regardless of $FFD8/$FFD9).
+    python3 - "$d/hdbdw3bc3t.rom" <<'PY'
+import sys
+p = sys.argv[1]
+buf = bytearray(open(p, "rb").read())
+pat = bytes([0x8E, 0xFF, 0xD6, 0xB6, 0xFF, 0xFC, 0x81, 0xFE, 0x26, 0x02, 0x30, 0x03, 0xA7, 0x84])
+idx = buf.find(pat)
+if idx >= 0:
+    buf[idx + 11] = 0x02  # leax 3,x ($FFD9) -> leax 2,x ($FFD8)
+    open(p, "wb").write(buf)
+PY
+    cp "$HDB_WORK/hdb_multi0.dsk" "$d/hdb_dw0.dsk"
+    cp "$HDB_WORK/floppy0.dsk"    "$d/floppy0.dsk"
+    cp "$HDB_WORK/floppy1.dsk"    "$d/floppy1.dsk"
+    pack_dir coco3-hdbdos-becker "$d"
+  fi
+  if [ -n "$HDB_SDC" ]; then
+    d="$STAGE_ROOT/coco2-hdbdos-sdc"
+    stage_pak_src coco2-hdbdos-sdc "$d"
+    cp "$HDB_SDC" "$d/hdbsdc.rom"
+    cp "$HDB_WORK/hdb_multi0.dsk" "$d/hdb_sdc0.vhd"
+    cp "$HDB_WORK/hdb_multi1.dsk" "$d/hdb_sdc1.vhd"
+    cp "$HDB_WORK/floppy0.dsk"    "$d/floppy0.dsk"
+    cp "$HDB_WORK/floppy1.dsk"    "$d/floppy1.dsk"
+    pack_dir coco2-hdbdos-sdc "$d"
+
+    d="$STAGE_ROOT/coco3-hdbdos-sdc"
+    stage_pak_src coco3-hdbdos-sdc "$d"
+    cp "$HDB_SDC" "$d/hdbsdc.rom"
+    cp "$HDB_WORK/hdb_multi0.dsk" "$d/hdb_sdc0.vhd"
+    cp "$HDB_WORK/hdb_multi1.dsk" "$d/hdb_sdc1.vhd"
+    cp "$HDB_WORK/floppy0.dsk"    "$d/floppy0.dsk"
+    cp "$HDB_WORK/floppy1.dsk"    "$d/floppy1.dsk"
+    pack_dir coco3-hdbdos-sdc "$d"
+  fi
+fi
+
 # 8. coco2-nitros9-l1.pak (universal: TFR/911H + Centipede 32z floppy boot with autotype DOS)
 L1_COCO=$(find_first \
   "${V5_IMG_COCO2_L1_FLOPPY:-}" \

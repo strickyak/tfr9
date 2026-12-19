@@ -100,6 +100,12 @@ static void drain_task(Coro& self) {
           floppy_w256_busy_mask.fetch_and((uint8_t)~(1u << idx), std::memory_order_release);
           break;
         }
+        case FG2BG_SDC_CMD:
+          cocosdc::BackgroundCmd(self, (byte)(chore & 0xFFu), floppy_track, floppy_sector, floppy_data);
+          break;
+        case FG2BG_SDC_WRITE:
+          cocosdc::BackgroundWrite(self, (byte)(chore & 0xFFu));
+          break;
         case FG2BG_START_KEYBOARD_INJECTOR:
           keyboard_injector::start_if_queued();
           break;

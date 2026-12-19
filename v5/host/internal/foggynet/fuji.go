@@ -117,6 +117,38 @@ func (s *Server) loadOrInitConfig() {
 	}
 }
 
+func (s *Server) mountInitialDisks(paths [maxDeviceSlots]string) {
+	for i, p := range paths {
+		if p == "" {
+			continue
+		}
+		writable := true
+		f, err := os.OpenFile(p, os.O_RDWR, 0)
+		if err != nil {
+			writable = false
+			f, err = os.Open(p)
+			if err != nil {
+				s.logf("initial disk slot %d (%s): %v", i, p, err)
+				continue
+			}
+		}
+		if s.disks[i] != nil {
+			s.disks[i].Close()
+		}
+		s.disks[i] = &localDiskFile{f: f, writable: writable}
+		mode := byte(diskModeRead | diskModeMounted)
+		if writable {
+			mode = byte(diskModeWrite | diskModeMounted)
+		}
+		s.cfg.DeviceSlots[i] = deviceSlotState{
+			HostSlot: 0,
+			Mode:     mode,
+			Filename: filepath.Base(p),
+		}
+		s.logf("pre-mounted DriveWire slot %d -> %s (rw=%v)", i, p, writable)
+	}
+}
+
 func (s *Server) saveConfig() {
 	_ = os.MkdirAll(s.stateDir, 0755)
 	if raw, err := json.MarshalIndent(&s.cfg, "", "  "); err == nil {

@@ -109,7 +109,7 @@ static void setup_coco2_basic() {
   memset(&ram[kCoco2RomSramBase], 0xFF, 32768);
   memcpy(&ram[kCoco2RomSramBase + 0x0000u], kExtBas11RomFlash, sizeof(kExtBas11RomFlash));
   memcpy(&ram[kCoco2RomSramBase + 0x2000u], kBas13RomFlash, sizeof(kBas13RomFlash));
-  memcpy(&ram[kCoco2RomSramBase + 0x4000u], kDisk11RomFlash, sizeof(kDisk11RomFlash));
+  LoadDiskRom8K(&ram[kCoco2RomSramBase + 0x4000u]);
 
   // 2. Reset PIA0, PIA1, SAM, keyboard injector, NMI pulse fuse, and VFS floppy controller.
   coco2_mb_reset();
@@ -186,7 +186,7 @@ static void setup_coco3_basic() {
   // 1. Clear 256 KB CoCo 3 RAM and populate dedicated SRAM-cached CoCo 3 + Disk 1.1 ROMs.
   memset(ram, 0, 256 * 1024);
   memcpy(sram_coco3_rom, kCoco3RomFlash, sizeof(kCoco3RomFlash));
-  memcpy(sram_disk11_rom, kDisk11RomFlash, sizeof(kDisk11RomFlash));
+  LoadDiskRom8K(sram_disk11_rom);
 
   // 2. Initialize CoCo 3 MMU & TetherDrum (default 512 KB when tethered, 256 KB standalone, or `with ram = ...`).
   uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
