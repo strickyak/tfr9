@@ -42,6 +42,7 @@ void IN_RAM deep65280_write_mmu(uint addr, byte d) {
     if (task == deep65280_active_task && g_gime_mmu_enabled) {
       active_mmu_blk[slot] = blk;
       task_mmu_base[slot] = 0;
+      g_drum_unmapped_slots |= (uint8_t)(1u << slot);
     }
     drum_request_halt_sync();
     return;
@@ -51,6 +52,7 @@ void IN_RAM deep65280_write_mmu(uint addr, byte d) {
   if (task == deep65280_active_task && g_gime_mmu_enabled) {
     active_mmu_blk[slot] = blk;
     task_mmu_base[slot] = base;
+    g_drum_unmapped_slots &= (uint8_t)~(1u << slot);
   }
 #else
   uint8_t blk = (uint8_t)(d & g_deep_mmu_mask & 0x1Fu);

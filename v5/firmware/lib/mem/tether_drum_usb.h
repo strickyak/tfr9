@@ -78,11 +78,19 @@ static inline int drum_ensure_block_core0(Coro* self, uint8_t blk, uint32_t extr
           else PumpUsbCobs();
         }
         const byte* src = &ram[(uint32_t)vf << 13];
+        // Drain any stale P_TETHER_DRUM packets before transmitting so usb_packet_buf never clogs.
+        while (true) {
+          std::string* stale = usb_packet_buf.Yoink([](std::string* s) {
+            return s && !s->empty() && (uint8_t)(*s)[0] == P_TETHER_DRUM;
+          });
+          if (!stale) break;
+          delete stale;
+        }
         for (uint8_t chunk = 0; chunk < 16; chunk++) {
           wpkt[3] = chunk;
           memcpy(wpkt + 4, src + ((uint32_t)chunk << 9), 512);
           CobsEncodeAndTransmit(wpkt, sizeof(wpkt), [](int ch) { putchar_raw(ch); });
-          if ((chunk & 3u) == 3u) {
+          if ((chunk & 1u) == 1u) {
             if (self) coro_yield(self);
             else PumpUsbCobs();
           }
@@ -93,17 +101,21 @@ static inline int drum_ensure_block_core0(Coro* self, uint8_t blk, uint32_t extr
         uint64_t deadline_us = time_us_64() + 1500000ULL;
         bool acked = false;
         while (time_us_64() < deadline_us) {
-          std::string* pkt = usb_packet_buf.Yoink([old_blk, seq](std::string* s) {
-            return s && s->size() >= 4 &&
-                   (uint8_t)(*s)[0] == P_TETHER_DRUM &&
-                   (uint8_t)(*s)[1] == DRUM_OP_FLUSH_ACK &&
-                   (uint8_t)(*s)[2] == old_blk &&
-                   (uint8_t)(*s)[3] == seq;
+          // Consume ALL P_TETHER_DRUM packets (discarding any stale seq) so retries never fill usb_packet_buf.
+          std::string* pkt = usb_packet_buf.Yoink([](std::string* s) {
+            return s && !s->empty() && (uint8_t)(*s)[0] == P_TETHER_DRUM;
           });
           if (pkt) {
+            bool match = pkt->size() >= 4 &&
+                         (uint8_t)(*pkt)[1] == DRUM_OP_FLUSH_ACK &&
+                         (uint8_t)(*pkt)[2] == old_blk &&
+                         (uint8_t)(*pkt)[3] == seq;
             delete pkt;
-            acked = true;
-            break;
+            if (match) {
+              acked = true;
+              break;
+            }
+            continue;
           }
           if (self) coro_yield(self);
           else PumpUsbCobs();
@@ -137,24 +149,33 @@ static inline int drum_ensure_block_core0(Coro* self, uint8_t blk, uint32_t extr
         if (self) coro_yield(self);
         else PumpUsbCobs();
       }
+      while (true) {
+        std::string* stale = usb_packet_buf.Yoink([](std::string* s) {
+          return s && !s->empty() && (uint8_t)(*s)[0] == P_TETHER_DRUM;
+        });
+        if (!stale) break;
+        delete stale;
+      }
       uint8_t rpkt[4] = {P_TETHER_DRUM, DRUM_OP_READ_REQ, blk, seq};
       CobsEncodeAndTransmit(rpkt, sizeof(rpkt), [](int ch) { putchar_raw(ch); });
 
       uint16_t got_mask = 0;
       uint64_t deadline_us = time_us_64() + 1500000ULL;
       while (got_mask != 0xFFFFu && time_us_64() < deadline_us) {
-        std::string* pkt = usb_packet_buf.Yoink([blk, seq](std::string* s) {
-          return s && s->size() >= 5 + 512 &&
-                 (uint8_t)(*s)[0] == P_TETHER_DRUM &&
-                 (uint8_t)(*s)[1] == DRUM_OP_READ_DATA &&
-                 (uint8_t)(*s)[2] == blk &&
-                 (uint8_t)(*s)[4] == seq;
+        // Consume ALL P_TETHER_DRUM packets (discarding any stale seq) so retries never fill usb_packet_buf.
+        std::string* pkt = usb_packet_buf.Yoink([](std::string* s) {
+          return s && !s->empty() && (uint8_t)(*s)[0] == P_TETHER_DRUM;
         });
         if (pkt) {
-          uint8_t chunk = (uint8_t)(*pkt)[3];
-          if (chunk < 16) {
-            memcpy(dst + ((uint32_t)chunk << 9), pkt->data() + 5, 512);
-            got_mask |= (uint16_t)(1u << chunk);
+          if (pkt->size() >= 5 + 512 &&
+              (uint8_t)(*pkt)[1] == DRUM_OP_READ_DATA &&
+              (uint8_t)(*pkt)[2] == blk &&
+              (uint8_t)(*pkt)[4] == seq) {
+            uint8_t chunk = (uint8_t)(*pkt)[3];
+            if (chunk < 16) {
+              memcpy(dst + ((uint32_t)chunk << 9), pkt->data() + 5, 512);
+              got_mask |= (uint16_t)(1u << chunk);
+            }
           }
           delete pkt;
           continue;
@@ -180,6 +201,9 @@ static inline void drum_service_bg(Coro* self) {
   if (g_drum_sync_status.load(std::memory_order_acquire) >= 0) {
     return;
   }
+  if (unlikely(g_lru_clock >= 0xF0000000u)) {
+    drum_lru_clock_wrap();
+  }
   uint32_t newly_loaded_mask = 0;
   for (int t = 0; t < 2; t++) {
     for (int s = 0; s < 8; s++) {
@@ -198,6 +222,21 @@ static inline void drum_service_bg(Coro* self) {
         newly_loaded_mask |= (1u << f);
       }
     }
+  }
+
+  // Ensure any block targeted by deferred unmapped-slot writes is resident, then replay writes!
+  uint8_t dw_cnt = g_drum_deferred_write_count;
+  for (uint8_t i = 0; i < dw_cnt; i++) {
+    uint8_t blk = (uint8_t)(g_drum_deferred_writes[i].blk & g_deep_mmu_mask);
+    int f = drum_ensure_block_core0(self, blk, newly_loaded_mask);
+    if (f >= 0 && f < DRUM_MAX_FRAMES) {
+      newly_loaded_mask |= (1u << f);
+    }
+  }
+  if (dw_cnt > 0) {
+    drum_replay_deferred_writes(ram, g_deep_mmu_mask);
+  } else {
+    g_drum_unmapped_slots = 0;
   }
 
   update_task_mmu();

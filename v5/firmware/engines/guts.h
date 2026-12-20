@@ -378,6 +378,7 @@ FORCE_INLINE void HamsterForegroundLoop() {
           // On TFR/911H, pause E/Q cleanly between bus cycles (PIO sits at `Loop: pull block side 0`)
           // rather than driving HALT#, while Core 0 swaps the missing 8 KB block(s) over USB.
           if (!g_drum_req_sent) {
+            g_drum_sync_status.store(-1, std::memory_order_release);
             g_drum_req_sent = true;
             __dmb();
             (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
@@ -473,6 +474,7 @@ hamster_drum_post_cycle:
           }
           if (!g_drum_req_sent && --g_drum_req_countdown == 0) {
             g_drum_bra_phase = 2;
+            g_drum_sync_status.store(-1, std::memory_order_release);
             g_drum_req_sent = true;
             __dmb();
             (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
@@ -587,6 +589,7 @@ FORCE_INLINE void HamsterCocoForegroundLoop() {
 #if JUST_WAIT_DONT_HALT
         if (unlikely(g_drum_halt_pending)) {
           if (!g_drum_req_sent) {
+            g_drum_sync_status.store(-1, std::memory_order_release);
             g_drum_req_sent = true;
             __dmb();
             (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
@@ -692,6 +695,7 @@ coco_drum_post_cycle:
           }
           if (!g_drum_req_sent && --g_drum_req_countdown == 0) {
             g_drum_bra_phase = 2;
+            g_drum_sync_status.store(-1, std::memory_order_release);
             g_drum_req_sent = true;
             __dmb();
             (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);

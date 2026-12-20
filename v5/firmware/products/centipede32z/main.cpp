@@ -629,6 +629,11 @@ static void drain_task(Coro& self) {
         floppy_has_work = true;
       }
 #endif
+      if (unlikely(!floppy_has_work &&
+                   g_emudsk_req.status.load(std::memory_order_acquire) < 0)) {
+        floppy_pending_chore = ((uint)FG2BG_EMUDSK << 24);
+        floppy_has_work = true;
+      }
       if (++idle_polls >= 16) {
         idle_polls = 0;
         if (g_cycle_buf_count > 0 && usb_ok) {

@@ -178,6 +178,9 @@ struct EmuDsk {   // 7 registers: LSN (3), command/status, buffer/FIFO (2), driv
 // Shared Core-0 background handler for FG2BG_EMUDSK (both DMA commands 0/1 and FIFO commands 0x10/0x12).
 // Zero-fills short/EOF reads on sparse grow-on-write `.dsk` images.
 inline void emudsk_service_bg(Coro* self) {
+  if (g_emudsk_req.status.load(std::memory_order_acquire) >= 0) {
+    return;
+  }
   Coro* saved = rpc::g_vfs_coro;
   rpc::g_vfs_coro = self;
   uint8_t drv = g_emudsk_req.drive;
@@ -210,6 +213,7 @@ inline void emudsk_service_bg(Coro* self) {
           task_mmu_base[s1] = (uint32_t)f1 << 13;
           if (g_emudsk_req.command == 0) drum_touch_frame_sram((uint8_t)f1);
         }
+        update_task_mmu();
       }
 #endif
       if (g_emudsk_req.command == 0) {

@@ -41,10 +41,17 @@ static FORCE_INLINE void IN_RAM fast_switch_task_mmu() {
     }
 #if USE_TETHER_DRUM
     if (unlikely(unmapped_bits & 1u)) {
+      uint8_t unmapped_mask = 0;
       for (int s = 0; s < 8; s++) {
-        if (task_mmu_base[s] == kMmuUnmappedBase) task_mmu_base[s] = 0;
+        if (task_mmu_base[s] == kMmuUnmappedBase) {
+          task_mmu_base[s] = 0;
+          unmapped_mask |= (uint8_t)(1u << s);
+        }
       }
+      g_drum_unmapped_slots = unmapped_mask;
       drum_request_halt_sync();
+    } else {
+      g_drum_unmapped_slots = 0;
     }
 #else
     (void)unmapped_bits;
@@ -54,7 +61,7 @@ static FORCE_INLINE void IN_RAM fast_switch_task_mmu() {
 
   const uint8_t mask = g_deep_mmu_mask;
 #if USE_TETHER_DRUM
-  bool any_miss = false;
+  uint8_t unmapped_mask = 0;
   for (int s = 0; s < 8; s++) {
     uint8_t blk = (uint8_t)((0x38u + s) & mask);
     active_mmu_blk[s] = blk;
@@ -63,10 +70,11 @@ static FORCE_INLINE void IN_RAM fast_switch_task_mmu() {
       task_mmu_base[s] = (uint32_t)f << 13;
     } else {
       task_mmu_base[s] = 0;
-      any_miss = true;
+      unmapped_mask |= (uint8_t)(1u << s);
     }
   }
-  if (unlikely(any_miss)) {
+  g_drum_unmapped_slots = unmapped_mask;
+  if (unlikely(unmapped_mask != 0)) {
     drum_request_halt_sync();
   }
 #else

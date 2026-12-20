@@ -190,12 +190,18 @@ static void drain_task(Coro& self) {
         default:
           break;
       }
-    }
+    } else {
 #if USE_TETHER_DRUM
-    if (unlikely(g_drum_sync_status.load(std::memory_order_acquire) < 0)) {
-      drum_service_bg(&self);
-    }
+      // Fallback when fg2bg is idle: wait until Core 1 has actually parked (`g_drum_req_sent == true`)
+      // so Core 0 never mutates `ram[]` or MMU tables concurrently with an in-flight Core-1 cycle.
+      if (unlikely(g_drum_req_sent && g_drum_sync_status.load(std::memory_order_acquire) < 0)) {
+        drum_service_bg(&self);
+      }
 #endif
+      if (unlikely(g_emudsk_req.status.load(std::memory_order_acquire) < 0)) {
+        emudsk_service_bg(&self);
+      }
+    }
     // Yield after every chore (or empty pop), exactly like Centipede.
     // The scheduler pumps USB between every coro_resume.
     coro_yield(&self);

@@ -102,11 +102,11 @@ int main() {
   int v2 = drum_pick_lru_victim(deep65280_mmu, /*mmu_enabled=*/true, 0x3F);
   CHECK(v2 == 18, "after touching 17, LRU victim advances to 18 (got %d)", v2);
 
-  // Force g_lru_clock 32-bit wrap and verify rebasing keeps working cleanly.
+  // Force g_lru_clock near 32-bit wrap and verify Core-0 LRU rebasing keeps working cleanly.
   g_lru_clock = 0xFFFFFFFEu;
   drum_touch_frame_sram(18);
-  drum_touch_frame_sram(19);  // wraps to 0 -> rebases to 2!
-  CHECK(g_lru_clock == 2 && g_frame_lru_tick[19] == 2 && g_frame_lru_tick[18] == 1, "g_lru_clock wrap rebase");
+  int v3 = drum_pick_lru_victim(deep65280_mmu, /*mmu_enabled=*/true, 0x3F);
+  CHECK(v3 >= 0 && g_lru_clock == 2 && g_frame_lru_tick[18] == 1, "g_lru_clock wrap rebase");
 
   // 3. Randomized 2,000-step 2 MB (256 blocks) write/swap/verify stress test!
   memset(sram, 0, sizeof(sram));
@@ -176,12 +176,47 @@ int main() {
   }
   CHECK(g_drum_swap_outs > 500 && g_drum_swap_ins > 400,
         "expected heavy swapping in 2MB stress test (outs=%u, ins=%u)", g_drum_swap_outs, g_drum_swap_ins);
+  uint32_t stress_outs = g_drum_swap_outs;
+  uint32_t stress_ins = g_drum_swap_ins;
+
+  // Test 5: Deferred unmapped-slot write buffering & replay (6809E IRQ stacking during drum miss).
+  // Verify that a 12-byte stack push targeting an unmapped slot does not corrupt Block $00
+  // and replays cleanly into the newly swapped-in block.
+  {
+    drum_init_tables(0x3Fu, /*pin_block0=*/true, 32);
+    memset(sram, 0, sizeof(sram));
+    // Put sentinel bytes in Block $00 (frame 0) at stack offset $01F0..$01FB.
+    for (int i = 0; i < 12; i++) sram[0x01F0 + i] = (uint8_t)(0xA0 + i);
+
+    uint8_t active_blk[8] = {0x16, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x3F};
+    g_drum_unmapped_slots = 0x01u;  // slot 0 (block $16) unmapped
+    for (int i = 0; i < 12; i++) {
+      bool buffered = drum_buffer_unmapped_write((uint16_t)(0x01F0 + i), (uint8_t)(0x50 + i), active_blk);
+      CHECK(buffered, "deferred write %d to unmapped slot 0 should be buffered", i);
+    }
+    // Writes to a mapped slot (slot 1) must NOT be intercepted.
+    CHECK(!drum_buffer_unmapped_write(0x2010, 0x99, active_blk), "mapped slot 1 should not be buffered");
+    // Block $00 must be completely untouched.
+    for (int i = 0; i < 12; i++) {
+      CHECK(sram[0x01F0 + i] == (uint8_t)(0xA0 + i), "Block $00 corrupted at offset 0x%04X", 0x01F0 + i);
+    }
+    // Simulate Core 0 loading block $16 into frame 5, then replaying deferred writes.
+    int f16 = drum_touch_or_alloc_sram(0x16);
+    CHECK(f16 > 0 && f16 < 31, "expected valid frame for block $16, got %d", f16);
+    drum_replay_deferred_writes(sram, 0x3Fu);
+    CHECK(g_drum_deferred_write_count == 0 && g_drum_unmapped_slots == 0,
+          "deferred write state should reset after replay");
+    for (int i = 0; i < 12; i++) {
+      uint8_t got = sram[((uint32_t)f16 << 13) | (0x01F0 + i)];
+      CHECK(got == (uint8_t)(0x50 + i), "replayed byte %d mismatch: got 0x%02X", i, got);
+    }
+  }
 
   if (failures) {
     printf("tether_drum_test: %d FAILURES\n", failures);
     return 1;
   }
   printf("tether_drum_test: OK (2MB stress: %u swap-outs, %u swap-ins, 0 mismatches)\n",
-         g_drum_swap_outs, g_drum_swap_ins);
+         stress_outs, stress_ins);
   return 0;
 }

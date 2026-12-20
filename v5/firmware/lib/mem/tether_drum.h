@@ -44,10 +44,10 @@ enum TetherDrumOp : uint8_t {
 static constexpr uint8_t  DRUM_NO_FRAME   = 0xFFu;
 static constexpr uint16_t DRUM_NO_BLOCK   = 0xFFFFu;
 static constexpr uint8_t  DRUM_MAX_FRAMES = 32u;
-// 20 bus cycles (~6 us at 3.3 MHz, ~22 us at 0.895 MHz) guarantees any in-flight multi-byte store
-// (`STD $FFA4`, `PSHU`) or unmasked interrupt stacking finishes and the 6809E/6309E enters hardware HALT
-// before Core 1 signals Core 0 (`FG2BG_DRUM_SYNC`), without relying on tri-stated `abus == 0xFFFF`.
-static constexpr uint8_t DRUM_HALT_SETTLE_CYCLES = 20u;
+// 32 bus cycles (~10 us at 3.3 MHz, ~36 us at 0.895 MHz) guarantees any in-flight multi-byte store
+// (`STD $FFA4`, `PSHU`) plus a full 18-cycle 6809E IRQ stacking/vector sequence finishes and the CPU
+// enters hardware HALT before Core 1 signals Core 0 (`FG2BG_DRUM_SYNC`) and tri-states the data bus.
+static constexpr uint8_t DRUM_HALT_SETTLE_CYCLES = 32u;
 
 #if USE_TETHER_DRUM
 
@@ -74,7 +74,53 @@ static volatile uint8_t  g_drum_req_countdown = 0;
 static volatile bool     g_drum_req_sent      = false;
 static std::atomic<int8_t> g_drum_sync_status{0};  // -1 while Core 0 swap pending, 0 when ready
 
-static __attribute__((noinline)) uint32_t IN_RAM drum_lru_clock_wrap() {
+// Unmapped-slot write buffer (Centipede 32z / Gerbil):
+// On a real CoCo 2 motherboard, HALT# asserted after cycle N is not sampled until cycle N+1+.
+// If a 60 Hz PIA0 IRQ or ACIA IRQ fires on cycle N+1 right after `STB $FF91` (switching to a task
+// whose stack slot was evicted to drum), the 6809E pushes 12 register bytes before entering HALT.
+// Capturing writes to unmapped slots here prevents corrupting kernel block $00 and replays the
+// exact bytes into the newly swapped-in block inside `drum_service_bg()` before releasing HALT#.
+struct DrumDeferredWrite {
+  uint8_t  blk;
+  uint8_t  val;
+  uint16_t off;
+};
+static constexpr uint8_t DRUM_MAX_DEFERRED_WRITES = 32u;
+static DrumDeferredWrite g_drum_deferred_writes[DRUM_MAX_DEFERRED_WRITES];
+static volatile uint8_t  g_drum_deferred_write_count = 0;
+static volatile uint8_t  g_drum_unmapped_slots       = 0;
+
+static FORCE_INLINE bool IN_RAM drum_buffer_unmapped_write(uint16_t abus, uint8_t val,
+                                                           const uint8_t active_blk[8]) {
+  uint8_t slot = (uint8_t)(abus >> 13);
+  if (likely((g_drum_unmapped_slots & (uint8_t)(1u << slot)) == 0)) {
+    return false;
+  }
+  uint8_t cnt = g_drum_deferred_write_count;
+  if (cnt < DRUM_MAX_DEFERRED_WRITES) {
+    g_drum_deferred_writes[cnt].blk = active_blk[slot];
+    g_drum_deferred_writes[cnt].val = val;
+    g_drum_deferred_writes[cnt].off = (uint16_t)(abus & 0x1FFFu);
+    g_drum_deferred_write_count = (uint8_t)(cnt + 1u);
+  }
+  return true;
+}
+
+static inline void drum_replay_deferred_writes(uint8_t* ram_base, uint8_t mask) {
+  uint8_t cnt = g_drum_deferred_write_count;
+  for (uint8_t i = 0; i < cnt; i++) {
+    uint8_t b = (uint8_t)(g_drum_deferred_writes[i].blk & mask);
+    uint8_t f = g_block_to_frame[b];
+    if (f < DRUM_MAX_FRAMES) {
+      ram_base[((uint32_t)f << 13) | g_drum_deferred_writes[i].off] = g_drum_deferred_writes[i].val;
+      g_frame_dirty[f] = 1;
+    }
+  }
+  g_drum_deferred_write_count = 0;
+  g_drum_unmapped_slots = 0;
+}
+
+static inline uint32_t drum_lru_clock_wrap() {
   for (uint8_t i = 0; i < DRUM_MAX_FRAMES; i++) {
     g_frame_lru_tick[i] = 1;
   }
@@ -84,11 +130,7 @@ static __attribute__((noinline)) uint32_t IN_RAM drum_lru_clock_wrap() {
 
 static FORCE_INLINE void IN_RAM drum_touch_frame_sram(uint8_t f) {
   g_frame_dirty[f] = 1;
-  uint32_t tick = ++g_lru_clock;
-  if (unlikely(tick == 0)) {
-    tick = drum_lru_clock_wrap();
-  }
-  g_frame_lru_tick[f] = tick;
+  g_frame_lru_tick[f] = ++g_lru_clock;
 }
 
 // Fast Core-1 IN_RAM lookup/allocation: returns frame 0..31 on hit or virgin free frame, or -1 on cache miss.
@@ -115,10 +157,10 @@ static FORCE_INLINE uint8_t IN_RAM drum_block_frame(uint8_t blk) {
 }
 
 // Arm Core-1 `BRA -2` + `HALT#` synchronization so the CPU halts cleanly before executing against a missing block.
-// Kept out-of-line so Core-1 hot MMU handlers (`deep65280_write_mmu`, `fast_switch_task_mmu`) stay tiny and low-register.
-static __attribute__((noinline)) void IN_RAM drum_request_halt_sync() {
+// Kept tiny and barrier-free (no `stlb`!) so Centipede 32z's 1.79 MHz write->read critical path never misses E-fall;
+// `g_drum_sync_status.store(-1, release)` is issued at the Core-1 handoff right before `g_drum_req_sent = true`.
+static FORCE_INLINE void IN_RAM drum_request_halt_sync() {
   if (!g_drum_halt_pending) {
-    g_drum_sync_status.store(-1, std::memory_order_release);
     g_drum_bra_phase = 0;
     g_drum_bra_pc = 0;
     g_drum_req_countdown = DRUM_HALT_SETTLE_CYCLES;
@@ -161,6 +203,8 @@ static inline uint32_t drum_init_tables(uint8_t mask, bool pin_block0 = true,
   g_drum_req_countdown = 0;
   g_drum_req_sent = false;
   g_drum_sync_status.store(0, std::memory_order_relaxed);
+  g_drum_deferred_write_count = 0;
+  g_drum_unmapped_slots = 0;
 
   if (mask <= 0x1Fu && g_drum_num_frames >= (uint8_t)(mask + 1u)) {
     // 128 KB (16 blocks) or 256 KB (32 blocks): pre-map 1:1 into frames 0..mask; 0 swaps ever occur.
@@ -198,6 +242,9 @@ static inline uint32_t drum_init_tables(uint8_t mask, bool pin_block0 = true,
 // or unmapped $38..$3F (when !mmu_enabled). Returns frame index 0..31, or -1 if none eligible.
 static inline int drum_pick_lru_victim(const uint8_t mmu[2][8], bool mmu_enabled,
                                        uint8_t mask, uint32_t extra_protected_mask = 0) {
+  if (unlikely(g_lru_clock >= 0xF0000000u)) {
+    drum_lru_clock_wrap();
+  }
   uint32_t prot = extra_protected_mask;
   for (uint8_t f = 0; f < g_drum_num_frames; f++) {
     if (g_frame_pinned[f]) prot |= (1u << f);
@@ -230,8 +277,12 @@ static inline int drum_pick_lru_victim(const uint8_t mmu[2][8], bool mmu_enabled
 #else  // !USE_TETHER_DRUM
 
 static constexpr bool g_drum_halt_pending = false;
+static constexpr uint8_t g_drum_unmapped_slots = 0;
 static constexpr uint32_t g_drum_swap_outs = 0;
 static constexpr uint32_t g_drum_swap_ins = 0;
+
+static FORCE_INLINE bool IN_RAM drum_buffer_unmapped_write(uint16_t, uint8_t, const uint8_t[8]) { return false; }
+static inline void drum_replay_deferred_writes(uint8_t*, uint8_t) {}
 
 static FORCE_INLINE int IN_RAM drum_touch_or_alloc_sram(uint8_t blk) { return (int)(blk & 0x1Fu); }
 static FORCE_INLINE uint8_t IN_RAM drum_block_frame(uint8_t blk) { return (uint8_t)(blk & 0x1Fu); }

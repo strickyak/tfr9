@@ -302,6 +302,13 @@ struct GerbilGimePolicy {
 
   static FORCE_INLINE void Write(uint, uint abus, byte dbus) {
     if (likely(abus < 0xFF00u)) {
+#if USE_TETHER_DRUM
+      if (unlikely(g_drum_unmapped_slots != 0 && abus < 0xFE00u)) {
+        if (drum_buffer_unmapped_write((uint16_t)abus, dbus, active_mmu_blk)) {
+          return;
+        }
+      }
+#endif
       // On CoCo 3 (just like CoCo 1/2 SAM), writes to $8000..$FDFF always go through the MMU
       // to underlying RAM even when TY=0 ($FFDE), enabling cold-boot ROM-to-RAM copy + patching,
       // and when TY=1 ($FFDF) both reads and writes access RAM (incl. $E0E1..$E0F0 MMU tables).
@@ -530,17 +537,52 @@ FORCE_INLINE void GerbilForegroundLoop() {
               pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
             }
           }
-          goto gerbil_drum_post_cycle;
+          if (!fg_halt_active) {
+            GerbilAssertHalt();
+          }
+        } else {
+          Policy::Write(signals, abus, dbus);
+          if (unlikely(g_config.trace_writes)) {
+            if (unlikely(pending_write_chore != 0)) {
+              GerbilPushChore(pending_write_chore);
+            }
+            pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
+          }
+          if (unlikely(g_drum_halt_pending && !fg_halt_active)) {
+            GerbilAssertHalt();
+          }
         }
-      }
+      } else
 #endif
-      Policy::Write(signals, abus, dbus);
-      if (unlikely(g_config.trace_writes)) {
-        if (unlikely(pending_write_chore != 0)) {
-          GerbilPushChore(pending_write_chore);
+      {
+        Policy::Write(signals, abus, dbus);
+        if (unlikely(g_config.trace_writes)) {
+          if (unlikely(pending_write_chore != 0)) {
+            GerbilPushChore(pending_write_chore);
+          }
+          pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
         }
-        pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
       }
+      // Fast-return from write cycles (tight Phase-4 -> next Read deadline at 1.79 MHz CoCo 2 double speed):
+      // skip flow-control, drum countdown, RESET, NMI/CART fuses here and run them in the ~500 ns idle slack
+      // after `gerbil_program_put_word` on every read cycle.
+      if (!g_freeze_cycles) {
+        uint8_t h_idx = g_cycle_history_idx++;
+        g_cycle_history[h_idx].abus = (uint16_t)abus;
+        g_cycle_history[h_idx].dbus = dbus;
+        g_cycle_history[h_idx].flags = 0u;
+      }
+      if constexpr (Policy::kHasGimeTimer) {
+        if (unlikely(g_gime_timer_reload != 0)) {
+          if (--g_gime_timer_count == 0) {
+            g_gime_timer_count = g_gime_timer_reload;
+            if ((g_gime_init0 & 0x20u) && (g_gime_firqenr & 0x20u)) {
+              GerbilAssertCart();
+            }
+          }
+        }
+      }
+      continue;
     }
 
 #if USE_TETHER_DRUM
@@ -552,7 +594,7 @@ gerbil_drum_post_cycle:
         }
         if (--g_drum_req_countdown == 0) {
           g_drum_bra_phase = 2;
-          __dmb();
+          g_drum_sync_status.store(-1, std::memory_order_release);
           g_drum_req_sent = true;
           __dmb();
           (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
@@ -565,10 +607,10 @@ gerbil_drum_post_cycle:
       uint8_t h_idx = g_cycle_history_idx++;
       g_cycle_history[h_idx].abus = (uint16_t)abus;
       g_cycle_history[h_idx].dbus = dbus;
-      g_cycle_history[h_idx].flags = reading ? 1u : 0u;
+      g_cycle_history[h_idx].flags = 1u;
     }
 
-    GerbilFlowControlCheck(reading);
+    GerbilFlowControlCheck(true);
 
     // CoCo physical RESET button pressed -> notify Core 0 to reboot cleanly!
     if (unlikely((signals & (1u << G_RESET)) == 0)) {
