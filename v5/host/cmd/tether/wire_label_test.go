@@ -64,3 +64,30 @@ func TestParseLabelKVAndMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSerialDeviceWire(t *testing.T) {
+	yes := []string{
+		"/dev/ttyACM0",
+		"/dev/serial/by-id/usb-Raspberry_Pi_Pico_E05B94A584AB7256-if00",
+		"/dev/cu.usbmodem14201",
+		"COM3",
+	}
+	for _, w := range yes {
+		if !isSerialDeviceWire(w) {
+			t.Errorf("isSerialDeviceWire(%q) = false, want true", w)
+		}
+	}
+	no := []string{
+		"",
+		"id=yksi",
+		"b=tfr9,v=911h",
+		"exec:/bin/true",
+		"tcp://127.0.0.1:9999",
+		"unix:///tmp/sock",
+	}
+	for _, w := range no {
+		if isSerialDeviceWire(w) {
+			t.Errorf("isSerialDeviceWire(%q) = true, want false", w)
+		}
+	}
+}

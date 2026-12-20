@@ -555,8 +555,45 @@ func copyUf2ToMount(uf2path, mountDir string) (string, error) {
 	return dstPath, nil
 }
 
-// RunJustReflash sends a reflash RPC to enter BOOTSEL mode, waits for
-// the Pico to appear as a USB mass storage device, copies the UF2 file
+// isSerialDeviceWire reports whether portName is a direct OS serial device path
+// (not empty, not a non-serial exec:/tcp:///unix:// transport, and not an unresolved label selector).
+func isSerialDeviceWire(portName string) bool {
+	if portName == "" || isLabelSelector(portName) {
+		return false
+	}
+	if strings.HasPrefix(portName, "exec:") ||
+		strings.HasPrefix(portName, "tcp://") ||
+		strings.HasPrefix(portName, "unix://") {
+		return false
+	}
+	return true
+}
+
+// touchBootsel1200Baud triggers RP2350 pico_stdio_usb's magic 1200-baud BOOTSEL reset
+// (tud_cdc_line_coding_cb -> rom_reset_usb_boot_extra) by opening the USB CDC port at
+// 1200 baud and closing it. Works even when Core 0's main loop / PicoRPC is wedged, as
+// long as TinyUSB's background timer IRQ is still alive.
+func touchBootsel1200Baud(portName string) error {
+	options := OpenSerialOptions{
+		PortName:        portName,
+		BaudRate:        1200,
+		DataBits:        8,
+		StopBits:        1,
+		MinimumReadSize: 1,
+		NonExclusive:    *NONEXCLUSIVE,
+	}
+	p, err := OpenSerial(options)
+	if err != nil {
+		return err
+	}
+	time.Sleep(150 * time.Millisecond)
+	_ = p.Close()
+	return nil
+}
+
+// RunJustReflash sends a reflash RPC to enter BOOTSEL mode (falling back to a
+// 1200-baud USB CDC touch on direct serial devices if PicoRPC fails/times out),
+// waits for the Pico to appear as a USB mass storage device, copies the UF2 file
 // to it directly (no /bin/sh), and waits for reboot/unmount.
 func RunJustReflash(uf2path string) {
 	if st, err := os.Stat(uf2path); err != nil || st.IsDir() || st.Size() == 0 {
@@ -566,19 +603,30 @@ func RunJustReflash(uf2path string) {
 
 	ch, disconnect := justConnect("just-reflash")
 	resp, err := PicoRpcCall(ch, "reflash", nil, 5*time.Second)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "just-reflash: FAIL: %v\n", err)
-		os.Exit(1)
+	if err == nil && resp.Status == 0 {
+		// Close the serial port so the host can cleanly re-enumerate when the Pico reboots.
+		disconnect()
+		fmt.Printf("just-reflash: Pico entering BOOTSEL mode, waiting for mount...\n")
+	} else {
+		disconnect()
+		var reason string
+		if err != nil {
+			reason = err.Error()
+		} else {
+			reason = fmt.Sprintf("status=%d %s", resp.Status, resp.Message)
+		}
+		if !isSerialDeviceWire(*WIRE) {
+			fmt.Fprintf(os.Stderr, "just-reflash: FAIL: %s\n", reason)
+			os.Exit(1)
+		}
+		fmt.Fprintf(os.Stderr, "just-reflash: PicoRPC reflash failed (%s); falling back to 1200-baud BOOTSEL touch on %s...\n", reason, *WIRE)
+		time.Sleep(150 * time.Millisecond)
+		if berr := touchBootsel1200Baud(*WIRE); berr != nil {
+			fmt.Fprintf(os.Stderr, "just-reflash: 1200-baud fallback FAIL: %v\n", berr)
+			os.Exit(1)
+		}
+		fmt.Printf("just-reflash: 1200-baud BOOTSEL signal sent, waiting for mount...\n")
 	}
-	if resp.Status != 0 {
-		fmt.Fprintf(os.Stderr, "just-reflash: FAIL: status=%d %s\n", resp.Status, resp.Message)
-		os.Exit(1)
-	}
-
-	// Close the serial port so the host can cleanly re-enumerate when the Pico reboots.
-	disconnect()
-
-	fmt.Printf("just-reflash: Pico entering BOOTSEL mode, waiting for mount...\n")
 	time.Sleep(1 * time.Second)
 	var mounts []string
 	deadline := time.Now().Add(12 * time.Second)
