@@ -33,8 +33,12 @@ type PakManifest struct {
 	HasPassCtrlC bool
 	Os9Level     int
 	HasOs9Level  bool
-	Coco3Display bool
-	HasCoco3     bool
+	Coco3Display   bool
+	HasCoco3       bool
+	PassiveBoot    bool
+	HasPassiveBoot bool
+	RamVerbose     bool
+	HasRamVerbose  bool
 	Foggynet       bool
 	HasFoggynet    bool
 	FoggynetDrives [4]string
@@ -112,6 +116,12 @@ func parseManifestReader(r io.Reader) PakManifest {
 		case "coco3_display":
 			m.HasCoco3 = true
 			m.Coco3Display = (val == "true" || val == "1" || val == "yes")
+		case "passive_boot":
+			m.HasPassiveBoot = true
+			m.PassiveBoot = (val == "true" || val == "1" || val == "yes")
+		case "ram_verbose":
+			m.HasRamVerbose = true
+			m.RamVerbose = (val == "true" || val == "1" || val == "yes")
 		case "foggynet":
 			m.HasFoggynet = true
 			m.Foggynet = (val == "true" || val == "1" || val == "yes")
@@ -338,6 +348,9 @@ func ApplyPakManifestDefaults(m PakManifest, explicitFlags map[string]bool) {
 	}
 	if m.HasCoco3 && !explicitFlags["coco3"] {
 		*COCO3 = m.Coco3Display
+	}
+	if m.HasRamVerbose && !explicitFlags["ram_verbose"] {
+		*RAM_VERBOSE = m.RamVerbose
 	}
 	if m.HasFoggynet && !explicitFlags["foggynet"] {
 		*FOGGYNET = m.Foggynet

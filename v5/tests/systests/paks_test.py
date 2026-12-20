@@ -1202,9 +1202,36 @@ def test_h6309_coco3_eou(board, pak_path):
         _test_eou_common(board, pak_path, "h6309-coco3-nitros9-eou", expect_cpu_substr="6309 (Native Mode)", ram_arg="2m")
 
 
+def test_centiscope(board, pak_path):
+    """centiscope.pak on centipede32z: passive bus trace emits cy-F/cy-r/cy-w cycles & mirrors VDG screen."""
+    log_path = log_for(board, "centiscope")
+    sess = WebPakSession(board, pak_path, log_path=log_path)
+    try:
+        assert sess.wait_http(20), "tether web server did not come up"
+        deadline = time.monotonic() + 20.0
+        saw_read = False
+        saw_write = False
+        while time.monotonic() < deadline:
+            if os.path.isfile(log_path):
+                with open(log_path, "r", errors="replace") as f:
+                    txt = f.read()
+                if "cy-F " in txt or "cy-r " in txt:
+                    saw_read = True
+                if "cy-w " in txt:
+                    saw_write = True
+                if saw_read and saw_write:
+                    break
+            time.sleep(0.25)
+        assert saw_read, "centiscope.pak did not emit any read/FIC cycle lines (cy-F / cy-r)"
+        assert saw_write, "centiscope.pak did not emit any write cycle lines (cy-w)"
+    finally:
+        sess.close()
+
+
 PAK_TESTS = {
     "turbo9os": test_turbo9os,
     "turbolab": test_turbolab,
+    "centiscope": test_centiscope,
     "flat65280-nitros9-l1": test_flat65280_l1,
     "deep65280-nitros9-l2": test_deep65280_l2,
     "jamesbrown": test_jamesbrown,

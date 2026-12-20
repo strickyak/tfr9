@@ -1,0 +1,6 @@
+name = centiscope
+version = v5
+description = Passive 6809/6309 Bus Cycle Logic Analyzer for CoCo 1, 2, and 3 (Centipede 32z)
+boards = centipede32z
+passive_boot = true
+ram_verbose = true

@@ -571,7 +571,11 @@ func main() {
 			os.Exit(1)
 		}
 		pm.ApplyPreBootHooks(hooks)
-		RunBootPak(pm.VfsPath, pakArgv, 0, false)
+		bootFlags := 0
+		if pm.Manifest.PassiveBoot {
+			bootFlags |= 0x04 // BOOT_REQ_FLAG_PASSIVE: skip active gspoon bus driving (CoCo 1/2/3 safe)
+		}
+		RunBootPak(pm.VfsPath, pakArgv, bootFlags, false)
 		pm.StartPostBootHooks(hooks)
 		// Do not return, continue to normal console (serving /pak)
 	}

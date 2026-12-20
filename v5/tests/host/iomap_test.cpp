@@ -99,6 +99,15 @@ static void TestCoco2VsCoco3GimeOwnership() {
   CHECK(m3.OwnerOf(0xFFF0) == nullptr, "coco3 leaves vectors to real CoCo 3 motherboard");
   CHECK(m3.OwnerOf(0xFF80) && !strcmp(m3.OwnerOf(0xFF80), "emudsk"), "coco3 still claims emudsk");
   CHECK(m3.OwnerOf(0xFF88) && !strcmp(m3.OwnerOf(0xFF88), "acia"), "coco3 still claims acia");
+
+  // Passive CentiScope claims ZERO RP2350 I/O addresses on both coco2 and coco3.
+  IoMap cs2, cs3;
+  ClaimCorePorts(cs2, kCorePorts, kNumCorePorts, "coco2", "centiscope", "passive");
+  ClaimCorePorts(cs3, kCorePorts, kNumCorePorts, "coco3", "centiscope", "passive");
+  for (uint32_t a = 0xFF00; a <= 0xFFFF; a++) {
+    CHECK(cs2.OwnerOf((uint16_t)a) == nullptr, "coco2/centiscope must claim zero ports (saw 0x%04x)", a);
+    CHECK(cs3.OwnerOf((uint16_t)a) == nullptr, "coco3/centiscope must claim zero ports (saw 0x%04x)", a);
+  }
 }
 
 // Golden addresses for existing guest images and Diller's jamesbrown L2.

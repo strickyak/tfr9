@@ -15,6 +15,7 @@
 static constexpr uint32_t BOOT_REQ_MAGIC = 0x50414B35u;  // 'PAK5'
 static constexpr uint8_t  BOOT_REQ_FLAG_STAY_IN_REPL   = 0x01u;
 static constexpr uint8_t  BOOT_REQ_FLAG_BOOTED_VIA_RPC = 0x02u;
+static constexpr uint8_t  BOOT_REQ_FLAG_PASSIVE        = 0x04u;  // Skip active gspoon bus driving on Centipede 32z (CoCo 1/2/3 passive trace)
 
 struct BootRequest {
   uint32_t magic;
@@ -63,6 +64,23 @@ inline void boot_req_set(uint8_t flags, const char* pak_path,
   }
   g_boot_req.crc32 = boot_req_crc32(&g_boot_req);
   g_boot_req.magic = BOOT_REQ_MAGIC;
+}
+
+inline bool boot_req_peek(BootRequest* out) {
+  if (g_boot_req.magic != BOOT_REQ_MAGIC) {
+    return false;
+  }
+  if (g_boot_req.crc32 != boot_req_crc32(&g_boot_req)) {
+    return false;
+  }
+  if (out) {
+    *out = g_boot_req;
+    out->pak_path[sizeof(out->pak_path) - 1] = '\0';
+    if (out->argv_len > sizeof(out->argv_buf)) {
+      out->argv_len = sizeof(out->argv_buf);
+    }
+  }
+  return true;
 }
 
 inline bool boot_req_take(BootRequest* out) {

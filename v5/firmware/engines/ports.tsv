@@ -32,6 +32,7 @@ target	coco2	hatvan	coco2	gerbil_gep9
 target	coco2	fuzix	coco2	gerbil_gime
 target	coco2	rsbasic	coco2	gerbil_sam64k
 target	coco2	rsbasic	coco3	gerbil_gime
+target	coco2	centiscope	passive	gerbil_centiscope
 
 # --- coco3 (Centipede 32z in a real CoCo 3: Gerbil PIO, motherboard already has GIME/MMU/RAM) ---
 target	coco3	nitros9l1	flat65280	gerbil_io
@@ -41,6 +42,7 @@ target	coco3	nitros9l2	coco3	gerbil_io
 target	coco3	hatvan	coco2	gerbil_gep9
 target	coco3	fuzix	coco2	gerbil_io
 target	coco3	rsbasic	coco3	gerbil_io
+target	coco3	centiscope	passive	gerbil_centiscope
 
 # === 2. Host motherboard reserved ranges (cartridge/enhancements must never overlap these) ===
 host	coco2	*	coco_pia	0xff00	0xff3f
@@ -49,6 +51,8 @@ host	coco3	*	coco_pia	0xff00	0xff3f
 host	coco3	*	coco_sam	0xffc0	0xffdf
 host	coco3	gerbil_io	coco3_gime	0xff90	0xffbf
 host	coco3	gerbil_io	coco3_vectors	0xfff0	0xffff
+host	coco3	gerbil_centiscope	coco3_gime	0xff90	0xffbf
+host	coco3	gerbil_centiscope	coco3_vectors	0xfff0	0xffff
 
 # === 3. Core RP2350-claimed I/O register ranges per (on, run, for) ===
 # --- tfr911h: turbo9os / turbolab for turbo9sim ---

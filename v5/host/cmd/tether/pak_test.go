@@ -48,6 +48,8 @@ boards = tfr911h, centipede32z
 pass_ctrl_c = true
 os9_level = 2
 coco3_display = false
+passive_boot = true
+ram_verbose = true
 foggynet = true
 foggynet_drive0 = hdb_dw0.dsk
 foggynet_drive1 = hdb_dw1.dsk
@@ -70,6 +72,12 @@ rw = disk0.dsk, disk1.dsk
 	if !m.HasFoggynet || !m.Foggynet {
 		t.Fatalf("expected foggynet=true, got %+v", m)
 	}
+	if !m.HasPassiveBoot || !m.PassiveBoot {
+		t.Fatalf("expected passive_boot=true, got %+v", m)
+	}
+	if !m.HasRamVerbose || !m.RamVerbose {
+		t.Fatalf("expected ram_verbose=true, got %+v", m)
+	}
 	if m.FoggynetDrives[0] != "hdb_dw0.dsk" || m.FoggynetDrives[1] != "hdb_dw1.dsk" {
 		t.Fatalf("unexpected foggynet drives: %+v", m.FoggynetDrives)
 	}
@@ -82,26 +90,36 @@ rw = disk0.dsk, disk1.dsk
 
 	prevFoggy := *FOGGYNET
 	prevDw0 := *DW_DRIVE0
+	prevRamVerbose := *RAM_VERBOSE
 	defer func() {
 		*FOGGYNET = prevFoggy
 		*DW_DRIVE0 = prevDw0
+		*RAM_VERBOSE = prevRamVerbose
 	}()
 
-	fm := PakManifest{Foggynet: true, HasFoggynet: true, FoggynetDrives: [4]string{"hdb_dw0.dsk"}}
+	fm := PakManifest{Foggynet: true, HasFoggynet: true, RamVerbose: true, HasRamVerbose: true, FoggynetDrives: [4]string{"hdb_dw0.dsk"}}
 	*FOGGYNET = false
 	*DW_DRIVE0 = ""
+	*RAM_VERBOSE = false
 	ApplyPakManifestDefaults(fm, map[string]bool{})
 	if !*FOGGYNET {
 		t.Fatalf("expected ApplyPakManifestDefaults to enable *FOGGYNET")
+	}
+	if !*RAM_VERBOSE {
+		t.Fatalf("expected ApplyPakManifestDefaults to enable *RAM_VERBOSE")
 	}
 	if *DW_DRIVE0 != "hdb_dw0.dsk" {
 		t.Fatalf("expected ApplyPakManifestDefaults to set *DW_DRIVE0, got %q", *DW_DRIVE0)
 	}
 	*FOGGYNET = false
+	*RAM_VERBOSE = false
 	*DW_DRIVE0 = "/custom.dsk"
-	ApplyPakManifestDefaults(fm, map[string]bool{"foggynet": true, "dw0": true})
+	ApplyPakManifestDefaults(fm, map[string]bool{"foggynet": true, "dw0": true, "ram_verbose": true})
 	if *FOGGYNET {
 		t.Fatalf("expected explicit -foggynet=false to win over manifest foggynet=true")
+	}
+	if *RAM_VERBOSE {
+		t.Fatalf("expected explicit -ram_verbose=false to win over manifest ram_verbose=true")
 	}
 	if *DW_DRIVE0 != "/custom.dsk" {
 		t.Fatalf("expected explicit -dw0 to win over manifest foggynet_drive0, got %q", *DW_DRIVE0)

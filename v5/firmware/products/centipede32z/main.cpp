@@ -140,6 +140,7 @@ uint32_t __uninitialized_ram(boot_mode_check);
 volatile bool startup_e_clock_detected = false;
 volatile bool coco_running = false;
 volatile bool spoon_has_work = false;
+volatile bool g_passive_boot = false;
 
 // Core + VFS + Console + Tcl libraries (order: vfs_rpc -> console -> tcl_io -> vfs -> gspoon fwd -> littlefs)
 #include "config.h"
@@ -274,9 +275,17 @@ static void ResetCycleStreamForNewSession() {
   g_cycle_buf_count = 0;
   g_pkt_write_counter_lsb = 0;
   g_compress_needs_reset = true;
+  if (g_launch_mode == LAUNCH_CENTISCOPE) {
+    g_cpu_tracker.Reset();
+  }
 }
 
 static bool IsRomPredicateForCompression(addr16 addr) {
+  if (g_launch_mode == LAUNCH_CENTISCOPE) {
+    // Passive CentiScope observes arbitrary CoCo 1/2/3 ROM/RAM without knowing ROM contents:
+    // never omit dbus bytes from read cycles!
+    return false;
+  }
   if (!SamTyBit) {
     if (g_gime_rom_mode) {
       return 0x8000u <= addr && addr < 0xFE00u;
@@ -719,7 +728,9 @@ static void spoon_task(Coro& self) {
       coro_yield(&self);
       continue;
     }
-    GerbilReleaseHalt();
+    if (!g_passive_boot) {
+      GerbilReleaseHalt();
+    }
     gspoon::BackgroundSpoonFeeder(&self);
     spoon_has_work = false;
   }
@@ -792,18 +803,43 @@ static FORCE_INLINE bool detect_e_clock_sram() {
 void IN_RAM centipede_core1_entry() {
   save_and_disable_interrupts();
 
-  if (!detect_e_clock_sram()) {
-    // No CoCo E clock yet — start USB-only Tcl REPL on Core 0 and poll until CoCo powers on.
+  if (g_passive_boot) {
+    // Passive boot (e.g. centiscope.pak): never run active gspoon bus driving (CoCo 1/2/3 safe).
+    // Keep CoCo cleanly in HALT+RESET while Core 0 runs run.tcl over USB, then release both
+    // right as the passive observer loop starts so we capture cold boot from $FFFE/$FFFF.
+    (void)detect_e_clock_sram();
     spoon_has_work = true;
-    while (!detect_e_clock_sram()) {
-      for (volatile uint i = 0; i < 2500000; i++) {}
+    while (true) {
+      uint z = 0;
+      if (bg2fg.pop(z) && (z >> 24) == BG2FG_EXIT_CONSOLE) {
+        break;
+      }
+      tight_loop_contents();
     }
+    pio_sm_set_enabled(pio0, 0, false);
+    pio_sm_clear_fifos(pio0, 0);
+    pio_sm_restart(pio0, 0);
+    pio_sm_exec(pio0, 0, pio_encode_jmp(0));
+    pio_sm_set_enabled(pio0, 0, true);
+    gpio_set_dir(G_HALT, GPIO_IN);
+    for (volatile uint i = 0; i < 10000; i++) {}
+    gpio_set_dir(G_RESET, GPIO_IN);
+  } else {
+    if (!detect_e_clock_sram()) {
+      // No CoCo E clock yet — start USB-only Tcl REPL on Core 0 and poll until CoCo powers on.
+      spoon_has_work = true;
+      while (!detect_e_clock_sram()) {
+        for (volatile uint i = 0; i < 2500000; i++) {}
+      }
+    }
+
+    // CoCo E/Q clocks are running: spoonfeed PMODE4 Tcl console until `bye` (`BG2FG_EXIT_CONSOLE`)!
+    gspoon::SpoonfeedConsoleOnReset();
   }
 
-  // CoCo E/Q clocks are running: spoonfeed PMODE4 Tcl console until `bye` (`BG2FG_EXIT_CONSOLE`)!
-  gspoon::SpoonfeedConsoleOnReset();
-
-  PUSH_TO_BG(FG2BG_START_KEYBOARD_INJECTOR, 0, 0);
+  if (g_launch_mode != LAUNCH_CENTISCOPE) {
+    PUSH_TO_BG(FG2BG_START_KEYBOARD_INJECTOR, 0, 0);
+  }
   coco_running = true;
 
   // Tail-call the specialized IN_RAM Gerbil foreground engine selected by Core 0 at `bye`!
@@ -874,6 +910,9 @@ int main() {
   stdio_usb_init();
   safe_adjust_flash_speed();
 
+  BootRequest peek_req;
+  g_passive_boot = boot_req_peek(&peek_req) && ((peek_req.flags & BOOT_REQ_FLAG_PASSIVE) != 0);
+
   // Hold CoCo HALT# and RESET# low across startup LED blink so 6809E + PIAs reset cleanly.
   gpio_put(G_HALT, 0);  gpio_set_dir(G_HALT, GPIO_OUT);
   gpio_put(G_RESET, 0); gpio_set_dir(G_RESET, GPIO_OUT);
@@ -883,8 +922,10 @@ int main() {
     gpio_put(G_LED, 0);
     sleep_ms(120);
   }
-  gpio_set_dir(G_RESET, GPIO_IN);
-  gpio_set_dir(G_HALT, GPIO_IN);
+  if (!g_passive_boot) {
+    gpio_set_dir(G_RESET, GPIO_IN);
+    gpio_set_dir(G_HALT, GPIO_IN);
+  }
 
   FlashLabel::PrintLabel();
   init_lfs();

@@ -294,6 +294,24 @@ void IN_RAM DriveConsole() {
           return;
         }
 
+        if (g_launch_mode == LAUNCH_CENTISCOPE) {
+          // Cold-reset the CoCo cleanly and enter purely passive observation from $FFFE/$FFFF.
+          GPoke1(0x0071, 0);
+          GPoke1(0x0072, 0);
+          GPoke1(0x0073, 0);
+          GPoke1(0xFEED, 0);
+          gpio_put(G_RESET, 0);
+          gpio_set_dir(G_RESET, GPIO_OUT);
+          for (volatile uint i = 0; i < 200000; i++) {}
+          pio_sm_set_enabled(kPio, kSm, false);
+          pio_sm_clear_fifos(kPio, kSm);
+          pio_sm_restart(kPio, kSm);
+          pio_sm_exec(kPio, kSm, pio_encode_jmp(0));
+          pio_sm_set_enabled(kPio, kSm, true);
+          gpio_set_dir(G_RESET, GPIO_IN);
+          return;
+        }
+
         if (g_launch_mode == LAUNCH_HOST_COCO3) {
           // Real CoCo 3 (`on coco3 ...` / `gerbil_io`): clear warm-start flags and jump through host ($FFFE).
           GPoke1(0x0071, 0);
@@ -425,7 +443,7 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
   rpc::g_vfs_coro = coro_self;
   g_centipede_launch_prepared = false;
 
-  if (::startup_e_clock_detected) {
+  if (::startup_e_clock_detected && !::g_passive_boot) {
     draw_bug_pmode4_splash_screen();
     SleepMillis(coro_self, BUG_SPLASH_MILLIS);
   }

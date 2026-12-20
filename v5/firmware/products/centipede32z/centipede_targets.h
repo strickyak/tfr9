@@ -14,6 +14,7 @@ enum CentipedeLaunchMode : uint8_t {
   LAUNCH_HOST_COCO3    = 2,
   LAUNCH_PRELOAD_DECB  = 3,
   LAUNCH_OS_DIRECT     = 4,
+  LAUNCH_CENTISCOPE    = 5,
 };
 
 inline CentipedeLaunchMode g_launch_mode = LAUNCH_RSBASIC_COCO2;
@@ -570,6 +571,40 @@ static void setup_centipede_fuzix_coco3() {
   g_launch_initial_sp = 0;
 }
 
+// ── 14. coco2|coco3 / centiscope / passive (`gerbil_centiscope`) ──
+// Purely passive CoCo 1/2/3 bus cycle observer: drives zero I/O ports, zero ROM/RAM substitution.
+static void setup_centipede_centiscope() {
+  is_an_os9 = false;
+  keyboard_injector::coco3_mode = false;
+  g_sam64k_ram_enabled = false;
+  g_disk11_rom_enabled = false;
+  g_floppy_enabled = false;
+  g_gime_rom_mode = false;
+  g_deep_mmu_active = false;
+  SamP1Bit = false;
+  SamTyBit = false;
+  g_sam_bits = 0;
+  g_pia1_ff22 = 0;
+  g_pia1_crb = 0x34;
+  g_fg2bg_push_fail = 0;
+  memset(ram, 0, 65536);
+
+  // Default to full read+write cycle tracing unless explicitly overridden in Tcl Config(...).
+  auto tcl_has = [](const char* key) {
+    return global_tcl_interp &&
+           Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)key, TCL_GLOBAL_ONLY) != nullptr;
+  };
+  if (!tcl_has("trace_writes"))    g_config.trace_writes = true;
+  if (!tcl_has("trace_reads"))     g_config.trace_reads = true;
+  if (!tcl_has("centiscope_halt")) g_config.centiscope_halt = true;
+
+  IoReset();
+  IoFinish();
+  g_launch_mode = LAUNCH_CENTISCOPE;
+  g_launch_exec_addr = 0;
+  g_launch_initial_sp = 0;
+}
+
 struct CentipedeTargetLauncher {
   const char* on_host;
   const char* run_os;
@@ -578,21 +613,23 @@ struct CentipedeTargetLauncher {
 };
 
 static const CentipedeTargetLauncher kCentipedeLaunchers[] = {
-  {"coco2", "rsbasic",   "coco2",     setup_centipede_rsbasic_coco2},
-  {"coco2", "rsbasic",   "coco3",     setup_centipede_rsbasic_coco3},
-  {"coco2", "nitros9l1", "flat65280", setup_centipede_nitros9l1_coco2},
-  {"coco2", "nitros9l2", "deep65280",  setup_centipede_nitros9l2_deep_coco2},
-  {"coco2", "nitros9l2", "jamesbrown", setup_centipede_nitros9l2_jamesbrown_on_coco2},
-  {"coco2", "nitros9l2", "coco3",      setup_centipede_nitros9l2_coco3_on_coco2},
-  {"coco2", "hatvan",    "coco2",      setup_centipede_hatvan},
-  {"coco2", "fuzix",     "coco2",      setup_centipede_fuzix_coco2},
-  {"coco3", "rsbasic",   "coco3",      setup_centipede_host_coco3_rsbasic},
-  {"coco3", "nitros9l1", "flat65280",  setup_centipede_nitros9l1_coco3},
-  {"coco3", "nitros9l2", "deep65280",  setup_centipede_nitros9l2_deep_coco3},
-  {"coco3", "nitros9l2", "jamesbrown", setup_centipede_nitros9l2_jamesbrown_on_coco3},
-  {"coco3", "nitros9l2", "coco3",      setup_centipede_nitros9l2_coco3_on_coco3},
-  {"coco3", "hatvan",    "coco2",     setup_centipede_hatvan},
-  {"coco3", "fuzix",     "coco2",     setup_centipede_fuzix_coco3},
+  {"coco2", "rsbasic",    "coco2",      setup_centipede_rsbasic_coco2},
+  {"coco2", "rsbasic",    "coco3",      setup_centipede_rsbasic_coco3},
+  {"coco2", "nitros9l1",  "flat65280",  setup_centipede_nitros9l1_coco2},
+  {"coco2", "nitros9l2",  "deep65280",  setup_centipede_nitros9l2_deep_coco2},
+  {"coco2", "nitros9l2",  "jamesbrown", setup_centipede_nitros9l2_jamesbrown_on_coco2},
+  {"coco2", "nitros9l2",  "coco3",      setup_centipede_nitros9l2_coco3_on_coco2},
+  {"coco2", "hatvan",     "coco2",      setup_centipede_hatvan},
+  {"coco2", "fuzix",      "coco2",      setup_centipede_fuzix_coco2},
+  {"coco2", "centiscope", "passive",    setup_centipede_centiscope},
+  {"coco3", "rsbasic",    "coco3",      setup_centipede_host_coco3_rsbasic},
+  {"coco3", "nitros9l1",  "flat65280",  setup_centipede_nitros9l1_coco3},
+  {"coco3", "nitros9l2",  "deep65280",  setup_centipede_nitros9l2_deep_coco3},
+  {"coco3", "nitros9l2",  "jamesbrown", setup_centipede_nitros9l2_jamesbrown_on_coco3},
+  {"coco3", "nitros9l2",  "coco3",      setup_centipede_nitros9l2_coco3_on_coco3},
+  {"coco3", "hatvan",     "coco2",      setup_centipede_hatvan},
+  {"coco3", "fuzix",      "coco2",      setup_centipede_fuzix_coco3},
+  {"coco3", "centiscope", "passive",    setup_centipede_centiscope},
 };
 
 static inline const CentipedeTargetLauncher* FindCentipedeLauncher(const char* on_host,

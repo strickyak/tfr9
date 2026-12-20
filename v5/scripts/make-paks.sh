@@ -81,6 +81,11 @@ d="$STAGE_ROOT/turbolab"
 stage_pak_src turbolab "$d"
 pack_dir turbolab "$d"
 
+# 2b. centiscope.pak (Centipede 32z passive bus observer for CoCo 1/2/3)
+d="$STAGE_ROOT/centiscope"
+stage_pak_src centiscope "$d"
+pack_dir centiscope "$d"
+
 # 3. flat65280-nitros9-l1.pak (universal: TFR/911H + Centipede 32z)
 FLAT_IMG=$(find_first \
   "${V5_IMG_FLAT_BOOT:-}" \

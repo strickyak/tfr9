@@ -39,8 +39,9 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_bool("rom_disk11",   g_config.rom_disk11);
   sync_bool("floppy_fd",    g_config.floppy_fd);
   sync_bool("floppy_pc",    g_config.floppy_pc);
-  sync_bool("trace_writes", g_config.trace_writes);
-  sync_bool("trace_reads",  g_config.trace_reads);
+  sync_bool("trace_writes",    g_config.trace_writes);
+  sync_bool("trace_reads",     g_config.trace_reads);
+  sync_bool("centiscope_halt", g_config.centiscope_halt);
   sync_str("flat_img",      g_config.flat_img,     sizeof(g_config.flat_img));
   sync_str("drive0",        g_config.drive0,       sizeof(g_config.drive0));
   sync_str("drive1",        g_config.drive1,       sizeof(g_config.drive1));

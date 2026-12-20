@@ -3,11 +3,12 @@
 //
 // Spec section 5.5 / 7 / Appendix C:
 // Mirrors `firmware/engines/guts.h` (Hamster) for the CoCo 40-pin cartridge bus (`gerbil.pio`),
-// instantiated into four dedicated IN_RAM core-1 loops with zero per-cycle engine branches:
-//   - gerbil_sam64k_foreground  (CoCo 2 64 KB RAM substitution + Disk 1.1 ROM + floppy + IODriveMask)
-//   - gerbil_gime_foreground    (CoCo 3 128K/256K MMU + GIME + Palette + ROM/OS + IODriveMask)
-//   - gerbil_gep9_foreground    (Hatvan 256-byte paged Gep9MMU + RTI TaskFuse + capability-gated IODriveMask)
-//   - gerbil_io_foreground      (Pure I/O cartridge engine for real CoCo 3 + IODriveMask)
+// instantiated into dedicated IN_RAM core-1 loops with zero per-cycle engine branches:
+//   - gerbil_sam64k_foreground      (CoCo 2 64 KB RAM substitution + Disk 1.1 ROM + floppy + IODriveMask)
+//   - gerbil_gime_foreground        (CoCo 3 128K/256K MMU + GIME + Palette + ROM/OS + IODriveMask)
+//   - gerbil_gep9_foreground        (Hatvan 256-byte paged Gep9MMU + RTI TaskFuse + capability-gated IODriveMask)
+//   - gerbil_io_foreground          (Pure I/O cartridge engine for real CoCo 3 + IODriveMask)
+//   - gerbil_centiscope_foreground  (Strictly passive CoCo 1/2/3 bus logic analyzer: never drives SLENB# or D0..D7)
 //
 // Core 1 runs strictly out of SRAM with zero calls into XIP flash (`scripts/check-core1-sram.sh -s`).
 
@@ -121,15 +122,15 @@ FORCE_INLINE void IN_RAM GerbilFlowControlCheck(bool check_fifo) {
   }
 }
 
-FORCE_INLINE void IN_RAM GerbilPushRead(uint abus, byte dbus) {
-  if (abus != 0xFFFF) {
-    (void)fg2bg.push(((uint)FG2BG_READ << 24) | (abus << 8) | dbus);
-  }
-}
-
 FORCE_INLINE void IN_RAM GerbilPushChore(uint32_t chore) {
   if (unlikely(!fg2bg.push(chore))) {
     g_fg2bg_push_fail++;
+  }
+}
+
+FORCE_INLINE void IN_RAM GerbilPushRead(uint abus, byte dbus) {
+  if (abus != 0xFFFF) {
+    GerbilPushChore(((uint)FG2BG_READ << 24) | (abus << 8) | dbus);
   }
 }
 
@@ -653,6 +654,86 @@ gerbil_drum_post_cycle:
   }
 }
 
+// 5. gerbil_centiscope: Strictly passive CoCo 1 / CoCo 2 / CoCo 3 bus cycle observer.
+//    Never asserts SLENB#, NMI#, or CART#, never drives D0..D7, never tracks CoCo 3 MMU
+//    translations, and never reboots on CoCo physical RESET so resets can be traced live.
+//    Passively shadows writes into `ram[abus]` + SAM/PIA state for virtual display / `-just-get-text`,
+//    records `g_cycle_history` for `-just-get-cycles`, and optionally uses HALT# watermark flow control
+//    (`g_config.centiscope_halt`, default true) so zero cycles are lost over USB.
+void IN_RAM gerbil_centiscope_foreground() {
+  const PIO pio = pio0;
+  constexpr uint sm = 0;
+
+  gpio_set_dir(G_SLENB, GPIO_IN);
+  gpio_set_dir(G_NMI, GPIO_IN);
+  gpio_set_dir(G_CART, GPIO_IN);
+  GerbilReleaseHalt();
+
+  const bool allow_halt = g_config.centiscope_halt;
+  const bool trace_reads = g_config.trace_reads;
+  const bool trace_writes = g_config.trace_writes;
+  uint32_t pending_write_chore = 0;
+
+  while (true) {
+    const uint signals = gerbil_program_get_word(pio, sm);
+    const bool reading = ((signals & (1u << G_RW)) != 0);
+    const uint abus = (uint)(sio_hw->gpio_hi_in & 0xFFFFu);
+    byte dbus;
+
+    if (likely(reading)) {
+      // Strictly passive read: tell gerbil.pio NOT to drive SLENB# or D0..D7, then capture bus byte at E falling.
+      gerbil_program_put_word(pio, sm, 0x000u);
+      dbus = (byte)gerbil_program_get_word(pio, sm);
+
+      if (unlikely(pending_write_chore != 0)) {
+        GerbilPushChore(pending_write_chore);
+        pending_write_chore = 0;
+      }
+      if (trace_reads && likely((signals & (1u << G_RESET)) != 0)) {
+        GerbilPushRead(abus, dbus);
+      }
+
+      if (!g_freeze_cycles) {
+        uint8_t h_idx = g_cycle_history_idx++;
+        g_cycle_history[h_idx].abus = (uint16_t)abus;
+        g_cycle_history[h_idx].dbus = dbus;
+        g_cycle_history[h_idx].flags = 1u;
+      }
+
+      if (allow_halt) {
+        uint sz = fg2bg.size();
+        if (!fg_halt_for_flow_control) {
+          if (sz >= GERBIL_HIGH_WATERMARK) {
+            fg_halt_for_flow_control = true;
+            GerbilAssertHalt();
+          }
+        } else if (sz <= GERBIL_LOW_WATERMARK) {
+          fg_halt_for_flow_control = false;
+          GerbilReleaseHalt();
+        }
+      }
+    } else {
+      dbus = (byte)gerbil_program_get_word(pio, sm);
+      ram[abus] = dbus;
+      if (unlikely(abus >= 0xFF00u)) {
+        ShadowSamAndPiaWrite(abus, dbus);
+      }
+      if (trace_writes) {
+        if (unlikely(pending_write_chore != 0)) {
+          GerbilPushChore(pending_write_chore);
+        }
+        pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
+      }
+      if (!g_freeze_cycles) {
+        uint8_t h_idx = g_cycle_history_idx++;
+        g_cycle_history[h_idx].abus = (uint16_t)abus;
+        g_cycle_history[h_idx].dbus = dbus;
+        g_cycle_history[h_idx].flags = 0u;
+      }
+    }
+  }
+}
+
 void IN_RAM gerbil_sam64k_foreground() { GerbilForegroundLoop<GerbilSam64kPolicy>(); }
 void IN_RAM gerbil_gime_foreground()   { GerbilForegroundLoop<GerbilGimePolicy>(); }
 void IN_RAM gerbil_gep9_foreground()   { GerbilForegroundLoop<GerbilGep9Policy>(); }
@@ -666,10 +747,11 @@ struct GerbilEngineEntry {
 };
 
 static const GerbilEngineEntry kGerbilEngines[] = {
-  {"gerbil_sam64k", gerbil_sam64k_foreground},
-  {"gerbil_gime",   gerbil_gime_foreground},
-  {"gerbil_gep9",   gerbil_gep9_foreground},
-  {"gerbil_io",     gerbil_io_foreground},
+  {"gerbil_sam64k",     gerbil_sam64k_foreground},
+  {"gerbil_gime",       gerbil_gime_foreground},
+  {"gerbil_gep9",       gerbil_gep9_foreground},
+  {"gerbil_io",         gerbil_io_foreground},
+  {"gerbil_centiscope", gerbil_centiscope_foreground},
 };
 
 static inline GerbilLoopFn FindGerbilEngine(const char* name) {
