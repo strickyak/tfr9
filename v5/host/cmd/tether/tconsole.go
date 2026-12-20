@@ -1901,7 +1901,7 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 
 						log.Panic("INFINITE LOOP")
 					}
-				case (ReadCycleHistory & 0xFFFF00) == 0x103F00:
+				case *LEVEL > 0 && (ReadCycleHistory & 0xFFFF00) == 0x103F00:
 					{
 						Logf("GOT SWI2(%02x)", _data)
 						Swi2WriteFuse = 12
@@ -1909,16 +1909,16 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 						Swi2Cycle = Cycle
 						Swi2Num = _data
 					}
-				case _data == 0x3B: // RTI
+				case *LEVEL > 0 && is_fic && _data == 0x3B: // RTI
 					{
 						RTI_PC = _addr
 						RTICycle = Cycle
 					}
-				case (ReadCycleHistory & 0xFF00) == 0x3B00:
+				case RTI_PC != 0 && (ReadCycleHistory & 0xFF00) == 0x3B00:
 					{
 						// intermediate step
 					}
-				case (ReadCycleHistory & 0xFF0000) == 0x3B0000:
+				case RTI_PC != 0 && (ReadCycleHistory & 0xFF0000) == 0x3B0000:
 					{
 						RTIStack = _addr
 						RTIHistory[0] = _data
