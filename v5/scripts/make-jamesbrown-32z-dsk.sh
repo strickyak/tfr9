@@ -2,8 +2,8 @@
 # make-jamesbrown-32z-dsk.sh -- build CoCo-2 / CoCo-3 I/O-safe Motorola 6809E
 # build/centipede32z-jamesbrown.dsk for run-centipede32z-jamesbrown.sh.
 #
-# Stages a clean build workspace in build/jamesbrown-32z-work/ from Andrew Diller's
-# nitros9-l2 sources + $SHELF/nitros9 + v5's CoCo-safe overrides in os/jamesbrown-32z/:
+# Stages a clean build workspace in build/jamesbrown-32z-work/ from os/jamesbrown-dillera/
+# (vendored from Andrew Diller's nitros9-l2) + $SHELF/nitros9 + v5's CoCo-safe overrides in os/jamesbrown-32z/:
 #   - Console ACIA (`sc6850` /Term):       0xFF88-0xFF89 (moved from 0xFF14 PIA0)
 #   - FujiNet Becker (`dwio`, `boot_dw`):  0xFF41-0xFF42 (moved from 0xFF45)
 #   - SN76489 Audio + Ctrl (`click`, etc): 0xFF70-0xFF71 (moved from 0xFF41-0xFF42)
@@ -19,7 +19,7 @@ set -eu
 V5=$(cd "$(dirname "$0")/.." && pwd)
 . "$V5/scripts/env.sh"
 
-L2_SRC=${DILLERA_L2_DIR:-$HOME/github.com/dillera/tfr9/v4/nitros9-l2}
+L2_SRC=${DILLERA_L2_DIR:-$V5/os/jamesbrown-dillera}
 BASIC09_MOD="$V5/os/nitros9/cmds/basic09"
 WORK="$V5/build/jamesbrown-32z-work"
 OUT=${1:-$V5/build/centipede32z-jamesbrown.dsk}

@@ -20,7 +20,7 @@ V5=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 RECIPE_DIR="$SHELF/nitros9/recipes/coco3/floppy"
 CLOCK_ASM="$V5/os/jamesbrown-32z/modules/clock.asm"
-L2_SRC=${DILLERA_L2_DIR:-$HOME/github.com/dillera/tfr9/v4/nitros9-l2}
+L2_SRC=${DILLERA_L2_DIR:-$V5/os/jamesbrown-dillera}
 INFO_SRC="$L2_SRC/games/info.c"
 WORK="$V5/build/coco3-l2-work"
 OUT=${1:-"$V5/build/l2_coco3.dsk"}

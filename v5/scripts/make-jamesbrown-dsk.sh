@@ -1,17 +1,19 @@
 #!/bin/sh
 # make-jamesbrown-dsk.sh -- build build/tfr911-jamesbrown.dsk for run-tfr911h-jamesbrown.sh.
 #
-# Starts from Andrew Diller's nitros9-l2 disk image (building it first if needed),
+# Stages a clean build workspace in build/jamesbrown-work/ from os/jamesbrown-dillera/
+# (keeping os/jamesbrown-dillera/ read-only), builds the base NitrOS-9 Level 2 disk image,
 # stamps the OS-9 RBF LSN 0 volume name to 'tfr911-jamesbrown.dsk', and installs
-# os/nitros9/cmds/basic09 (imported from v4/turbolab/data/cmds/basic09) into CMDS
-# with attributes r e pr pe.
+# os/nitros9/cmds/basic09 (imported from v4/turbolab/data/cmds/basic09) plus the 5 CMOC C
+# FujiNet apps into CMDS.
 set -eu
 
 V5=$(cd "$(dirname "$0")/.." && pwd)
 . "$V5/scripts/env.sh"
 
-L2_DIR=${DILLERA_L2_DIR:-$HOME/github.com/dillera/tfr9/v4/nitros9-l2}
-BASE_DSK=${JAMESBROWN_BASE_DSK:-$L2_DIR/build/tfr911-level2.dsk}
+L2_DIR=${DILLERA_L2_DIR:-$V5/os/jamesbrown-dillera}
+WORK="$V5/build/jamesbrown-work"
+BASE_DSK=${JAMESBROWN_BASE_DSK:-$WORK/build/tfr911-level2.dsk}
 BASIC09_MOD="$V5/os/nitros9/cmds/basic09"
 OUT=${1:-$V5/build/tfr911-jamesbrown.dsk}
 
@@ -20,16 +22,31 @@ if [ ! -f "$BASIC09_MOD" ]; then
   exit 1
 fi
 
-if [ ! -f "$BASE_DSK" ]; then
+if [ -z "${JAMESBROWN_BASE_DSK:-}" ]; then
   if [ ! -d "$L2_DIR" ]; then
-    echo "error: $BASE_DSK not found and $L2_DIR does not exist" >&2
+    echo "error: JamesBrown source tree not found at $L2_DIR (set DILLERA_L2_DIR)" >&2
     exit 1
   fi
-  mkdir -p "$L2_DIR/build"
-  if [ ! -f "$L2_DIR/build/helpmsg" ] && [ -f "$L2_DIR/helpmsg.unix" ]; then
-    cp "$L2_DIR/helpmsg.unix" "$L2_DIR/build/helpmsg"
+  rm -rf "$WORK"
+  mkdir -p "$WORK"
+  for item in Makefile rmake-l2.tcl unix.tcl startup helpmsg.unix launcher.asm gen-rom-header.py modules games fujinet; do
+    if [ -e "$L2_DIR/$item" ]; then
+      cp -R "$L2_DIR/$item" "$WORK/$item"
+    fi
+  done
+  mkdir -p "$WORK/build"
+  if [ -f "$WORK/helpmsg.unix" ]; then
+    if [ -f "$SHELF/nitros9/level2/coco3/sys/helpmsg" ]; then
+      cat "$SHELF/nitros9/level2/coco3/sys/helpmsg" "$WORK/helpmsg.unix" > "$WORK/build/helpmsg"
+    else
+      cp "$WORK/helpmsg.unix" "$WORK/build/helpmsg"
+    fi
   fi
-  MAKEFLAGS= MFLAGS= make -C "$L2_DIR" NITROS9_DIR="$SHELF/nitros9" FN_APPS="" build/tfr911-level2.dsk
+  JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+  MAKEFLAGS= MFLAGS= make -C "$WORK" -j "$JOBS" NITROS9_DIR="$SHELF/nitros9" FN_APPS="" build/tfr911-level2.dsk
+elif [ ! -f "$BASE_DSK" ]; then
+  echo "error: JAMESBROWN_BASE_DSK not found: $BASE_DSK" >&2
+  exit 1
 fi
 
 mkdir -p "$(dirname "$OUT")"

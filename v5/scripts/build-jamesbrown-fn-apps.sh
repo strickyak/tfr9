@@ -1,13 +1,13 @@
 #!/bin/sh
 # build-jamesbrown-fn-apps.sh -- compile the 5 CMOC C FujiNet apps (fnnews, fnstocks,
-# fnweather, fnbounce, fnbattleship) entirely inside v5/build/fn-apps/, without writing
-# to ~/github.com/dillera/tfr9 (RULE ONE).
+# fnweather, fnbounce, fnbattleship) entirely inside v5/build/fn-apps/, keeping
+# os/jamesbrown-dillera/ strictly read-only.
 set -eu
 
 V5=$(cd "$(dirname "$0")/.." && pwd)
 . "$V5/scripts/env.sh"
 
-L2_DIR=${DILLERA_L2_DIR:-$HOME/github.com/dillera/tfr9/v4/nitros9-l2}
+L2_DIR=${DILLERA_L2_DIR:-$V5/os/jamesbrown-dillera}
 FN_ROOT=${FN_SRC_DIR:-$L2_DIR/fujinet}
 FNLIB="$FN_ROOT/fujinet-lib"
 FN_C="$FN_ROOT/c"
