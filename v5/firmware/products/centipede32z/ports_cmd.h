@@ -52,6 +52,7 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_str("task2",         g_config.task2,        sizeof(g_config.task2));
   sync_str("preload_decb",  g_config.preload_decb, sizeof(g_config.preload_decb));
   sync_str("disk_rom",      g_config.disk_rom,     sizeof(g_config.disk_rom));
+  apply_pak_drive_overrides(interp);
 }
 
 static int ports_check_now(Tcl_Interp* interp, const char* who, bool for_launch) {

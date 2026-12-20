@@ -185,3 +185,83 @@ func TestMountPakZipReadOnlyAndRwStaging(t *testing.T) {
 		t.Fatalf("expected empty hooks with nostartup=1, got %+v", hooksOff)
 	}
 }
+
+func TestPakDriveOverrides(t *testing.T) {
+	tmp := t.TempDir()
+	pakPath := createTestPakZip(t, tmp, "demo.pak", map[string]string{
+		"run.tcl":      "bye\n",
+		"manifest.txt": "name = demo\nrw = disk0.dsk\n",
+		"disk0.dsk":    "ORIG",
+	})
+	d0Path := filepath.Join(tmp, "custom0.dsk")
+	d1Path := filepath.Join(tmp, "custom1.dsk")
+	vhd0Path := filepath.Join(tmp, "custom0.vhd")
+	dw0Path := filepath.Join(tmp, "custom_dw0.dsk")
+	for p, content := range map[string]string{
+		d0Path:   "CUSTOM_D0",
+		d1Path:   "CUSTOM_D1",
+		vhd0Path: "CUSTOM_VHD0",
+		dw0Path:  "CUSTOM_DW0",
+	} {
+		if err := os.WriteFile(p, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	prevActive := activePak
+	prevDw0 := *DW_DRIVE0
+	defer func() {
+		CleanupPak()
+		activePak = prevActive
+		*DW_DRIVE0 = prevDw0
+	}()
+
+	pm, err := MountPak(pakPath, "")
+	if err != nil {
+		t.Fatalf("MountPak failed: %v", err)
+	}
+
+	explicit := map[string]bool{}
+	rewritten, err := pm.ApplyDriveOverrides(
+		map[string]string{"drive0": d1Path}, // flag overridden by argv drive0= below
+		[]string{"512k", "drive0=" + d0Path, "d1=" + d1Path, "vhd0=" + vhd0Path, "dw0=" + dw0Path},
+		explicit,
+	)
+	if err != nil {
+		t.Fatalf("ApplyDriveOverrides failed: %v", err)
+	}
+	gotArgv := strings.Join(rewritten, " ")
+	wantArgv := "512k drive0=/pak/override/drive0 drive1=/pak/override/drive1 vhd0=/pak/override/vhd0"
+	if gotArgv != wantArgv {
+		t.Fatalf("rewritten argv = %q, want %q", gotArgv, wantArgv)
+	}
+	if *DW_DRIVE0 != dw0Path || !explicit["dw0"] {
+		t.Fatalf("expected dw0 override to set *DW_DRIVE0=%q and explicit[dw0]=true, got %q / %v", dw0Path, *DW_DRIVE0, explicit["dw0"])
+	}
+
+	// Verify /pak/override/drive0 resolves to d0Path and is readable/writable via VFS RPC
+	st := handlePakRpcReq(RpcRequest{Method: "stat", Path: "@pak/override/drive0"})
+	if st.Status != 0 || st.Size != len("CUSTOM_D0") {
+		t.Fatalf("stat @pak/override/drive0 failed: %+v", st)
+	}
+	op := handlePakRpcReq(RpcRequest{Method: "open", Path: "@pak/override/drive0", Flags: 3})
+	if op.Status != 0 {
+		t.Fatalf("open @pak/override/drive0 failed: %+v", op)
+	}
+	rd := handleRpcReq(RpcRequest{Method: "read", Handle: op.Handle, Length: 16})
+	handleRpcReq(RpcRequest{Method: "close", Handle: op.Handle})
+	if rd.Status != 0 || string(rd.Data) != "CUSTOM_D0" {
+		t.Fatalf("read @pak/override/drive0 = %q (status %d), want CUSTOM_D0", string(rd.Data), rd.Status)
+	}
+
+	// Unconfigured override slot returns error
+	missing := handlePakRpcReq(RpcRequest{Method: "stat", Path: "@pak/override/drive2"})
+	if missing.Status == 0 {
+		t.Fatalf("expected stat @pak/override/drive2 to fail when not overridden")
+	}
+
+	// Missing host file returns error
+	if _, err := pm.ApplyDriveOverrides(nil, []string{"drive2=" + filepath.Join(tmp, "nope.dsk")}, nil); err == nil {
+		t.Fatalf("expected error for missing override file")
+	}
+}

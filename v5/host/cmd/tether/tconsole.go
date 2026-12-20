@@ -94,6 +94,12 @@ var DW_DRIVE0 = flag.String("dw0", "", "Pre-mounted DriveWire slot 0 disk image 
 var DW_DRIVE1 = flag.String("dw1", "", "Pre-mounted DriveWire slot 1 disk image for foggynet")
 var DW_DRIVE2 = flag.String("dw2", "", "Pre-mounted DriveWire slot 2 disk image for foggynet")
 var DW_DRIVE3 = flag.String("dw3", "", "Pre-mounted DriveWire slot 3 disk image for foggynet")
+var DRIVE0 = flag.String("drive0", "", "Override drive 0 disk image for a .pak (also accepted as drive0=<path> or d0=<path> after the .pak)")
+var DRIVE1 = flag.String("drive1", "", "Override drive 1 disk image for a .pak (also accepted as drive1=<path> or d1=<path> after the .pak)")
+var DRIVE2 = flag.String("drive2", "", "Override drive 2 disk image for a .pak (also accepted as drive2=<path> or d2=<path> after the .pak)")
+var DRIVE3 = flag.String("drive3", "", "Override drive 3 disk image for a .pak (also accepted as drive3=<path> or d3=<path> after the .pak)")
+var VHD0 = flag.String("vhd0", "", "Override CoCoSDC/VHD 0 image for a .pak (also accepted as vhd0=<path> after the .pak)")
+var VHD1 = flag.String("vhd1", "", "Override CoCoSDC/VHD 1 image for a .pak (also accepted as vhd1=<path> after the .pak)")
 
 var the_ram Rammer
 var person Personality
@@ -545,6 +551,19 @@ func main() {
 			os.Exit(1)
 		}
 		defer CleanupPak()
+		driveFlags := map[string]string{
+			"drive0": *DRIVE0,
+			"drive1": *DRIVE1,
+			"drive2": *DRIVE2,
+			"drive3": *DRIVE3,
+			"vhd0":   *VHD0,
+			"vhd1":   *VHD1,
+		}
+		pakArgv, err = pm.ApplyDriveOverrides(driveFlags, pakArgv, explicitFlags)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tether: %v\n", err)
+			os.Exit(1)
+		}
 		ApplyPakManifestDefaults(pm.Manifest, explicitFlags)
 		hooks, err := pm.ParsePakHooks(pakArgv)
 		if err != nil {

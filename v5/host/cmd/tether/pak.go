@@ -43,13 +43,14 @@ type PakManifest struct {
 }
 
 type PakMount struct {
-	HostPath string      // absolute host path to .pak file or unpacked directory
-	IsDir    bool        // true if HostPath is an unpacked directory
-	BaseName string      // filename exposed at /pak/<BaseName>
-	VfsPath  string      // "/pak/" + BaseName
-	RwDir    string      // host directory exposed read-write at /pak/rw (may be "")
-	TempRw   bool        // true if RwDir is a temp dir to remove on exit
-	Manifest PakManifest
+	HostPath      string            // absolute host path to .pak file or unpacked directory
+	IsDir         bool              // true if HostPath is an unpacked directory
+	BaseName      string            // filename exposed at /pak/<BaseName>
+	VfsPath       string            // "/pak/" + BaseName
+	RwDir         string            // host directory exposed read-write at /pak/rw (may be "")
+	TempRw        bool              // true if RwDir is a temp dir to remove on exit
+	OverrideFiles map[string]string // virtual name (drive0..3, vhd0..1) -> trusted host file path at /pak/override/<name>
+	Manifest      PakManifest
 }
 
 var activePak *PakMount
@@ -379,7 +380,19 @@ func pakResolve(rpcPath string, final pcFinal) (hostPath string, readOnly bool, 
 	trimmed := strings.TrimPrefix(clean, "/")
 	parts := strings.Split(trimmed, "/")
 
-	// Case 1: /pak/rw or /pak/rw/<file> (writable session directory)
+	// Case 1: /pak/override/<key> (explicit CLI/argv host disk overrides: drive0..3, vhd0..1)
+	if parts[0] == "override" {
+		if len(parts) != 2 || activePak.OverrideFiles == nil {
+			return "", true, false, fs.ErrNotExist
+		}
+		hp, ok := activePak.OverrideFiles[parts[1]]
+		if !ok || hp == "" {
+			return "", true, false, fs.ErrNotExist
+		}
+		return hp, false, false, nil
+	}
+
+	// Case 2: /pak/rw or /pak/rw/<file> (writable session directory)
 	if parts[0] == "rw" {
 		if activePak.RwDir == "" {
 			return "", false, false, fs.ErrNotExist
@@ -628,6 +641,99 @@ func unescapeTypeArg(s string) string {
 	return s
 }
 
+// ApplyDriveOverrides processes host disk overrides from CLI flags (-drive0..-drive3, -vhd0..-vhd1)
+// and positional pak argv tokens (drive0=<path>..drive3=<path>, d0=<path>..d3=<path>,
+// vhd0=<path>, vhd1=<path>, dw0=<path>..dw3=<path>).
+//
+// Each validated host file for drive0..3 / vhd0..1 is registered at /pak/override/<key> and
+// passed to the Pico as a short "<key>=/pak/override/<key>" argv token (keeping host paths
+// out of the Pico's 256-byte BootRequest argv buffer). dw0..3 tokens set *DW_DRIVE0..3.
+func (pm *PakMount) ApplyDriveOverrides(flagOverrides map[string]string, argv []string, explicitFlags map[string]bool) ([]string, error) {
+	diskOverrides := make(map[string]string)
+	for k, v := range flagOverrides {
+		if v != "" {
+			diskOverrides[k] = v
+		}
+	}
+
+	dwPtrs := [4]*string{DW_DRIVE0, DW_DRIVE1, DW_DRIVE2, DW_DRIVE3}
+	dwNames := [4]string{"dw0", "dw1", "dw2", "dw3"}
+
+	var outArgv []string
+	for _, a := range argv {
+		eq := strings.IndexByte(a, '=')
+		if eq < 0 {
+			outArgv = append(outArgv, a)
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(a[:eq]))
+		v := a[eq+1:]
+		switch k {
+		case "drive0", "d0":
+			diskOverrides["drive0"] = v
+		case "drive1", "d1":
+			diskOverrides["drive1"] = v
+		case "drive2", "d2":
+			diskOverrides["drive2"] = v
+		case "drive3", "d3":
+			diskOverrides["drive3"] = v
+		case "vhd0":
+			diskOverrides["vhd0"] = v
+		case "vhd1":
+			diskOverrides["vhd1"] = v
+		case "dw0", "dw1", "dw2", "dw3":
+			idx := int(k[2] - '0')
+			abs, err := validateOverrideFile(k, v)
+			if err != nil {
+				return nil, err
+			}
+			*dwPtrs[idx] = abs
+			if explicitFlags != nil {
+				explicitFlags[dwNames[idx]] = true
+			}
+			log.Printf("pak: override %s -> %s", k, abs)
+		default:
+			outArgv = append(outArgv, a)
+		}
+	}
+
+	if len(diskOverrides) == 0 {
+		return outArgv, nil
+	}
+	if pm.OverrideFiles == nil {
+		pm.OverrideFiles = make(map[string]string, len(diskOverrides))
+	}
+	for _, key := range []string{"drive0", "drive1", "drive2", "drive3", "vhd0", "vhd1"} {
+		raw, ok := diskOverrides[key]
+		if !ok || raw == "" {
+			continue
+		}
+		abs, err := validateOverrideFile(key, raw)
+		if err != nil {
+			return nil, err
+		}
+		pm.OverrideFiles[key] = abs
+		log.Printf("pak: override %s -> %s", key, abs)
+		outArgv = append(outArgv, fmt.Sprintf("%s=/pak/override/%s", key, key))
+	}
+	return outArgv, nil
+}
+
+func validateOverrideFile(key, rawPath string) (string, error) {
+	abs, err := filepath.Abs(rawPath)
+	if err != nil {
+		return "", fmt.Errorf("%s=%q: %w", key, rawPath, err)
+	}
+	fi, err := os.Stat(abs)
+	if err != nil {
+		return "", fmt.Errorf("%s=%q: %w", key, rawPath, err)
+	}
+	if fi.IsDir() {
+		return "", fmt.Errorf("%s=%q: is a directory", key, rawPath)
+	}
+	return abs, nil
+}
+
 // ParsePakHooks inspects .pak special members (startup, startup.bas, startup.type)
 // and argv overrides (nostartup=1, startup=..., startup_cmd=..., bas=..., autorun=0|1,
 // type=..., type_delay=..., type_mode=serial|keys).
@@ -731,6 +837,9 @@ func (pm *PakMount) ParsePakHooks(argv []string) (*PakHooks, error) {
 // in /pak/rw (if os9 tool is available), leaving the .pak archive immutable.
 func (pm *PakMount) ApplyPreBootHooks(h *PakHooks) {
 	if h == nil || len(h.StartupText) == 0 || pm.RwDir == "" {
+		return
+	}
+	if pm.OverrideFiles["drive0"] != "" {
 		return
 	}
 	os9Bin, err := exec.LookPath("os9")

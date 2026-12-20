@@ -1195,6 +1195,63 @@ static bool resolve_pak_path(const char* name, std::string* out_filepath, std::s
   return true;
 }
 
+// Per-launch drive overrides captured from `launch <pak> drive0=... vhd0=...` argv tokens
+// and applied after `run.tcl` inside `sync_tcl_config_paths()` at `bye`.
+struct PakDriveOverrides {
+  char drive0[128];
+  char drive1[128];
+  char drive2[128];
+  char drive3[128];
+  char vhd0[128];
+  char vhd1[128];
+};
+static PakDriveOverrides g_pak_drive_overrides = {};
+
+static inline bool capture_pak_drive_override(const char* arg) {
+  if (!arg) return false;
+  const char* eq = strchr(arg, '=');
+  if (!eq || eq == arg || eq[1] == '\0') return false;
+  size_t klen = (size_t)(eq - arg);
+  const char* val = eq + 1;
+  char* dst = nullptr;
+  size_t cap = 0;
+  if ((klen == 6 && !strncmp(arg, "drive0", 6)) || (klen == 2 && !strncmp(arg, "d0", 2))) {
+    dst = g_pak_drive_overrides.drive0; cap = sizeof(g_pak_drive_overrides.drive0);
+  } else if ((klen == 6 && !strncmp(arg, "drive1", 6)) || (klen == 2 && !strncmp(arg, "d1", 2))) {
+    dst = g_pak_drive_overrides.drive1; cap = sizeof(g_pak_drive_overrides.drive1);
+  } else if ((klen == 6 && !strncmp(arg, "drive2", 6)) || (klen == 2 && !strncmp(arg, "d2", 2))) {
+    dst = g_pak_drive_overrides.drive2; cap = sizeof(g_pak_drive_overrides.drive2);
+  } else if ((klen == 6 && !strncmp(arg, "drive3", 6)) || (klen == 2 && !strncmp(arg, "d3", 2))) {
+    dst = g_pak_drive_overrides.drive3; cap = sizeof(g_pak_drive_overrides.drive3);
+  } else if (klen == 4 && !strncmp(arg, "vhd0", 4)) {
+    dst = g_pak_drive_overrides.vhd0; cap = sizeof(g_pak_drive_overrides.vhd0);
+  } else if (klen == 4 && !strncmp(arg, "vhd1", 4)) {
+    dst = g_pak_drive_overrides.vhd1; cap = sizeof(g_pak_drive_overrides.vhd1);
+  } else {
+    return false;
+  }
+  strncpy(dst, val, cap - 1);
+  dst[cap - 1] = '\0';
+  return true;
+}
+
+static inline void apply_pak_drive_overrides(Tcl_Interp* interp) {
+  auto apply_one = [&](const char* key, const char* ov, char* dst, size_t cap) {
+    if (ov[0] == '\0') return;
+    strncpy(dst, ov, cap - 1);
+    dst[cap - 1] = '\0';
+    if (interp) {
+      Tcl_SetVar2(interp, (char*)"Config", (char*)key, (char*)dst, TCL_GLOBAL_ONLY);
+    }
+  };
+  apply_one("drive0", g_pak_drive_overrides.drive0, g_config.drive0, sizeof(g_config.drive0));
+  apply_one("drive1", g_pak_drive_overrides.drive1, g_config.drive1, sizeof(g_config.drive1));
+  apply_one("drive2", g_pak_drive_overrides.drive2, g_config.drive2, sizeof(g_config.drive2));
+  apply_one("drive3", g_pak_drive_overrides.drive3, g_config.drive3, sizeof(g_config.drive3));
+  apply_one("vhd0",   g_pak_drive_overrides.vhd0,   g_config.vhd0,   sizeof(g_config.vhd0));
+  apply_one("vhd1",   g_pak_drive_overrides.vhd1,   g_config.vhd1,   sizeof(g_config.vhd1));
+}
+
 int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) {
   if (argc < 2) {
     Tcl_AppendResult(interp, "wrong # args: should be \"", argv[0],
@@ -1209,7 +1266,15 @@ int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]
     return TCL_ERROR;
   }
 
-  int pak_argc = argc - 2;
+  memset(&g_pak_drive_overrides, 0, sizeof(g_pak_drive_overrides));
+  std::vector<char*> filtered_argv;
+  for (int i = 2; i < argc; i++) {
+    if (!capture_pak_drive_override(argv[i])) {
+      filtered_argv.push_back(argv[i]);
+    }
+  }
+
+  int pak_argc = (int)filtered_argv.size();
   char argc_buf[16];
   snprintf(argc_buf, sizeof(argc_buf), "%d", pak_argc);
 
@@ -1218,7 +1283,7 @@ int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]
   Tcl_SetVar(interp, (char*)"board", const_cast<char*>(BOOT_BOARD_NAME), TCL_GLOBAL_ONLY);
   Tcl_SetVar(interp, (char*)"argc", argc_buf, TCL_GLOBAL_ONLY);
   if (pak_argc > 0) {
-    char* merged = Tcl_Merge(pak_argc, argv + 2);
+    char* merged = Tcl_Merge(pak_argc, filtered_argv.data());
     Tcl_SetVar(interp, (char*)"argv", merged, TCL_GLOBAL_ONLY);
     ckfree(merged);
   } else {

@@ -242,6 +242,13 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
 * **Exiting `tether` (`^C` vs `^]`):**
   * Some `tether` commands and `.pak` sessions are terminated with **`^C`** (`Ctrl-C`) to return to your host shell.
   * Others forward `^C` directly into the guest OS (any `.pak` with `pass_ctrl_c = true`, such as `jamesbrown.pak`, `foggy-jamesbrown.pak`, `gep9-hatvan.pak`, and `fuzix-multicomp09.pak`, or any run with `-pass_ctrl_c`) — for those, press **`^]`** (`Ctrl-]`) to quit `tether`.
+* **Custom host disk images (`drive0=`..`drive3=`, `vhd0=`..`vhd1=`, `dw0=`..`dw3=`):** Pass your own disk image to any `.pak` via positional args after the `.pak` (or flags `-drive0`..`-drive3`, `-vhd0`..`-vhd1`, `-dw0`..`-dw3`):
+  ```sh
+  ./tether.sh coco2-basic.pak drive0=/path/to/my.dsk
+  ./tether.sh coco3-basic.pak drive0=/path/to/a.dsk drive1=/path/to/b.dsk
+  ./tether.sh coco3-hdbdos-sdc.pak vhd0=/path/to/my.vhd
+  ```
+  Short aliases `d0=`..`d3=` are also accepted. Files are opened read-write (falling back to read-only if the host file lacks write permission).
 * **Persistent disk writes (`-pak-state`) & factory reset:** `.pak` files are immutable stored ZIP archives. Without `-pak-state`, writable disk copies are staged to a temporary `/tmp/tether-pak-rw-*` directory and removed on clean exit. To keep disk writes across runs, pass `-pak-state=<dir>`:
   ```sh
   ./tether.sh -pak-state="$HOME/pak-state" fuzix-multicomp09.pak

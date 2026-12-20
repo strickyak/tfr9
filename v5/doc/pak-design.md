@@ -249,7 +249,12 @@ A `.pak` (or the caller's `argv`) can customize what happens immediately after t
   2. **DECB disk injection + `autotype`:** Stage `startup.bas` as `STARTUP.BAS` onto the session copy of `drive0` (via `decb copy -0 -a` or a Go DECB writer) and `autotype "RUN\"STARTUP\"\r"`. Works identically across Color BASIC, Extended Color BASIC, Disk BASIC 1.1, and CoCo 3 Super Extended BASIC 2.1 (including large programs that interact with `PCLEAR`/`HBUFF`).
 - **Recommendation:** Support path (1) (`bas_token.go` + RAM poke) when no floppy is mounted or for instant zero-disk `.pak`s, and path (2) when a floppy `drive0` is present (or allow `run.tcl` / `manifest.txt` to choose).
 
-### 5.4 Default Handling in `boot`
+### 5.4 Host Disk Overrides (`drive0=`..`drive3=`, `vhd0=`..`vhd1=`, `dw0=`..`dw3=`)
+- **Use cases:** launching any `.pak` with an external application's disk image (e.g., `./tether.sh coco2-basic.pak drive0=/path/to/game.dsk`, or `./tether.sh coco3-hdbdos-sdc.pak vhd0=/path/to/my.vhd`).
+- **Syntax:** positional `argv` tokens `drive0=<path>`..`drive3=<path>` (short aliases `d0=`..`d3=`), `vhd0=<path>`, `vhd1=<path>`, `dw0=<path>`..`dw3=<path>`, or matching CLI flags `-drive0`, `-drive1`, `-drive2`, `-drive3`, `-vhd0`, `-vhd1`, `-dw0`..`-dw3`.
+- **Mechanism:** `tether` validates the host file, maps it at `/pak/override/<key>`, and forwards a compact `<key>=/pak/override/<key>` token to `launch_cmd`. Firmware strips the token from `$argv` and applies it over `Config(<key>)` / `g_config.<key>` inside `bye`, so every `.pak` supports drive overrides automatically without per-pak `run.tcl` boilerplate (see §8 for full VFS resolution details).
+
+### 5.5 Default Handling in `boot`
 To keep individual `run.tcl` files tiny, a shared helper (or built-in `boot` post-hook) can automatically apply `startup.type`, `startup`, and `startup.bas` whenever those members exist in `$pak_dir` (unless `run.tcl` overrides them or `argv` passes `nostartup=1`).
 
 ---
@@ -271,3 +276,36 @@ To keep individual `run.tcl` files tiny, a shared helper (or built-in `boot` pos
 2. **Metadata file:** Use a single `manifest.txt` carrying both human metadata (`name`, `version`, `description`) and host `tether` defaults (`boards`, `pass_ctrl_c`, `os9_level`, `coco3_display`).
 3. **Standalone `/rc/modeN.tcl`:** Do **not** replace `/rc/modeN.tcl` — booting the CoCo while holding down a key continues to use `/rc/modeN.tcl`.
 4. **Numeric `boot_mode`:** Keep numeric `boot_mode` permanently, and allow `/rc/modeN.tcl` scripts (including interactive Tcl `menu` selections) to launch `.pak` files with `argv` via `boot <pak> ?argv?`.
+
+---
+
+## 8. `/pak` and `/pak/override/` VFS Resolution
+
+### 8.1 Pico VFS Mount (`/pak` → `@pak` RPC Namespace)
+- At the VFS root in `firmware/lib/fs/vfs.h`, `LittleFsNode::lookup()` intercepts three virtual top-level directories:
+  - `/lfs` → onboard RP2350 LittleFS flash
+  - `/pc` → `TetherFsNode("")` (served from `-pc=<dir>` on the host)
+  - `/pak` → `TetherFsNode("@pak")` (served from the mounted `.pak` in `tether`)
+- Looking up children under `/pak` builds an RPC path prefixed with `@pak/`, e.g.:
+  - `/pak/coco2-basic.pak` → `@pak/coco2-basic.pak`
+  - `/pak/rw/coco2_basic.dsk` → `@pak/rw/coco2_basic.dsk`
+  - `/pak/override/drive0` → `@pak/override/drive0`
+- For a `.pak` stored-ZIP file (`@pak/coco2-basic.pak/run.tcl`), the Pico's `ZipNode` layer in `vfs.h` opens `@pak/coco2-basic.pak` as a single read-only file over RPC and parses its stored ZIP directory on the Pico (no host unzipping needed).
+
+### 8.2 Host `tether` Routing (`@pak` → `handlePakRpcReq` → `pakResolve`)
+- When a VFS RPC (`stat`, `open`, `dir_open`, `mkdir`, `remove`) arrives in `host/cmd/tether/rpc.go`, `isPakRpcPath(req.Path)` matches `@pak` or `@pak/...` and dispatches to `handlePakRpcReq()` in `host/cmd/tether/pak.go`.
+- `pakResolve()` strips `@pak`, rejects `\x00` and `\`, normalizes with `path.Clean("/" + sub)` (preventing `..` escape), and dispatches into four cases:
+
+| VFS Path | Host Target | Access | Security / Symlink Rule |
+|---|---|---|---|
+| `/pak` | Synthetic root dir (`isRoot = true`) | Read-only | Lists `<BaseName>` (and `rw/` if active) |
+| `/pak/override/<key>` | `activePak.OverrideFiles[key]` (`drive0..3`, `vhd0..1`) | Read-write* | Exact key lookup only (no subpaths, no traversal); maps only to paths explicitly passed by the user on the PC CLI (`drive0=...` / `-drive0=...`) |
+| `/pak/rw/<file>` | `activePak.RwDir/<file>` (temp dir or `-pak-state/<pak>/`) | Read-write | Walked component-by-component with `os.Lstat`; rejects symlinks and irregular files |
+| `/pak/<BaseName>[/...]` | `activePak.HostPath` (`.pak` ZIP or unpacked dir) | Strictly read-only | `handlePakRpcReq` rejects any write/create/truncate open flag; `os.Lstat` rejects symlinks in unpacked dirs |
+
+*\*For `/pak/override/<key>`, `pakResolve` returns `readOnly = false`, so `tether` attempts `O_RDWR` first; if the host file lacks write permission, `open` returns an error and the Pico driver (`floppy.h`, `emudsk.h`, `cocosdc.h`) automatically falls back to `LFS_O_RDONLY`.*
+
+### 8.3 Why `/pak/override/` Works This Way
+1. **No arbitrary host-filesystem access from the Pico:** The Pico can only open the fixed slot names (`drive0..3`, `vhd0..1`) that the PC user explicitly bound on the command line via `ApplyDriveOverrides()`; unconfigured slots return `ENOENT`.
+2. **Fits the Pico's 256-byte `BootRequest` argv buffer:** Instead of sending arbitrarily long host paths over `boot-pak` PicoRPC, `tether` registers `OverrideFiles["drive0"] = absHostPath` locally and sends only the 26-byte token `drive0=/pak/override/drive0`.
+3. **Zero per-`.pak` boilerplate:** `launch_cmd()` in `firmware/lib/tcl/tcl_commands.h` captures those tokens before `run.tcl` runs, and `sync_tcl_config_paths()` applies them over `Config(drive0..3)` / `Config(vhd0..1)` at `bye`, so every `.pak` honors overrides without modifying its `run.tcl`.
