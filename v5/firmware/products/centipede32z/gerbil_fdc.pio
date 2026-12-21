@@ -23,7 +23,7 @@
 top:
     wait 1 gpio 22 side 0       ; stall until QBAR is high (Phase 4 or 1)
     wait 0 gpio 22 side 0       ; stall until QBAR drops low (rising Q, begin Phase 2)
-    nop [15] side 0             ; 64 ns settle at 250 MHz (Phase 2)
+    nop [4] side 0              ; 20 ns settle at 250 MHz (Phase 2; fast enough for 1.79 MHz!)
     in pins, 32 side 0          ; sample GPIO 0..31 (RW, EBAR, QBAR, CTS#, SCS#, RESET#)
     mov x, isr side 0           ; save snapshot in X
     push side 0                 ; word 1 -> Core 1 (still in Phase 2!)
@@ -44,23 +44,23 @@ read_path:
     ; Assert SLENB# LOW right now in Phase 2 (BEFORE E rises!), giving CoCo 3 GIME
     ; full setup time to suppress internal DRAM/ROM/PIA before E rises!
     wait 0 gpio 21 side 1       ; hold SLENB# low until E rises (EBAR drops, begin Phase 3)
+    mov pins, x side 1          ; pre-load D0..D7 before enabling output drivers
     mov pindirs, ~null side 1   ; drive D0..D7 WITH SLENB# still low
-    mov pins, x side 1
-    wait 1 gpio 21 [6] side 1   ; hold until EBAR rises (E falls) + ~28-36 ns hold
+    wait 1 gpio 21 [3] side 1   ; hold until EBAR rises (E falls) + ~16-24 ns hold
     jmp read_release side 0     ; release SLENB# (side 0), then release D0..D7
 
 read_no_slenb:
     wait 0 gpio 21 side 0       ; wait for EBAR low (rising E, begin Phase 3)
+    mov pins, x side 0          ; pre-load D0..D7 before enabling output drivers
     mov pindirs, ~null side 0   ; drive D0..D7 WITHOUT SLENB#
-    mov pins, x side 0
-    wait 1 gpio 21 [6] side 0   ; hold until EBAR rises (E falls) + ~28-36 ns hold
+    wait 1 gpio 21 [3] side 0   ; hold until EBAR rises (E falls) + ~16-24 ns hold
 read_release:
     mov pindirs, null side 0    ; release D0..D7 back to inputs
     jmp top side 0
 
 write_path:
     wait 1 gpio 22 side 0       ; wait for QBAR rising (falling Q, begin Phase 4)
-    nop [15] side 0             ; 64 ns settle into Phase 4 for write data bus
+    nop [8] side 0              ; 36 ns settle into Phase 4 for write data bus
     in pins, 32 side 0          ; sample write dbus (bits 0..7)
     push side 0                 ; word 2 -> Core 1; .wrap loops back to top!
 .wrap
@@ -79,9 +79,11 @@ IN_FLASH void gerbil_fdc_program_init(PIO pio, uint sm, uint offset) {
 
     pio_set_gpio_base(pio, 0);
 
-    // D0..D7 under PIO control, initially inputs.
+    // D0..D7 under PIO control, initially inputs, fast slew + 12mA drive for 1.79 MHz bus edges.
     for (uint pin = 0; pin < 8; pin++) {
         pio_gpio_init(pio, pin);
+        gpio_set_drive_strength(pin, GPIO_DRIVE_STRENGTH_12MA);
+        gpio_set_slew_rate(pin, GPIO_SLEW_RATE_FAST);
     }
     pio_sm_set_consecutive_pindirs(pio, sm, 0, 8, false);
 

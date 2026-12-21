@@ -445,6 +445,8 @@ void IN_RAM gerbil_io_foreground() {
   GerbilReleaseHalt();
 
   const bool fast_pio = g_fdc_fast_pio;
+  const bool floppy_en = g_floppy_enabled;
+  const bool disk_rom_en = g_disk11_rom_enabled;
   const bool want_trace_writes = g_config.trace_writes;
   const uint8_t cold_boot_mode = g_config.cold_boot;
   bool fast_speed = false;
@@ -463,28 +465,60 @@ void IN_RAM gerbil_io_foreground() {
     byte dbus = 0;
 
     if (likely(reading)) {
-      if (unlikely(emudsk_dma_busy && emudsk_bra_phase < 2)) {
+      if (abus >= 0xFF00u) {
+        // Ultra-fast FDC/SDC read path for 1.79 MHz ($FFD9) CoCo 3 OS-9/NitrOS-9/DECB:
+        // Push $FF4B data / $FF48 status into PIO TX FIFO in ~15 cycles (~60 ns) BEFORE
+        // doing post-byte bookkeeping so D0..D7 is driven right when E rises (~280 ns setup!).
+        if (floppy_en && (abus & 0xFFFCu) == 0xFF48u && (g_coco3_init0 & 0x04u) != 0) {
+          if (!cocosdc::sdc_cmd_mode) {
+            if (abus == 0xFF4Bu && floppy_in_read) {
+              dbus = *floppy_ptr++;
+              gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+              floppy_data = dbus;
+              if (unlikely(floppy_ptr >= floppy_read_end)) {
+                floppy_in_read = false;
+                byte st = floppy_status.load(std::memory_order_relaxed);
+                floppy_status.store((byte)(st & ~0x03u), std::memory_order_relaxed);
+                floppy_ptr = floppy_buf;
+                if ((floppy_latch & 0x80u) != 0) {
+                  SCHEDULE_FLOPPY_READ_NMI();
+                }
+              }
+            } else if (abus == 0xFF48u) {
+              dbus = floppy_status.load(std::memory_order_acquire);
+              gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+              floppy_status.store((byte)(dbus & 1u), std::memory_order_relaxed);
+            } else {
+              dbus = (abus == 0xFF49u) ? floppy_track : (abus == 0xFF4Au) ? floppy_sector : floppy_data;
+              gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+            }
+          } else {
+            cocosdc::ReadReg(abus & 15u, dbus);
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+          }
+        } else {
+          uint8_t lo = (uint8_t)(abus & 0xFFu);
+          if (IoIsDriven(lo)) {
+            IOReader fn = IOReaders[lo];
+            dbus = fn ? fn(abus) : 0xFFu;
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+          } else if (unlikely(floppy_en && 0x40u <= lo && lo < 0x60u && (g_coco3_init0 & 0x04u) != 0)) {
+            FloppyImpl::ReadScsFloppy(abus, dbus);
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+          } else if (unlikely(keyboard_injector::active && (abus & 0xFFE3u) == 0xFF00u)) {
+            dbus = keyboard_injector::probe_table[keyboard_injector::active_table_idx][g_pia0_ff02];
+            gerbil_program_put_word(pio, sm, 0x300u | (uint32_t)dbus);  // Assert SLENB# to override PIA0
+          } else {
+            gerbil_program_put_word(pio, sm, 0x000u);
+            if (unlikely(!fast_pio)) {
+              dbus = (byte)gerbil_program_get_word(pio, sm);
+            }
+          }
+        }
+      } else if (unlikely(emudsk_dma_busy && emudsk_bra_phase < 2)) {
         dbus = (emudsk_bra_phase == 0) ? 0x20u : 0xFEu;
         emudsk_bra_phase = (uint8_t)(emudsk_bra_phase + 1u);
         gerbil_program_put_word(pio, sm, 0x300u | (uint32_t)dbus);
-      } else if (unlikely(abus >= 0xFF00u)) {
-        uint8_t lo = (uint8_t)(abus & 0xFFu);
-        if (IoIsDriven(lo)) {
-          IOReader fn = IOReaders[lo];
-          dbus = fn ? fn(abus) : 0xFFu;
-          gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
-        } else if (unlikely(g_floppy_enabled && 0x40u <= lo && lo < 0x60u && (g_coco3_init0 & 0x04u) != 0)) {
-          FloppyImpl::ReadScsFloppy(abus, dbus);
-          gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
-        } else if (unlikely(keyboard_injector::active && (abus & 0xFFE3u) == 0xFF00u)) {
-          dbus = keyboard_injector::probe_table[keyboard_injector::active_table_idx][g_pia0_ff02];
-          gerbil_program_put_word(pio, sm, 0x300u | (uint32_t)dbus);  // Assert SLENB# to override PIA0
-        } else {
-          gerbil_program_put_word(pio, sm, 0x000u);
-          if (unlikely(!fast_pio)) {
-            dbus = (byte)gerbil_program_get_word(pio, sm);
-          }
-        }
       } else if (unlikely(cold_stub_state == 1u && abus == 0x8C1Eu)) {
         // Override CoCo 3 internal ROM byte at $8C1E ($0A -> $08: 16K ext ROM at $C000) so $8C25 JMP $C000
         // enters kColdBootStubRom immediately after reset (before any DRAM or $010F is touched!).
@@ -503,7 +537,7 @@ void IN_RAM gerbil_io_foreground() {
           cold_boot_done = true;
           cold_stub_state = 0u;  // Last byte of JMP >$8C1B fetched -> restore real $8C1E + real cartridge ROM!
         }
-      } else if (unlikely(g_disk11_rom_enabled && abus >= 0xC000u && abus < 0xE000u &&
+      } else if (unlikely(disk_rom_en && abus >= 0xC000u && abus < 0xE000u &&
                           !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
         dbus = sram_disk11_rom[abus - 0xC000u];
         gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
@@ -933,7 +967,34 @@ void IN_RAM gerbil_fdc_foreground() {
     byte dbus = 0;
 
     if (likely(reading)) {
-      if (unlikely(abus >= 0xFF40u && abus < 0xFF60u && (g_coco3_init0 & 0x04u) != 0)) {
+      if ((abus & 0xFFFCu) == 0xFF48u && (g_coco3_init0 & 0x04u) != 0) {
+        if (!cocosdc::sdc_cmd_mode) {
+          if (abus == 0xFF4Bu && floppy_in_read) {
+            dbus = *floppy_ptr++;
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+            floppy_data = dbus;
+            if (unlikely(floppy_ptr >= floppy_read_end)) {
+              floppy_in_read = false;
+              byte st = floppy_status.load(std::memory_order_relaxed);
+              floppy_status.store((byte)(st & ~0x03u), std::memory_order_relaxed);
+              floppy_ptr = floppy_buf;
+              if ((floppy_latch & 0x80u) != 0) {
+                SCHEDULE_FLOPPY_READ_NMI();
+              }
+            }
+          } else if (abus == 0xFF48u) {
+            dbus = floppy_status.load(std::memory_order_acquire);
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+            floppy_status.store((byte)(dbus & 1u), std::memory_order_relaxed);
+          } else {
+            dbus = (abus == 0xFF49u) ? floppy_track : (abus == 0xFF4Au) ? floppy_sector : floppy_data;
+            gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+          }
+        } else {
+          cocosdc::ReadReg(abus & 15u, dbus);
+          gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+        }
+      } else if (unlikely(abus >= 0xFF40u && abus < 0xFF60u && (g_coco3_init0 & 0x04u) != 0)) {
         FloppyImpl::ReadScsFloppy(abus, dbus);
         gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
       } else if (unlikely(cold_stub_state == 1u && abus == 0x8C1Eu)) {
