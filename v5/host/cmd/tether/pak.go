@@ -295,6 +295,18 @@ func (pm *PakMount) extractMemberTo(memberName, dstPath string) error {
 	return fs.ErrNotExist
 }
 
+// pakArgvRequestsCoco3Host reports whether pak positional arguments select a real
+// CoCo 3 motherboard host ("coco3"), which requires BOOT_REQ_FLAG_PASSIVE on Centipede 32z
+// so gspoon does not actively drive the CoCo 3 bus before run.tcl launches gerbil_io / gerbil_fdc.
+func pakArgvRequestsCoco3Host(argv []string) bool {
+	for _, a := range argv {
+		if strings.EqualFold(strings.TrimSpace(a), "coco3") {
+			return true
+		}
+	}
+	return false
+}
+
 // CleanupPak removes temporary writable staging directories on exit.
 func CleanupPak() {
 	if activePak != nil && activePak.TempRw && activePak.RwDir != "" {

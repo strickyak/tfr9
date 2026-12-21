@@ -107,6 +107,8 @@ int main() {
     CHECK(ParseAndValidate("on tfr911h run fuzix").ok, "fuzix on tfr911h unique for");
     CHECK(ParseAndValidate("on coco2 run centiscope", "coco2").ok, "centiscope on coco2 unique for");
     CHECK(ParseAndValidate("on coco3 run centiscope", "coco3").ok, "centiscope on coco3 unique for");
+    CHECK(ParseAndValidate("on coco2 run fdc", "coco2").ok, "fdc on coco2 unique for");
+    CHECK(ParseAndValidate("on coco3 run fdc", "coco3").ok, "fdc on coco3 unique for");
     PortsCheck amb = ParseAndValidate("on tfr911h run nitros9l2");
     CHECK(!amb.ok && Has(amb, "deep65280") && Has(amb, "jamesbrown") && Has(amb, "coco3"), "ambiguous nitros9l2 lists choices: '%s'", amb.msg);
   }

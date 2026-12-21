@@ -15,6 +15,7 @@ enum CentipedeLaunchMode : uint8_t {
   LAUNCH_PRELOAD_DECB  = 3,
   LAUNCH_OS_DIRECT     = 4,
   LAUNCH_CENTISCOPE    = 5,
+  LAUNCH_FDC           = 6,
 };
 
 inline CentipedeLaunchMode g_launch_mode = LAUNCH_RSBASIC_COCO2;
@@ -338,14 +339,53 @@ static void setup_centipede_rsbasic_coco3() {
   g_launch_initial_sp = 0;
 }
 
+// Switch pio0 SM 0 to the fast dual-mode zero-push `gerbil_fdc.pio` when booted passively
+// (Core 1 is spinning on BG2FG_EXIT_CONSOLE and not touching pio0).
+static void switch_to_fast_coco3_pio_if_passive() {
+  if (g_passive_boot) {
+    pio_sm_set_enabled(pio0, 0, false);
+    pio_clear_instruction_memory(pio0);
+    pio_add_program_at_offset(pio0, &gerbil_fdc_program, 0);
+    gerbil_fdc_program_init(pio0, 0, 0);
+    g_fdc_fast_pio = true;
+    cobs_printf("#gerbil_fdc_program.length=%d (zero-push, optional SLENB)\n", gerbil_fdc_program.length);
+  } else {
+    g_fdc_fast_pio = false;
+  }
+}
+
 // ── 3. coco3 / rsbasic / coco3 (`gerbil_io`, real CoCo 3 motherboard) ──
 static void setup_centipede_host_coco3_rsbasic() {
   is_an_os9 = false;
-  enable_trace_writes_unless_overridden();
-  IoReset();
-  g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc;
+  keyboard_injector::coco3_mode = true;
+  // Default trace_writes=false on real CoCo 3 (unless explicitly set in Tcl Config(trace_writes))
+  // so BASIC POLCAT stack/$FF02 writes don't saturate fg2bg and HALT the CoCo 3 while typing.
+  if (!global_tcl_interp ||
+      Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)"trace_writes", TCL_GLOBAL_ONLY) == nullptr) {
+    g_config.trace_writes = false;
+  }
+  g_config.trace_reads = false;
+  g_sam64k_ram_enabled = false;
+  g_disk11_rom_enabled = g_config.rom_disk11;
+  g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
+                     g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0';
+  g_gime_rom_mode = false;
+  g_deep_mmu_active = false;
+  SamP1Bit = false;
+  SamTyBit = false;
+  g_coco3_init0 = 0x04u;
+  g_fdc_fast_speed = false;
+  g_detected_reset_pc = 0;
+  g_fg2bg_push_fail = 0;
+  memset(ram, 0, 65536);
+
+  if (g_disk11_rom_enabled) {
+    LoadDiskRom8K(sram_disk11_rom);
+  }
   set_floppy_names();
+  IoReset();
   IoFinish();
+  switch_to_fast_coco3_pio_if_passive();
   g_launch_mode = LAUNCH_HOST_COCO3;
   g_launch_exec_addr = 0;
   g_launch_initial_sp = 0;
@@ -382,6 +422,10 @@ static void setup_centipede_nitros9l1_coco3() {
   ClockStop::Install(PortBase("clockstop", ClockStop::kDefaultBase));
   TermAcia::Install(PortBase("acia", TermAcia::kDefaultBase));
   IoFinish();
+  g_disk11_rom_enabled = false;
+  g_coco3_init0 = 0x04u;
+  SamTyBit = false;
+  switch_to_fast_coco3_pio_if_passive();
   g_launch_mode = LAUNCH_HOST_COCO3;
   g_launch_exec_addr = 0;
   g_launch_initial_sp = 0;
@@ -435,6 +479,10 @@ static void setup_centipede_nitros9l2_coco3_on_coco3() {
   EmuDsk::Install(PortBase("emudsk", 0xFF80));
   TermAcia::Install(PortBase("acia", 0xFF88));
   IoFinish();
+  g_disk11_rom_enabled = false;
+  g_coco3_init0 = 0x04u;
+  SamTyBit = false;
+  switch_to_fast_coco3_pio_if_passive();
   g_launch_mode = LAUNCH_HOST_COCO3;
   g_launch_exec_addr = 0;
   g_launch_initial_sp = 0;
@@ -477,6 +525,10 @@ static void setup_centipede_nitros9l2_jamesbrown_on_coco3() {
   EmuDsk::Install(PortBase("emudsk", 0xFF80));
   TermAcia::Install(PortBase("acia", 0xFF88));
   IoFinish();
+  g_disk11_rom_enabled = false;
+  g_coco3_init0 = 0x04u;
+  SamTyBit = false;
+  switch_to_fast_coco3_pio_if_passive();
   g_launch_mode = LAUNCH_HOST_COCO3;
   g_launch_exec_addr = 0;
   g_launch_initial_sp = 0;
@@ -566,6 +618,10 @@ static void setup_centipede_fuzix_coco3() {
   IoReset();
   Install_Fuzix_Ports();
   IoFinish();
+  g_disk11_rom_enabled = false;
+  g_coco3_init0 = 0x04u;
+  SamTyBit = false;
+  switch_to_fast_coco3_pio_if_passive();
   g_launch_mode = LAUNCH_HOST_COCO3;
   g_launch_exec_addr = 0;
   g_launch_initial_sp = 0;
@@ -605,6 +661,47 @@ static void setup_centipede_centiscope() {
   g_launch_initial_sp = 0;
 }
 
+// ── 15. coco2|coco3 / fdc / passive (`gerbil_fdc`) ──
+// Minimal FDC + Disk ROM cartridge engine (Disk 1.1 or HDB-DOS + WD1773 / CoCoSDC).
+// Uses zero-SLENB#, zero-push `gerbil_fdc.pio` when booted passively (`g_passive_boot`),
+// tracks only CoCo 3 INIT0 ($FF90) + SAM TY ($FFDE/$FFDF) + speed ($FFD8/$FFD9),
+// and auto-detects CoCo 3 ($8C1B) vs CoCo 1/2 ($A027).
+static void setup_centipede_fdc() {
+  is_an_os9 = false;
+  keyboard_injector::coco3_mode = false;
+  // Default trace_writes=false so the CoCo 3 never HALTs on write-trace FIFO pressure
+  // (pass `trace` to coco3-fdc.pak or set Config(trace_writes)=1 to stream 0.895 MHz writes).
+  if (!global_tcl_interp ||
+      Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)"trace_writes", TCL_GLOBAL_ONLY) == nullptr) {
+    g_config.trace_writes = false;
+  }
+  g_config.trace_reads = false;
+  g_sam64k_ram_enabled = false;
+  g_disk11_rom_enabled = true;
+  g_floppy_enabled = true;
+  g_gime_rom_mode = false;
+  g_deep_mmu_active = false;
+  SamP1Bit = false;
+  SamTyBit = false;
+  g_coco3_init0 = 0x04u;
+  g_fdc_fast_speed = false;
+  g_detected_reset_pc = 0;
+  g_fg2bg_push_fail = 0;
+  memset(ram, 0, 65536);
+
+  LoadDiskRom8K(sram_disk11_rom);
+  set_floppy_names();
+  IoReset();
+  IoClaim(0xFF40, 0xFF40, "floppy_latch");
+  IoClaim(0xFF48, 0xFF4B, "floppy_fdc");
+  IoFinish();
+  switch_to_fast_coco3_pio_if_passive();
+
+  g_launch_mode = LAUNCH_FDC;
+  g_launch_exec_addr = 0;
+  g_launch_initial_sp = 0;
+}
+
 struct CentipedeTargetLauncher {
   const char* on_host;
   const char* run_os;
@@ -622,6 +719,7 @@ static const CentipedeTargetLauncher kCentipedeLaunchers[] = {
   {"coco2", "hatvan",     "coco2",      setup_centipede_hatvan},
   {"coco2", "fuzix",      "coco2",      setup_centipede_fuzix_coco2},
   {"coco2", "centiscope", "passive",    setup_centipede_centiscope},
+  {"coco2", "fdc",        "passive",    setup_centipede_fdc},
   {"coco3", "rsbasic",    "coco3",      setup_centipede_host_coco3_rsbasic},
   {"coco3", "nitros9l1",  "flat65280",  setup_centipede_nitros9l1_coco3},
   {"coco3", "nitros9l2",  "deep65280",  setup_centipede_nitros9l2_deep_coco3},
@@ -630,6 +728,7 @@ static const CentipedeTargetLauncher kCentipedeLaunchers[] = {
   {"coco3", "hatvan",     "coco2",      setup_centipede_hatvan},
   {"coco3", "fuzix",      "coco2",      setup_centipede_fuzix_coco3},
   {"coco3", "centiscope", "passive",    setup_centipede_centiscope},
+  {"coco3", "fdc",        "passive",    setup_centipede_fdc},
 };
 
 static inline const CentipedeTargetLauncher* FindCentipedeLauncher(const char* on_host,

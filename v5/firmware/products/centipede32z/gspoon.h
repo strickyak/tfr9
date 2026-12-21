@@ -294,8 +294,8 @@ void IN_RAM DriveConsole() {
           return;
         }
 
-        if (g_launch_mode == LAUNCH_CENTISCOPE) {
-          // Cold-reset the CoCo cleanly and enter purely passive observation from $FFFE/$FFFF.
+        if (g_launch_mode == LAUNCH_CENTISCOPE || g_launch_mode == LAUNCH_FDC) {
+          // Cold-reset the CoCo cleanly and enter passive/FDC observation from $FFFE/$FFFF.
           GPoke1(0x0071, 0);
           GPoke1(0x0072, 0);
           GPoke1(0x0073, 0);

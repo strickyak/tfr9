@@ -28,6 +28,10 @@
 // Shared foreground state configured on core 0 before `BG2FG_EXIT_CONSOLE`:
 volatile bool SamTyBit = false;
 volatile bool SamP1Bit = false;
+volatile byte g_coco3_init0 = 0x04;     // CoCo 3 GIME INIT0 ($FF90) mirror; reset default 0x04 (MC2=1, MC1:0=00 -> CoCo 1/2/3 safe)
+volatile bool g_fdc_fast_speed = false; // Set on $FFD9 (1.79 MHz), cleared on $FFD8 (0.895 MHz)
+volatile bool g_fdc_fast_pio = false;   // True when pio0 is loaded with zero-push gerbil_fdc.pio
+volatile uint16_t g_detected_reset_pc = 0;  // Auto-detected host reset PC ($8C1B=CoCo 3, $A027=CoCo 1/2)
 volatile byte g_pia0_ff02 = 0xFF;
 volatile uint16_t g_sam_bits = 0;
 volatile byte g_pia1_ff22 = 0x00;
@@ -408,53 +412,177 @@ struct GerbilGep9Policy {
   }
 };
 
-// 4. gerbil_io: Pure I/O cartridge engine for a real CoCo 3 (`on coco3 ...`).
-//    Motherboard owns RAM, ROM, GIME, MMU, Palette, PIA, SAM, and Vectors; RP2350 drives only IODriveMask + floppy.
-struct GerbilIoPolicy {
-  static constexpr bool kHasGimeTimer = false;
-  static constexpr bool kHasDrumMmu = false;
+// 4. gerbil_io: Pure I/O + external Cartridge ROM engine for a real CoCo 3 (`on coco3 ...`).
+//    Motherboard owns RAM, internal ROM, GIME, MMU, Palette, PIA, SAM, and Vectors; RP2350 drives:
+//      - $C000..$DFFF external Disk 1.1 / HDB-DOS ROM (when g_disk11_rom_enabled && !SamTyBit && (g_coco3_init0 & 3) != 2)
+//      - $FF00..$FFEF IODriveMask devices (becker, audio, rtc, orchestra90, info, emudsk, acia, clockstop, fuzix)
+//      - $FF40..$FF5F WD1773 FDC / CoCoSDC (when g_floppy_enabled && (g_coco3_init0 & 4) != 0)
+//      - $FF00 PIA0 keyboard injector (only when keyboard_injector::active, using SLENB# bit 9 = 1)
+//    All cartridge-space reads drive D0..D7 WITHOUT SLENB# (bit 9 = 0), using zero-push gerbil_fdc.pio when
+//    booted passively so Core 1 has ~310 ns of Phase 3+4 slack even at 1.79 MHz ($FFD9).
+void IN_RAM gerbil_io_foreground() {
+  const PIO pio = pio0;
+  constexpr uint sm = 0;
 
-  static FORCE_INLINE bool Read(uint, uint abus, byte& dbus) {
-    if (likely(abus < 0xFF00u)) {
-      return false;
-    }
-    uint8_t lo = (uint8_t)(abus & 0xFFu);
-    if (IoIsDriven(lo)) {
-      IOReader fn = IOReaders[lo];
-      dbus = fn ? fn(abus) : 0xFF;
-      return true;
-    }
-    if (unlikely(keyboard_injector::active && (abus & 0xFFE3u) == 0xFF00u)) {
-      dbus = keyboard_injector::probe_table[keyboard_injector::active_table_idx][g_pia0_ff02];
-      return true;
-    }
-    if (unlikely(g_floppy_enabled && 0x40u <= lo && lo < 0x60u)) {
-      FloppyImpl::ReadScsFloppy(abus, dbus);
-      return true;
-    }
-    return false;
-  }
+  gpio_set_dir(G_NMI, GPIO_IN);
+  gpio_set_dir(G_CART, GPIO_IN);
+  GerbilReleaseHalt();
 
-  static FORCE_INLINE void Write(uint, uint abus, byte dbus) {
-    if (likely(abus < 0xFF00u)) {
-      // Passively shadow low 64K writes so `tether --just-get-text` can inspect screen memory.
-      ram[abus] = dbus;
-      return;
+  const bool fast_pio = g_fdc_fast_pio;
+  const bool want_trace_writes = g_config.trace_writes;
+  bool fast_speed = false;
+  bool saw_fffe = false;
+  bool force_cold_boot = fast_pio;  // One-shot $FEED -> $00 (SLENB#) on pak launch so CoCo 3 cold-copies new cartridge ROM!
+  uint16_t detected_pc = 0;
+  uint32_t pending_write_chore = 0;
+
+  while (true) {
+    const uint signals = gerbil_program_get_word(pio, sm);
+    const bool reading = ((signals & (1u << G_RW)) != 0);
+    const uint abus = (uint)(sio_hw->gpio_hi_in & 0xFFFFu);
+    byte dbus = 0;
+
+    if (likely(reading)) {
+      if (unlikely(emudsk_dma_busy && emudsk_bra_phase < 2)) {
+        dbus = (emudsk_bra_phase == 0) ? 0x20u : 0xFEu;
+        emudsk_bra_phase = (uint8_t)(emudsk_bra_phase + 1u);
+        gerbil_program_put_word(pio, sm, 0x300u | (uint32_t)dbus);
+      } else if (unlikely(abus >= 0xFF00u)) {
+        uint8_t lo = (uint8_t)(abus & 0xFFu);
+        if (IoIsDriven(lo)) {
+          IOReader fn = IOReaders[lo];
+          dbus = fn ? fn(abus) : 0xFFu;
+          gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+        } else if (unlikely(g_floppy_enabled && 0x40u <= lo && lo < 0x60u && (g_coco3_init0 & 0x04u) != 0)) {
+          FloppyImpl::ReadScsFloppy(abus, dbus);
+          gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+        } else if (unlikely(keyboard_injector::active && (abus & 0xFFE3u) == 0xFF00u)) {
+          dbus = keyboard_injector::probe_table[keyboard_injector::active_table_idx][g_pia0_ff02];
+          gerbil_program_put_word(pio, sm, 0x300u | (uint32_t)dbus);  // Assert SLENB# to override PIA0
+        } else {
+          gerbil_program_put_word(pio, sm, 0x000u);
+          if (unlikely(!fast_pio)) {
+            dbus = (byte)gerbil_program_get_word(pio, sm);
+          }
+        }
+      } else if (unlikely(force_cold_boot && abus == 0xFEEDu)) {
+        force_cold_boot = false;
+        gerbil_program_put_word(pio, sm, 0x300u | 0x00u);  // Override CoCo 3 INT.FLAG ($FEED) once -> cold boot!
+      } else if (unlikely(g_disk11_rom_enabled && abus >= 0xC000u && abus < 0xE000u &&
+                          !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
+        dbus = sram_disk11_rom[abus - 0xC000u];
+        gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+      } else {
+        gerbil_program_put_word(pio, sm, 0x000u);
+        if (unlikely(!fast_pio)) {
+          dbus = (byte)gerbil_program_get_word(pio, sm);
+        }
+      }
+
+      // Phase 3+4 slack (~310 ns even at 1.79 MHz with gerbil_fdc.pio):
+      if (unlikely((signals & (1u << G_RESET)) == 0)) {
+        g_coco3_init0 = 0x04u;
+        SamTyBit = false;
+        fast_speed = false;
+        g_fdc_fast_speed = false;
+        saw_fffe = false;
+        detected_pc = 0;
+        g_detected_reset_pc = 0;
+        pending_write_chore = 0;
+        floppy_in_read = false;
+        floppy_in_write = false;
+        floppy_latch = 0;
+        floppy_status.store(0, std::memory_order_relaxed);
+        nmi_fuse = 0;
+        gpio_set_dir(G_NMI, GPIO_IN);
+        if (fg_halt_active) GerbilReleaseHalt();
+        continue;
+      }
+
+      if (unlikely(detected_pc == 0)) {
+        if (abus == 0xFFFEu) {
+          saw_fffe = true;
+        } else if (saw_fffe && abus >= 0x8000u && abus < 0xFF00u) {
+          detected_pc = (uint16_t)abus;
+          g_detected_reset_pc = detected_pc;
+          PUSH_TO_BG(FG2BG_HOST_DETECTED, detected_pc, 0);
+        }
+      }
+
+      if (unlikely(pending_write_chore != 0)) {
+        GerbilPushChore(pending_write_chore);
+        pending_write_chore = 0;
+      }
+
+      bool want_halt = GerbilEmuDskWantsHalt() ||
+                       (unlikely(g_floppy_enabled) && FloppyImpl::WantsHalt());
+      if (!fast_speed && want_trace_writes) {
+        uint sz = fg2bg.size();
+        if (!fg_halt_for_flow_control) {
+          if (sz >= GERBIL_HIGH_WATERMARK) fg_halt_for_flow_control = true;
+        } else if (sz <= GERBIL_LOW_WATERMARK) {
+          fg_halt_for_flow_control = false;
+        }
+        want_halt = want_halt || fg_halt_for_flow_control;
+      }
+      if (unlikely(want_halt != fg_halt_active)) {
+        if (want_halt) GerbilAssertHalt();
+        else           GerbilReleaseHalt();
+      }
+
+      if (unlikely(nmi_fuse != 0)) {
+        uint f = --nmi_fuse;
+        if (f == kFloppyNmiHoldCycles) {
+          if ((floppy_latch & 0x80u) != 0) {
+            floppy_latch &= ~0x80u;
+            gpio_set_dir(G_NMI, GPIO_OUT);
+          } else {
+            nmi_fuse = 0;
+          }
+        } else if (f == 0) {
+          gpio_set_dir(G_NMI, GPIO_IN);
+        }
+      }
+    } else {
+      dbus = (byte)gerbil_program_get_word(pio, sm);
+      if (unlikely(abus >= 0xFF00u)) {
+        if (abus == 0xFF90u) {
+          g_coco3_init0 = dbus;
+        } else if (abus == 0xFFDEu) {
+          SamTyBit = false;
+        } else if (abus == 0xFFDFu) {
+          SamTyBit = true;
+        } else if (abus == 0xFFD9u) {
+          fast_speed = true;
+          g_fdc_fast_speed = true;
+        } else if (abus == 0xFFD8u) {
+          fast_speed = false;
+          g_fdc_fast_speed = false;
+        }
+        uint8_t lo = (uint8_t)(abus & 0xFFu);
+        if (IoIsDriven(lo)) {
+          IOWriter fn = IOWriters[lo];
+          if (fn) fn(abus, dbus);
+        } else if (unlikely(g_floppy_enabled && 0x40u <= lo && lo < 0x60u && (g_coco3_init0 & 0x04u) != 0)) {
+          FloppyImpl::WriteScsFloppy(abus, dbus);
+        } else if ((abus & 0xFFE3u) == 0xFF02u) {
+          g_pia0_ff02 = dbus;
+        } else if (!fast_speed) {
+          ShadowSamAndPiaWrite(abus, dbus);
+        }
+      } else if (!fast_speed) {
+        ram[abus] = dbus;
+      }
+
+      if (!fast_speed && want_trace_writes) {
+        if (unlikely(pending_write_chore != 0)) {
+          GerbilPushChore(pending_write_chore);
+        }
+        pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
+      }
     }
-    uint8_t lo = (uint8_t)(abus & 0xFFu);
-    if (IoIsDriven(lo)) {
-      IOWriter fn = IOWriters[lo];
-      if (fn) fn(abus, dbus);
-      return;
-    }
-    if (unlikely(g_floppy_enabled && 0x40u <= lo && lo < 0x60u)) {
-      ram[abus] = dbus;
-      FloppyImpl::WriteScsFloppy(abus, dbus);
-      return;
-    }
-    ShadowSamAndPiaWrite(abus, dbus);
   }
-};
+}
 
 // ═══════════════════════════════════════════════════════════════════
 // Shared Gerbil PIO Handshake Template + 4 Instantiated IN_RAM Loops
@@ -734,10 +862,154 @@ void IN_RAM gerbil_centiscope_foreground() {
   }
 }
 
+// 6. gerbil_fdc: Minimal CoCo 3 / CoCo 2 FDC + Disk ROM cartridge engine (never asserts SLENB# when using gerbil_fdc.pio).
+//    Serves ONLY:
+//      - $C000..$DFFF external Disk ROM (`sram_disk11_rom`, Disk 1.1 or HDB-DOS) when !SamTyBit && (g_coco3_init0 & 3) != 2
+//      - $FF40..$FF5F WD1773 FDC / CoCoSDC registers when (g_coco3_init0 & 4) != 0
+//    Auto-detects host machine type via first instruction fetch after $FFFE ($8C1B = CoCo 3, $A027 = CoCo 1/2).
+//    At 0.895 MHz ($FFD8), optionally streams write cycles for live web display/debugging; on $FFD9 (1.79 MHz),
+//    automatically disables write streaming for maximum Core 1 timing headroom.
+//    On physical CoCo RESET# low, resets FDC/INIT0 cartridge state without rebooting the RP2350B.
+void IN_RAM gerbil_fdc_foreground() {
+  const PIO pio = pio0;
+  constexpr uint sm = 0;
+
+  gpio_set_dir(G_NMI, GPIO_IN);
+  gpio_set_dir(G_CART, GPIO_IN);
+  GerbilReleaseHalt();
+
+  const bool fast_pio = g_fdc_fast_pio;
+  const bool want_trace_writes = g_config.trace_writes;
+  bool fast_speed = false;
+  bool saw_fffe = false;
+  bool force_cold_boot = fast_pio;  // One-shot $FEED -> $00 (SLENB#) on pak launch so CoCo 3 cold-copies cartridge ROM!
+  uint16_t detected_pc = 0;
+  uint32_t pending_write_chore = 0;
+
+  while (true) {
+    const uint signals = gerbil_program_get_word(pio, sm);
+    const bool reading = ((signals & (1u << G_RW)) != 0);
+    const uint abus = (uint)(sio_hw->gpio_hi_in & 0xFFFFu);
+    byte dbus = 0;
+
+    if (likely(reading)) {
+      if (unlikely(abus >= 0xFF40u && abus < 0xFF60u && (g_coco3_init0 & 0x04u) != 0)) {
+        FloppyImpl::ReadScsFloppy(abus, dbus);
+        gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+      } else if (unlikely(force_cold_boot && abus == 0xFEEDu)) {
+        force_cold_boot = false;
+        gerbil_program_put_word(pio, sm, 0x300u | 0x00u);
+      } else if (unlikely(abus >= 0xC000u && abus < 0xE000u && !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
+        dbus = sram_disk11_rom[abus - 0xC000u];
+        gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+      } else {
+        gerbil_program_put_word(pio, sm, 0x000u);
+        if (unlikely(!fast_pio)) {
+          dbus = (byte)gerbil_program_get_word(pio, sm);
+        }
+      }
+
+      // Phase 3+4 slack (~310 ns even at 1.79 MHz with gerbil_fdc.pio!):
+      if (unlikely((signals & (1u << G_RESET)) == 0)) {
+        // CoCo RESET# held low: reset cartridge state cleanly without rebooting RP2350B.
+        g_coco3_init0 = 0x04u;
+        SamTyBit = false;
+        fast_speed = false;
+        g_fdc_fast_speed = false;
+        saw_fffe = false;
+        detected_pc = 0;
+        g_detected_reset_pc = 0;
+        pending_write_chore = 0;
+        floppy_in_read = false;
+        floppy_in_write = false;
+        floppy_latch = 0;
+        floppy_status.store(0, std::memory_order_relaxed);
+        nmi_fuse = 0;
+        gpio_set_dir(G_NMI, GPIO_IN);
+        if (fg_halt_active) GerbilReleaseHalt();
+        continue;
+      }
+
+      // Auto-detect CoCo 3 ($8C1B) vs CoCo 1/2 ($A027) from first ROM fetch after $FFFE.
+      if (unlikely(detected_pc == 0)) {
+        if (abus == 0xFFFEu) {
+          saw_fffe = true;
+        } else if (saw_fffe && abus >= 0x8000u && abus < 0xFF00u) {
+          detected_pc = (uint16_t)abus;
+          g_detected_reset_pc = detected_pc;
+          PUSH_TO_BG(FG2BG_HOST_DETECTED, detected_pc, 0);
+        }
+      }
+
+      if (unlikely(pending_write_chore != 0)) {
+        GerbilPushChore(pending_write_chore);
+        pending_write_chore = 0;
+      }
+
+      // Floppy HALT# wait-state (and optional FIFO flow control when write-tracing at 0.895 MHz).
+      bool want_halt = FloppyImpl::WantsHalt();
+      if (!fast_speed && want_trace_writes) {
+        uint sz = fg2bg.size();
+        if (!fg_halt_for_flow_control) {
+          if (sz >= GERBIL_HIGH_WATERMARK) fg_halt_for_flow_control = true;
+        } else if (sz <= GERBIL_LOW_WATERMARK) {
+          fg_halt_for_flow_control = false;
+        }
+        want_halt = want_halt || fg_halt_for_flow_control;
+      }
+      if (unlikely(want_halt != fg_halt_active)) {
+        if (want_halt) GerbilAssertHalt();
+        else           GerbilReleaseHalt();
+      }
+
+      if (unlikely(nmi_fuse != 0)) {
+        uint f = --nmi_fuse;
+        if (f == kFloppyNmiHoldCycles) {
+          if ((floppy_latch & 0x80u) != 0) {
+            floppy_latch &= ~0x80u;
+            gpio_set_dir(G_NMI, GPIO_OUT);
+          } else {
+            nmi_fuse = 0;
+          }
+        } else if (f == 0) {
+          gpio_set_dir(G_NMI, GPIO_IN);
+        }
+      }
+    } else {
+      dbus = (byte)gerbil_program_get_word(pio, sm);
+      if (unlikely(abus >= 0xFF00u)) {
+        if (abus == 0xFF90u) {
+          g_coco3_init0 = dbus;
+        } else if (abus == 0xFFDEu) {
+          SamTyBit = false;
+        } else if (abus == 0xFFDFu) {
+          SamTyBit = true;
+        } else if (abus == 0xFFD9u) {
+          fast_speed = true;
+          g_fdc_fast_speed = true;
+        } else if (abus == 0xFFD8u) {
+          fast_speed = false;
+          g_fdc_fast_speed = false;
+        } else if (abus >= 0xFF40u && abus < 0xFF60u && (g_coco3_init0 & 0x04u) != 0) {
+          FloppyImpl::WriteScsFloppy(abus, dbus);
+        }
+      } else if (!fast_speed) {
+        ram[abus] = dbus;
+      }
+
+      if (!fast_speed && want_trace_writes) {
+        if (unlikely(pending_write_chore != 0)) {
+          GerbilPushChore(pending_write_chore);
+        }
+        pending_write_chore = ((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus;
+      }
+    }
+  }
+}
+
 void IN_RAM gerbil_sam64k_foreground() { GerbilForegroundLoop<GerbilSam64kPolicy>(); }
 void IN_RAM gerbil_gime_foreground()   { GerbilForegroundLoop<GerbilGimePolicy>(); }
 void IN_RAM gerbil_gep9_foreground()   { GerbilForegroundLoop<GerbilGep9Policy>(); }
-void IN_RAM gerbil_io_foreground()     { GerbilForegroundLoop<GerbilIoPolicy>(); }
 
 using GerbilLoopFn = void (*)();
 
@@ -752,6 +1024,7 @@ static const GerbilEngineEntry kGerbilEngines[] = {
   {"gerbil_gep9",       gerbil_gep9_foreground},
   {"gerbil_io",         gerbil_io_foreground},
   {"gerbil_centiscope", gerbil_centiscope_foreground},
+  {"gerbil_fdc",        gerbil_fdc_foreground},
 };
 
 static inline GerbilLoopFn FindGerbilEngine(const char* name) {

@@ -19,6 +19,7 @@
 #define IN_FLASH
 
 #include "gerbil.pio.h"
+#include "gerbil_fdc.pio.h"
 #include "hardware/clocks.h"
 #include "hardware/flash.h"
 #include "hardware/gpio.h"
@@ -100,6 +101,7 @@ enum : byte {
   FG2BG_DRUM_SYNC = 21,
   FG2BG_SDC_CMD = 22,
   FG2BG_SDC_WRITE = 23,
+  FG2BG_HOST_DETECTED = 24,
 };
 
 enum : byte {
@@ -386,9 +388,9 @@ static bool centipede_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& res
         last_e = cur_e;
       }
     }
-    char buf[256];
+    char buf[288];
     snprintf(buf, sizeof(buf),
-             "halt=%d rst=%d e_trans=%u e_hi=%u e_lo=%u f2b_sz=%u active=%d pc=%u/%u cy_idx=%u frozen=%d mmu0=%02x base0=%05x Ty=%d P1=%d",
+             "halt=%d rst=%d e_trans=%u e_hi=%u e_lo=%u f2b_sz=%u active=%d pc=%u/%u cy_idx=%u frozen=%d mmu0=%02x base0=%05x Ty=%d P1=%d init0=%02x fast=%d rst_pc=%04x",
              gpio_get(G_HALT), gpio_get(G_RESET), e_trans, e_hi, e_lo,
              (unsigned)fg2bg.size(),
              keyboard_injector::active ? 1 : 0,
@@ -399,7 +401,10 @@ static bool centipede_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& res
              (unsigned)deep65280_mmu[0][0],
              (unsigned)task_mmu_base[0],
              SamTyBit ? 1 : 0,
-             SamP1Bit ? 1 : 0);
+             SamP1Bit ? 1 : 0,
+             (unsigned)g_coco3_init0,
+             g_fdc_fast_speed ? 1 : 0,
+             (unsigned)g_detected_reset_pc);
     resp.message = buf;
     return true;
   }
@@ -615,6 +620,18 @@ static void drain_task(Coro& self) {
         case FG2BG_START_KEYBOARD_INJECTOR:
           keyboard_injector::start_if_queued();
           break;
+
+        case FG2BG_HOST_DETECTED: {
+          const char* detected = (addr == 0x8C1Bu) ? "coco3" : (addr == 0xA027u) ? "coco2" : "unknown";
+          const char* configured = g_port_settings.Host(kBoardHost);
+          cobs_printf("\n[host-detect: reset PC=$%04x -> %s (configured: on %s)]\n",
+                      (unsigned)addr, detected, configured);
+          if (strcmp(detected, "unknown") != 0 && strcmp(detected, configured) != 0) {
+            cobs_printf("[host-detect: WARNING: hardware is %s, but target was configured \"on %s\"!]\n",
+                        detected, configured);
+          }
+          break;
+        }
 
         case FG2BG_HOST_RESET:
           cobs_printf("\n[CoCo RESET detected -> restarting Centipede]\n");
@@ -837,7 +854,7 @@ void IN_RAM centipede_core1_entry() {
     gspoon::SpoonfeedConsoleOnReset();
   }
 
-  if (g_launch_mode != LAUNCH_CENTISCOPE) {
+  if (g_launch_mode != LAUNCH_CENTISCOPE && g_launch_mode != LAUNCH_FDC) {
     PUSH_TO_BG(FG2BG_START_KEYBOARD_INJECTOR, 0, 0);
   }
   coco_running = true;

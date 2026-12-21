@@ -58,6 +58,7 @@ var JUST_PING = flag.Int("just-ping", -1, "Just mode: connect, send a PicoRPC pi
 var JUST_RESTART = flag.Uint("just-restart", 0, "Just mode: connect and restart the Pico firmware with this boot_mode")
 var BOOTMODE = flag.Uint("bootmode", 0, "Restart firmware in this mode and then run tether console as usual")
 var PAK = flag.String("pak", "", "Path to a .pak archive (or unpacked pak directory) to mount at /pak and boot")
+var PASSIVE = flag.Bool("passive", false, "Set BOOT_REQ_FLAG_PASSIVE (skip active gspoon console on Centipede 32z; auto-enabled when 'coco3' is passed as a .pak arg)")
 var PAK_STATE_DIR = flag.String("pak-state", "", "Persistent directory for writable disk copies staged from immutable .pak files")
 var JUST_BOOT_PAK = flag.String("just-boot-pak", "", "Just mode: send boot-pak PicoRPC for this VFS pak path (with remaining args as argv) and exit")
 var JUST_REFLASH = flag.String("just-reflash", "", "Just mode: reboot Pico into BOOTSEL and copy this UF2 file to it")
@@ -572,7 +573,7 @@ func main() {
 		}
 		pm.ApplyPreBootHooks(hooks)
 		bootFlags := 0
-		if pm.Manifest.PassiveBoot {
+		if pm.Manifest.PassiveBoot || *PASSIVE || pakArgvRequestsCoco3Host(pakArgv) {
 			bootFlags |= 0x04 // BOOT_REQ_FLAG_PASSIVE: skip active gspoon bus driving (CoCo 1/2/3 safe)
 		}
 		RunBootPak(pm.VfsPath, pakArgv, bootFlags, false)

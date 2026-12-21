@@ -124,6 +124,12 @@ rw = disk0.dsk, disk1.dsk
 	if *DW_DRIVE0 != "/custom.dsk" {
 		t.Fatalf("expected explicit -dw0 to win over manifest foggynet_drive0, got %q", *DW_DRIVE0)
 	}
+	if !pakArgvRequestsCoco3Host([]string{"512k", "coco3"}) || !pakArgvRequestsCoco3Host([]string{"COCO3"}) {
+		t.Fatalf("expected pakArgvRequestsCoco3Host to match coco3")
+	}
+	if pakArgvRequestsCoco3Host([]string{"coco2", "512k"}) {
+		t.Fatalf("expected pakArgvRequestsCoco3Host to be false for coco2")
+	}
 }
 
 func TestMountPakZipReadOnlyAndRwStaging(t *testing.T) {

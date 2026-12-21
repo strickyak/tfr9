@@ -1,0 +1,106 @@
+; gerbil_fdc.pio — Fast zero-push cartridge-space PIO program for CoCo 3 / CoCo 2 (`gerbil_fdc` & `gerbil_io`).
+;
+; Fits in exactly 32 PIO instructions with 3 response modes from Core 1 (OSR bits 9:8):
+;   - 0x000 (bit8=0):          read_skip       -- pass-through, no D0..D7, no SLENB#, NO 2nd RX push!
+;                                                 Gives Core 1 ~310 ns of Phase 3+4 slack even at 1.79 MHz ($FFD9).
+;   - 0x100 | dbus (bit9:8=01): read_no_slenb  -- drive D0..D7 WITHOUT SLENB# (cartridge ROM $C000-$DFFF,
+;                                                 SCS $FF40-$FF5F, and uncontested cartridge I/O $FF60-$FF8F).
+;   - 0x300 | dbus (bit9:8=11): read_slenb     -- drive D0..D7 WITH SLENB# low (only when overriding a
+;                                                 motherboard address like PIA0 $FF00 for keyboard injection).
+;
+; Pin assignments (shared with gerbil.pio):
+;   GPIO 0-7   : Data bus D0..D7 (OUT pins)
+;   GPIO 20    : RW (1 = read, 0 = write)
+;   GPIO 21    : EBAR (inverted E clock: 0 = E high, 1 = E low)
+;   GPIO 22    : QBAR (inverted Q clock: 0 = Q high, 1 = Q low)
+;   GPIO 28    : SLENB# (side-set pindirs, open-drain: 0 = input/HIGH, 1 = output/LOW)
+;   GPIO 31    : RESET# (sampled in word 1)
+
+.program gerbil_fdc
+.side_set 1 pindirs
+
+.wrap_target
+top:
+    wait 1 gpio 22 side 0       ; stall until QBAR is high (Phase 4 or 1)
+    wait 0 gpio 22 side 0       ; stall until QBAR drops low (rising Q, begin Phase 2)
+    nop [15] side 0             ; 64 ns settle at 250 MHz (Phase 2)
+    in pins, 32 side 0          ; sample GPIO 0..31 (RW, EBAR, QBAR, CTS#, SCS#, RESET#)
+    mov x, isr side 0           ; save snapshot in X
+    push side 0                 ; word 1 -> Core 1
+
+    mov osr, x side 0           ; extract bit 20 (RW) from snapshot
+    out null, 20 side 0
+    out x, 1 side 0             ; X = RW (1 = read, 0 = write)
+
+    wait 0 gpio 21 side 0       ; wait for EBAR low (rising E, begin Phase 3)
+    jmp x-- read_path side 0    ; if RW=1, branch to read_path
+
+write_path:
+    wait 1 gpio 22 side 0       ; wait for QBAR rising (falling Q, begin Phase 4)
+    nop [15] side 0             ; 64 ns settle into Phase 4 for write data bus
+    in pins, 32 side 0          ; sample write dbus (bits 0..7)
+    push side 0                 ; word 2 -> Core 1
+    jmp top side 0
+
+read_path:
+    pull block side 0           ; OSR = [bit9: slenb | bit8: drive | bits7..0: dbus]
+    out x, 8 side 0             ; X = data byte
+    out y, 1 side 0             ; Y = bit 8 (drive flag)
+    jmp !y read_skip side 0     ; bit8 == 0 -> pass-through (zero-push!)
+    out y, 1 side 0             ; Y = bit 9 (SLENB# flag)
+    jmp !y read_no_slenb side 0 ; bit9 == 0 -> drive D0..D7 without SLENB#
+
+    mov pindirs, ~null side 1   ; drive D0..D7 WITH SLENB# low
+    mov pins, x side 1
+    wait 1 gpio 21 [6] side 1   ; hold until EBAR rises (E falls) + ~28-36 ns hold
+    jmp read_release side 0     ; release SLENB# (side 0), then release D0..D7
+
+read_no_slenb:
+    mov pindirs, ~null side 0   ; drive D0..D7 WITHOUT SLENB#
+    mov pins, x side 0
+    wait 1 gpio 21 [6] side 0   ; hold until EBAR rises (E falls) + ~28-36 ns hold
+read_release:
+    mov pindirs, null side 0    ; release D0..D7 back to inputs
+    jmp top side 0
+
+read_skip:
+    wait 1 gpio 21 side 0       ; wait for EBAR rising (E falls), then wrap to top
+.wrap
+
+
+% c-sdk {
+IN_FLASH void gerbil_fdc_program_init(PIO pio, uint sm, uint offset) {
+    pio_sm_config c = gerbil_fdc_program_get_default_config(offset);
+
+    sm_config_set_in_pins(&c, 0);
+    sm_config_set_out_pins(&c, 0, 8);
+    sm_config_set_in_shift(&c, /*shift_right=*/false, /*autopush=*/false, /*push_threshold*/32);
+    sm_config_set_out_shift(&c, /*shift_right=*/true, /*autopull=*/false, /*pull_threshold*/32);
+    sm_config_set_clkdiv(&c, 1.0f);
+    sm_config_set_sideset_pins(&c, 28);
+
+    pio_set_gpio_base(pio, 0);
+
+    // D0..D7 under PIO control, initially inputs.
+    for (uint pin = 0; pin < 8; pin++) {
+        pio_gpio_init(pio, pin);
+    }
+    pio_sm_set_consecutive_pindirs(pio, sm, 0, 8, false);
+
+    // RW (20), EBAR (21), QBAR (22) as inputs.
+    for (uint pin = 20; pin < 23; pin++) {
+        pio_gpio_init(pio, pin);
+    }
+    pio_sm_set_consecutive_pindirs(pio, sm, 20, 3, false);
+
+    // SLENB# (GPIO 28) as open-drain PIO side-set: pins=0, pindirs=0 (input/pulled HIGH unless side 1).
+    pio_gpio_init(pio, 28);
+    pio_sm_set_pins_with_mask(pio, sm, 0, 1u << 28);
+    pio_sm_set_consecutive_pindirs(pio, sm, 28, 1, true);
+    gpio_pull_up(28);
+    pio_sm_set_consecutive_pindirs(pio, sm, 28, 1, false);
+
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}

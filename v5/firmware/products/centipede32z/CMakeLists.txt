@@ -21,6 +21,7 @@ pico_sdk_init()
 add_executable(${PROJECT} main.cpp)
 
 pico_generate_pio_header(${PROJECT} ${CMAKE_CURRENT_LIST_DIR}/gerbil.pio)
+pico_generate_pio_header(${PROJECT} ${CMAKE_CURRENT_LIST_DIR}/gerbil_fdc.pio)
 
 target_sources(${PROJECT} PRIVATE
     main.cpp

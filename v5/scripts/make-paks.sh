@@ -178,6 +178,12 @@ if [ -n "$C3_DSK" ]; then
   stage_pak_src coco3-basic "$d"
   cp "$C3_DSK" "$d/coco3_basic.dsk"
   pack_dir coco3-basic "$d"
+
+  # 7a. coco3-fdc.pak (Centipede 32z minimal zero-SLENB# FDC+Disk1.1 cartridge for real CoCo 3)
+  d="$STAGE_ROOT/coco3-fdc"
+  stage_pak_src coco3-fdc "$d"
+  cp "$C3_DSK" "$d/coco3_basic.dsk"
+  pack_dir coco3-fdc "$d"
 fi
 
 # 7b-e. HDB-DOS 1.5 paks (Becker DriveWire + CoCoSDC, CoCo 2 & CoCo 3)

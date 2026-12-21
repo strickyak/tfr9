@@ -108,6 +108,13 @@ static void TestCoco2VsCoco3GimeOwnership() {
     CHECK(cs2.OwnerOf((uint16_t)a) == nullptr, "coco2/centiscope must claim zero ports (saw 0x%04x)", a);
     CHECK(cs3.OwnerOf((uint16_t)a) == nullptr, "coco3/centiscope must claim zero ports (saw 0x%04x)", a);
   }
+
+  // Minimal FDC-only engine claims only $FF40 and $FF48..$FF4B.
+  IoMap fdc3;
+  ClaimCorePorts(fdc3, kCorePorts, kNumCorePorts, "coco3", "fdc", "passive");
+  CHECK(fdc3.OwnerOf(0xFF40) && !strcmp(fdc3.OwnerOf(0xFF40), "floppy_latch"), "coco3/fdc claims 0xff40");
+  CHECK(fdc3.OwnerOf(0xFF48) && !strcmp(fdc3.OwnerOf(0xFF48), "floppy_fdc"), "coco3/fdc claims 0xff48");
+  CHECK(fdc3.OwnerOf(0xFF90) == nullptr, "coco3/fdc leaves GIME to real CoCo 3");
 }
 
 // Golden addresses for existing guest images and Diller's jamesbrown L2.

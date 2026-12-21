@@ -1,0 +1,7 @@
+name = coco3-fdc
+version = v5
+description = Minimal Passive-Boot FDC + Disk 1.1 ROM Cartridge for Real CoCo 3 (and CoCo 1/2)
+boards = centipede32z
+passive_boot = true
+coco3_display = true
+rw = coco3_basic.dsk
