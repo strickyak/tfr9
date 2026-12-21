@@ -42,6 +42,10 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_bool("trace_writes",    g_config.trace_writes);
   sync_bool("trace_reads",     g_config.trace_reads);
   sync_bool("centiscope_halt", g_config.centiscope_halt);
+  if (const char* v = Tcl_GetVar2(interp, (char*)"Config", (char*)"cold_boot", TCL_GLOBAL_ONLY)) {
+    int cb = atoi(v);
+    g_config.cold_boot = (cb <= 0) ? 0 : (cb >= 2 ? 2 : 1);
+  }
   sync_str("flat_img",      g_config.flat_img,     sizeof(g_config.flat_img));
   sync_str("drive0",        g_config.drive0,       sizeof(g_config.drive0));
   sync_str("drive1",        g_config.drive1,       sizeof(g_config.drive1));

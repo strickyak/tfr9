@@ -26,36 +26,31 @@ top:
     nop [15] side 0             ; 64 ns settle at 250 MHz (Phase 2)
     in pins, 32 side 0          ; sample GPIO 0..31 (RW, EBAR, QBAR, CTS#, SCS#, RESET#)
     mov x, isr side 0           ; save snapshot in X
-    push side 0                 ; word 1 -> Core 1
+    push side 0                 ; word 1 -> Core 1 (still in Phase 2!)
 
     mov osr, x side 0           ; extract bit 20 (RW) from snapshot
     out null, 20 side 0
     out x, 1 side 0             ; X = RW (1 = read, 0 = write)
-
-    wait 0 gpio 21 side 0       ; wait for EBAR low (rising E, begin Phase 3)
-    jmp x-- read_path side 0    ; if RW=1, branch to read_path
-
-write_path:
-    wait 1 gpio 22 side 0       ; wait for QBAR rising (falling Q, begin Phase 4)
-    nop [15] side 0             ; 64 ns settle into Phase 4 for write data bus
-    in pins, 32 side 0          ; sample write dbus (bits 0..7)
-    push side 0                 ; word 2 -> Core 1
-    jmp top side 0
+    jmp !x write_path side 0    ; if RW=0 (write), branch right in Phase 2
 
 read_path:
-    pull block side 0           ; OSR = [bit9: slenb | bit8: drive | bits7..0: dbus]
+    pull block side 0           ; OSR = [bit9: slenb | bit8: drive | bits7..0: dbus] (Phase 2!)
     out x, 8 side 0             ; X = data byte
     out y, 1 side 0             ; Y = bit 8 (drive flag)
-    jmp !y read_skip side 0     ; bit8 == 0 -> pass-through (zero-push!)
+    jmp !y top side 0           ; bit8 == 0 -> pass-through (zero-push; wait Q fall -> next Q rise!)
     out y, 1 side 0             ; Y = bit 9 (SLENB# flag)
     jmp !y read_no_slenb side 0 ; bit9 == 0 -> drive D0..D7 without SLENB#
 
-    mov pindirs, ~null side 1   ; drive D0..D7 WITH SLENB# low
+    ; Assert SLENB# LOW right now in Phase 2 (BEFORE E rises!), giving CoCo 3 GIME
+    ; full setup time to suppress internal DRAM/ROM/PIA before E rises!
+    wait 0 gpio 21 side 1       ; hold SLENB# low until E rises (EBAR drops, begin Phase 3)
+    mov pindirs, ~null side 1   ; drive D0..D7 WITH SLENB# still low
     mov pins, x side 1
     wait 1 gpio 21 [6] side 1   ; hold until EBAR rises (E falls) + ~28-36 ns hold
     jmp read_release side 0     ; release SLENB# (side 0), then release D0..D7
 
 read_no_slenb:
+    wait 0 gpio 21 side 0       ; wait for EBAR low (rising E, begin Phase 3)
     mov pindirs, ~null side 0   ; drive D0..D7 WITHOUT SLENB#
     mov pins, x side 0
     wait 1 gpio 21 [6] side 0   ; hold until EBAR rises (E falls) + ~28-36 ns hold
@@ -63,8 +58,11 @@ read_release:
     mov pindirs, null side 0    ; release D0..D7 back to inputs
     jmp top side 0
 
-read_skip:
-    wait 1 gpio 21 side 0       ; wait for EBAR rising (E falls), then wrap to top
+write_path:
+    wait 1 gpio 22 side 0       ; wait for QBAR rising (falling Q, begin Phase 4)
+    nop [15] side 0             ; 64 ns settle into Phase 4 for write data bus
+    in pins, 32 side 0          ; sample write dbus (bits 0..7)
+    push side 0                 ; word 2 -> Core 1; .wrap loops back to top!
 .wrap
 
 

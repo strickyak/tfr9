@@ -1204,11 +1204,20 @@ struct PakDriveOverrides {
   char drive3[128];
   char vhd0[128];
   char vhd1[128];
+  int8_t cold_boot;  // -1 = unset, 0 = warm, 1 = cold on launch, 2 = cold on launch + every RESET#
 };
 static PakDriveOverrides g_pak_drive_overrides = {};
 
 static inline bool capture_pak_drive_override(const char* arg) {
   if (!arg) return false;
+  if (strcmp(arg, "cold") == 0) {
+    g_pak_drive_overrides.cold_boot = 2;
+    return true;
+  }
+  if (strcmp(arg, "warm") == 0) {
+    g_pak_drive_overrides.cold_boot = 0;
+    return true;
+  }
   const char* eq = strchr(arg, '=');
   if (!eq || eq == arg || eq[1] == '\0') return false;
   size_t klen = (size_t)(eq - arg);
@@ -1250,6 +1259,14 @@ static inline void apply_pak_drive_overrides(Tcl_Interp* interp) {
   apply_one("drive3", g_pak_drive_overrides.drive3, g_config.drive3, sizeof(g_config.drive3));
   apply_one("vhd0",   g_pak_drive_overrides.vhd0,   g_config.vhd0,   sizeof(g_config.vhd0));
   apply_one("vhd1",   g_pak_drive_overrides.vhd1,   g_config.vhd1,   sizeof(g_config.vhd1));
+  if (g_pak_drive_overrides.cold_boot >= 0) {
+    g_config.cold_boot = (uint8_t)g_pak_drive_overrides.cold_boot;
+    if (interp) {
+      char cb_buf[4];
+      snprintf(cb_buf, sizeof(cb_buf), "%u", (unsigned)g_config.cold_boot);
+      Tcl_SetVar2(interp, (char*)"Config", (char*)"cold_boot", cb_buf, TCL_GLOBAL_ONLY);
+    }
+  }
 }
 
 using DetectedHostFn = const char* (*)();
@@ -1286,6 +1303,7 @@ int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]
   }
 
   memset(&g_pak_drive_overrides, 0, sizeof(g_pak_drive_overrides));
+  g_pak_drive_overrides.cold_boot = -1;
   std::vector<char*> filtered_argv;
   for (int i = 2; i < argc; i++) {
     if (!capture_pak_drive_override(argv[i])) {

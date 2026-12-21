@@ -11,6 +11,7 @@ struct Config {
     volatile bool    trace_writes;
     volatile bool    trace_reads;
     volatile bool    centiscope_halt;
+    volatile uint8_t cold_boot;   // 0=warm (preserve RAM), 1=cold on launch ($FEED+$0071->0), 2=cold on launch + every RESET#
 
     char             flat_img[128];
     char             drive0[128];
@@ -34,6 +35,7 @@ struct Config {
         this->trace_writes = b;
         this->trace_reads = b;
         this->centiscope_halt = true;
+        this->cold_boot = 1;
         this->flat_img[0] = 0;
         this->drive0[0] = 0;
         this->drive1[0] = 0;
