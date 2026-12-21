@@ -1,4 +1,4 @@
-if {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
+if {[info exists default_host]} { set host $default_host } elseif {[string compare $board tfr911h] == 0} { set host tfr911h } else { set host coco2 }
 set ram_opt ""
 foreach arg $argv {
   if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }

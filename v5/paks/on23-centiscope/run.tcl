@@ -1,7 +1,7 @@
 if {[string compare $board tfr911h] == 0} {
   error "on23-centiscope.pak is for Centipede 32z (on a real CoCo 1, 2, or 3); use on9-turbolab.pak on TFR/911H"
 }
-set host coco2
+if {[info exists default_host]} { set host $default_host } else { set host coco2 }
 set Config(trace_reads) 1
 set Config(trace_writes) 1
 set Config(centiscope_halt) 1

@@ -194,6 +194,14 @@ static void centipede_prepare_launch_on_core0() {
   tcl_io::emit_string(tgt ? tgt->engine : "gerbil_sam64k");
   tcl_io::emit_string("]...\n");
 
+  if (g_boot_detected_reset_pc == 0x8C1Bu && tgt &&
+      (strcmp(tgt->engine, "gerbil_sam64k") == 0 ||
+       strcmp(tgt->engine, "gerbil_gime") == 0 ||
+       strcmp(tgt->engine, "gerbil_gep9") == 0)) {
+    cobs_printf("[host-detect: WARNING: detected real CoCo 3 (reset PC=$8c1b), but target \"%s/%s/%s\" uses CoCo 2 SLENB# engine %s!]\n",
+                tgt->on_host, tgt->run_os, tgt->for_hw, tgt->engine);
+  }
+
   if (launcher && launcher->setup) {
     launcher->setup();
   } else {

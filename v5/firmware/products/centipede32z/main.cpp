@@ -817,21 +817,99 @@ static FORCE_INLINE bool detect_e_clock_sram() {
   return false;
 }
 
+// Passively release HALT#/RESET# and observe the 6809E's first ROM fetch after $FFFE
+// directly on A0..A15 (100% passive: PIO0 SM0 disabled, SLENB# and D0..D7 stay inputs).
+// Returns the 16-bit reset target PC ($8C1B = CoCo 3, $A027 = CoCo 1/2, $B3B4 = Dragon),
+// or 0 if timed out (CoCo off or RESET# held low).
+static uint16_t IN_RAM probe_reset_vector_sram(uint max_cycles) {
+  pio_sm_set_enabled(pio0, 0, false);
+  gpio_set_dir(G_HALT, GPIO_IN);
+  for (volatile uint i = 0; i < 10000; i++) {}
+  gpio_set_dir(G_RESET, GPIO_IN);
+
+  bool saw_fffe = false;
+  uint16_t detected_pc = 0;
+  for (uint cy = 0; cy < max_cycles; cy++) {
+    uint spin = 0;
+    while ((sio_hw->gpio_in & (1u << G_E)) == 0) {
+      if (++spin > 2000u) goto done;
+    }
+    spin = 0;
+    while ((sio_hw->gpio_in & (1u << G_E)) != 0) {
+      if (++spin > 2000u) goto done;
+    }
+    // Brief settle (~100 ns) into E high (EBAR low), then sample control + A0..A15.
+    for (volatile uint d = 0; d < 8; d++) {}
+    uint32_t lo = sio_hw->gpio_in;
+    if ((lo & (1u << G_RESET)) == 0) {
+      saw_fffe = false;
+      continue;
+    }
+    if ((lo & (1u << G_RW)) != 0) {
+      uint16_t abus = (uint16_t)(sio_hw->gpio_hi_in & 0xFFFFu);
+      if (abus == 0xFFFEu) {
+        saw_fffe = true;
+      } else if (saw_fffe && abus >= 0x8000u && abus < 0xFF00u) {
+        detected_pc = abus;
+        break;
+      }
+    }
+  }
+
+done:
+  // Re-assert HALT# and RESET# low immediately so the CoCo stays cleanly halted
+  // until either gspoon (CoCo 2) or `bye` (CoCo 3 / passive) starts.
+  gpio_put(G_HALT, 0);  gpio_set_dir(G_HALT, GPIO_OUT);
+  gpio_put(G_RESET, 0); gpio_set_dir(G_RESET, GPIO_OUT);
+  return detected_pc;
+}
+
+static const char* centipede_detected_host() {
+  if (g_boot_detected_reset_pc == 0x8C1Bu) return "coco3";
+  return "coco2";
+}
+
 void IN_RAM centipede_core1_entry() {
   save_and_disable_interrupts();
 
   bool passive_wait = g_passive_boot;
-  if (!passive_wait) {
-    if (!detect_e_clock_sram()) {
-      // No CoCo E clock yet — start USB-only Tcl REPL on Core 0 and poll until CoCo powers on.
-      spoon_has_work = true;
-      while (!detect_e_clock_sram()) {
-        for (volatile uint i = 0; i < 2500000; i++) {}
-      }
+  bool has_e_clock = detect_e_clock_sram();
+  if (!has_e_clock && !passive_wait) {
+    // No CoCo E clock yet — start USB-only Tcl REPL on Core 0 and poll until CoCo powers on.
+    spoon_has_work = true;
+    while (!detect_e_clock_sram()) {
+      for (volatile uint i = 0; i < 2500000; i++) {}
     }
+    has_e_clock = true;
+  }
 
-    // CoCo E/Q clocks are running: try CoCo 2 PMODE4 spoonfeed console; if host is a CoCo 3/1
-    // that does not sync on JMP $7E7E within ~110 ms, fall back cleanly to passive USB TCL>!
+  // Passive Phase 1 host auto-detect from the CoCo's own hardware reset vector ($FFFE/$FFFF):
+  //   $8C1B -> real CoCo 3 (skip gspoon completely; never drive SLENB# or D0..D7)
+  //   $A027 -> real CoCo 1/2
+  //   $B3B4 -> Dragon 32/64
+  if (has_e_clock) {
+    uint16_t rst_pc = probe_reset_vector_sram(250000u);
+    g_boot_detected_reset_pc = rst_pc;
+    g_detected_reset_pc = rst_pc;
+    if (rst_pc == 0x8C1Bu) {
+      g_passive_boot = true;
+      passive_wait = true;
+    }
+  }
+
+  if (!passive_wait) {
+    // Hold RESET# low briefly (~2 ms) so CoCo 2 reset cap discharges cleanly, then start gspoon!
+    for (volatile uint i = 0; i < 100000; i++) {}
+    pio_sm_set_enabled(pio0, 0, false);
+    pio_sm_clear_fifos(pio0, 0);
+    pio_sm_restart(pio0, 0);
+    pio_sm_exec(pio0, 0, pio_encode_jmp(0));
+    pio_sm_set_enabled(pio0, 0, true);
+    gpio_set_dir(G_RESET, GPIO_IN);
+    gpio_set_dir(G_HALT, GPIO_IN);
+
+    // CoCo E/Q clocks are running: try CoCo 2 PMODE4 spoonfeed console; if host (e.g. CoCo 1)
+    // does not sync on JMP $7E7E within ~110 ms, fall back cleanly to passive USB TCL>!
     if (!gspoon::SpoonfeedConsoleOnReset()) {
       pio_sm_set_enabled(pio0, 0, false);
       pio_sm_clear_fifos(pio0, 0);
@@ -846,10 +924,9 @@ void IN_RAM centipede_core1_entry() {
   }
 
   if (passive_wait) {
-    // Passive boot (centiscope/fdc/coco3 pak, or gspoon fallback on CoCo 3/1):
+    // Passive boot (CoCo 3 auto-detected, centiscope/fdc pak, or gspoon fallback on CoCo 1):
     // never drive SLENB# or D0..D7. Keep CoCo in HALT+RESET while Core 0 runs USB TCL> / run.tcl,
     // then reset PIO SM 0 to PC=0 and release HALT# & RESET# right as the selected engine starts.
-    (void)detect_e_clock_sram();
     spoon_has_work = true;
     while (true) {
       uint z = 0;
@@ -953,17 +1030,14 @@ int main() {
     gpio_put(G_LED, 0);
     sleep_ms(120);
   }
-  if (!g_passive_boot) {
-    gpio_set_dir(G_RESET, GPIO_IN);
-    gpio_set_dir(G_HALT, GPIO_IN);
-  }
-
+  // Keep HALT# and RESET# held low until Core 1 starts its passive reset-vector probe.
   FlashLabel::PrintLabel();
   init_lfs();
   start_20ms_timer();
 
   g_product_rpc_hook = centipede_rpc_hook;
   g_pre_bye_rpc_hook = centipede_prepare_launch_on_core0;
+  g_detected_host_fn = centipede_detected_host;
 
   global_tcl_interp = Tcl_CreateInterp();
   register_tcl_commands(global_tcl_interp);
@@ -984,10 +1058,11 @@ int main() {
   g_cpu_tracker.EnableRegisterSnarfing(true);
   ResetCompressCycles();
 
-  // Start Gerbil PIO state machine on pio0 sm0, launch Core 1, then run Core 0 background!
+  // Load Gerbil PIO program on pio0 sm0 (kept disabled until Core 1 finishes passive host probe).
   pio_clear_instruction_memory(pio0);
   pio_add_program_at_offset(pio0, &gerbil_program, 0);
   gerbil_program_init(pio0, 0, 0);
+  pio_sm_set_enabled(pio0, 0, false);
   cobs_printf("#gerbil_program.length=%d\n", gerbil_program.length);
 
   multicore_launch_core1(centipede_core1_entry);

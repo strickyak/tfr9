@@ -1,7 +1,7 @@
 if {[string compare $board tfr911h] == 0} {
   error "on23-fdc.pak is for Centipede 32z on a real CoCo 3 (or CoCo 1/2); use coco3-basic.pak on TFR/911H"
 }
-set host coco3
+if {[info exists default_host]} { set host $default_host } else { set host coco3 }
 set Config(floppy_pc) 1
 set Config(floppy_fd) 0
 set Config(trace_writes) 0

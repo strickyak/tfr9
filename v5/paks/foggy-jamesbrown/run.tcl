@@ -6,7 +6,7 @@ if {[string compare $board tfr911h] == 0} {
   eval "on tfr911h run nitros9l2 for jamesbrown with becker over usb$ram_opt"
   set Config(drive0) [which-file /pak/rw/tfr911-jamesbrown.dsk "$pak_dir/tfr911-jamesbrown.dsk"]
 } else {
-  set host coco2
+  if {[info exists default_host]} { set host $default_host } else { set host coco2 }
   foreach arg $argv {
     if {[string compare $arg coco3] == 0 || [string compare $arg coco2] == 0} { set host $arg }
   }

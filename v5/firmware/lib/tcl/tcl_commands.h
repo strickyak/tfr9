@@ -1252,6 +1252,25 @@ static inline void apply_pak_drive_overrides(Tcl_Interp* interp) {
   apply_one("vhd1",   g_pak_drive_overrides.vhd1,   g_config.vhd1,   sizeof(g_config.vhd1));
 }
 
+using DetectedHostFn = const char* (*)();
+inline DetectedHostFn g_detected_host_fn = nullptr;
+inline volatile uint16_t g_boot_detected_reset_pc = 0;
+
+static inline const char* get_default_host_name() {
+  if (g_detected_host_fn) return g_detected_host_fn();
+  if (strcmp(BOOT_BOARD_NAME, "tfr911h") == 0) return "tfr911h";
+  return "coco2";
+}
+
+static inline void update_tcl_host_vars(Tcl_Interp* interp) {
+  if (!interp) return;
+  Tcl_SetVar(interp, (char*)"board", const_cast<char*>(BOOT_BOARD_NAME), TCL_GLOBAL_ONLY);
+  Tcl_SetVar(interp, (char*)"default_host", const_cast<char*>(get_default_host_name()), TCL_GLOBAL_ONLY);
+  char pc_buf[8];
+  snprintf(pc_buf, sizeof(pc_buf), "%04x", (unsigned)g_boot_detected_reset_pc);
+  Tcl_SetVar(interp, (char*)"detected_reset_pc", pc_buf, TCL_GLOBAL_ONLY);
+}
+
 int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) {
   if (argc < 2) {
     Tcl_AppendResult(interp, "wrong # args: should be \"", argv[0],
@@ -1280,7 +1299,7 @@ int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]
 
   Tcl_SetVar(interp, (char*)"pak_filepath", const_cast<char*>(pak_filepath.c_str()), TCL_GLOBAL_ONLY);
   Tcl_SetVar(interp, (char*)"pak_dir", const_cast<char*>(pak_dir.c_str()), TCL_GLOBAL_ONLY);
-  Tcl_SetVar(interp, (char*)"board", const_cast<char*>(BOOT_BOARD_NAME), TCL_GLOBAL_ONLY);
+  update_tcl_host_vars(interp);
   Tcl_SetVar(interp, (char*)"argc", argc_buf, TCL_GLOBAL_ONLY);
   if (pak_argc > 0) {
     char* merged = Tcl_Merge(pak_argc, filtered_argv.data());
@@ -1423,8 +1442,8 @@ void register_tcl_commands(Tcl_Interp* interp) {
   Tcl_CreateCommand(interp, (char*)"launch", launch_cmd, NULL, NULL);
   Tcl_CreateCommand(interp, (char*)"autotype", autotype_cmd, NULL, NULL);
 
-  // Global board identifier for .pak run.tcl and /rc/modeN.tcl scripts
-  Tcl_SetVar(interp, (char*)"board", const_cast<char*>(BOOT_BOARD_NAME), TCL_GLOBAL_ONLY);
+  // Global board & detected host identifiers for .pak run.tcl and /rc/modeN.tcl scripts
+  update_tcl_host_vars(interp);
 
   // Populate global Tcl array 'Label'
   FlashLabel::PopulateTclArray(interp);

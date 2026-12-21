@@ -460,6 +460,12 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
   rpc::g_vfs_coro = coro_self;
   g_centipede_launch_prepared = false;
 
+  update_tcl_host_vars(global_tcl_interp);
+  if (::g_boot_detected_reset_pc != 0) {
+    cobs_printf("[host-detect: boot reset PC=$%04x -> %s]\n",
+                (unsigned)::g_boot_detected_reset_pc, get_default_host_name());
+  }
+
   if (::startup_e_clock_detected && !::g_passive_boot) {
     draw_bug_pmode4_splash_screen();
     SleepMillis(coro_self, BUG_SPLASH_MILLIS);
