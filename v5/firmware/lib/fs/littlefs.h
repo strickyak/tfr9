@@ -869,8 +869,9 @@ static long compute_du(const std::string& path) {
     coro_yield(gspoon::g_spoon_coro);
   std::string norm_path = vfs_normalize_path(path);
   
-  // If the path is under /pc, report 0 and do not recurse.
-  if (norm_path == "/pc" || norm_path.rfind("/pc/", 0) == 0) {
+  // If the path is under /pc or /sdc, report 0 and do not recurse.
+  if (norm_path == "/pc" || norm_path.rfind("/pc/", 0) == 0 ||
+      norm_path == "/sdc" || norm_path.rfind("/sdc/", 0) == 0) {
     return 0;
   }
   

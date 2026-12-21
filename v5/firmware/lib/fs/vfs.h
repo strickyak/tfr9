@@ -978,6 +978,7 @@ public:
   std::string get_name() const override {
     if (path.empty()) return "pc";
     if (path == "@pak") return "pak";
+    if (path == "@sdc") return "sdc";
     size_t last_slash = path.find_last_of('/');
     if (last_slash == std::string::npos) return path;
     return path.substr(last_slash + 1);
@@ -1012,6 +1013,9 @@ public:
     }
     if (path.empty() && token == "pak") {
       return std::make_shared<TetherFsNode>("@pak");
+    }
+    if (path.empty() && token == "sdc") {
+      return std::make_shared<TetherFsNode>("@sdc");
     }
     if (path.empty() && token == "lfs") {
       return shared_from_this();
@@ -1651,6 +1655,29 @@ inline int vfs_remove(const std::string& path) {
   std::shared_ptr<VfsNode> node = vfs_resolve(path);
   if (!node) return -1;
   return node->remove();
+}
+
+inline int vfs_rename(const std::string& old_path, const std::string& new_path) {
+  std::string n1 = vfs_normalize_path(old_path);
+  std::string n2 = vfs_normalize_path(new_path);
+  auto to_rpc_path = [](const std::string& p, std::string& out) -> bool {
+    if (p == "/sdc") { out = "@sdc"; return true; }
+    if (p.rfind("/sdc/", 0) == 0) { out = "@sdc/" + p.substr(5); return true; }
+    if (p == "/pc") { out = ""; return true; }
+    if (p.rfind("/pc/", 0) == 0) { out = p.substr(4); return true; }
+    return false;
+  };
+  std::string r1, r2;
+  if (to_rpc_path(n1, r1) && to_rpc_path(n2, r2)) {
+    pcb::RpcRequest req;
+    req.method = "rename";
+    req.path = r1;
+    req.path2 = r2;
+    req.serial = rpc::next_serial++;
+    pcb::RpcResponse resp = rpc::vfs_rpc_call(req);
+    return resp.status != 0 ? -1 : 0;
+  }
+  return lfs_rename(&lfs_volume, n1.c_str(), n2.c_str());
 }
 
 // ----------------------------------------------------------------------------

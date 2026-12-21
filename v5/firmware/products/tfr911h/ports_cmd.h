@@ -116,6 +116,7 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_one("drive3",   g_config.drive3,   sizeof(g_config.drive3));
   sync_one("vhd0",     g_config.vhd0,     sizeof(g_config.vhd0));
   sync_one("vhd1",     g_config.vhd1,     sizeof(g_config.vhd1));
+  sync_one("sdc_root", g_config.sdc_root, sizeof(g_config.sdc_root));
   sync_one("task1",    g_config.task1,    sizeof(g_config.task1));
   sync_one("task2",    g_config.task2,    sizeof(g_config.task2));
   sync_one("disk_rom", g_config.disk_rom, sizeof(g_config.disk_rom));

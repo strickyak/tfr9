@@ -7,6 +7,7 @@ Runs **CoCo 2 HDB-DOS 1.5 for CoCoSDC** (`hdbsdc.rom`) backed by our emulated Co
 ```sh
 ./tether.sh coco2-hdbdos-sdc.pak
 ./tether.sh -pak-state="$HOME/pak-state" coco2-hdbdos-sdc.pak
+./tether.sh -sdc ~/BIG-Coco-SDC-2026-04-03 coco2-hdbdos-sdc.pak   # Mount SD-card tree & startup.cfg (then RUN"SDCX")
 ```
 
 ## Try in BASIC

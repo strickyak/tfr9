@@ -47,9 +47,12 @@ func handleRpcReq(req RpcRequest) RpcResponse {
 		resp.Status = 1
 		resp.Message = err.Error()
 	}
-	// Route virtual /pak paths ("@pak" / "@pak/...") to pak.go.
+	// Route virtual /pak paths ("@pak" / "@pak/...") to pak.go, and /sdc ("@sdc" / "@sdc/...") to sdcfs.go.
 	if isPakRpcPath(req.Path) {
 		return handlePakRpcReq(req)
+	}
+	if isSdcRpcPath(req.Path) {
+		return handleSdcRpcReq(req)
 	}
 
 	// Methods that need a path resolve it first.

@@ -250,7 +250,8 @@ static void setup_centipede_rsbasic_coco2() {
     g_sam64k_ram_enabled = g_config.ram_64k;
     g_disk11_rom_enabled = g_config.rom_disk11;
     g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
-                       g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0';
+                       g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0' ||
+                       g_config.sdc_root[0] != '\0';
     memset(ram, 0, 65536);
     if (g_disk11_rom_enabled) {
       LoadDiskRom8K(sram_disk11_rom);
@@ -275,7 +276,8 @@ static void setup_centipede_rsbasic_coco3() {
   g_gime_rom_mode = true;
   g_disk11_rom_enabled = g_config.rom_disk11;
   g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
-                     g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0';
+                     g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0' ||
+                     g_config.sdc_root[0] != '\0';
 
   memset(ram, 0, 256 * 1024);
   uint8_t mmu_mask = ResolveEmulatedMmuMask(g_port_settings, kDefaultDrumMask, usb_tether_ok());
@@ -368,7 +370,8 @@ static void setup_centipede_host_coco3_rsbasic() {
   g_sam64k_ram_enabled = false;
   g_disk11_rom_enabled = g_config.rom_disk11;
   g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
-                     g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0';
+                     g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0' ||
+                     g_config.sdc_root[0] != '\0';
   g_gime_rom_mode = false;
   g_deep_mmu_active = false;
   SamP1Bit = false;

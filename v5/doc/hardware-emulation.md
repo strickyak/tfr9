@@ -262,8 +262,9 @@ Reference sources: `/home/strick/doc/CoCo SDC User Guide.pdf` (Chapter 1, 4, 6, 
 | **`$E0`** | **Init Dir Listing** | None | Sends **256B** `"L:<glob>\0"` | e.g. `L:*.*` or `L:GAMES/*.SDF`; follow with `'>'` pages until an unused zero record |
 | **`$E0`** | **Create Directory** | None | Sends **256B** `"K:<path>\0"` | Creates single leaf directory |
 | **`$E0`** | **Delete File/Dir** | None | Sends **256B** `"X:<path>\0"` | Deletes file or empty directory |
+| **`$E0`** | **Rename File/Dir** | None | Sends **256B** `"R:<old>\0<new>\0"` | Renames file or directory (used by SDC Explorer `SDCX.BIN`) |
 
-*(Note: `hdbsdc.rom` uses **only** `$C0/$C1 'Q'`, `$80/$81`, and `$A0/$A1`!)*
+*(Note: `hdbsdc.rom` uses `$C0/$C1 'Q'`, `$80/$81`, and `$A0/$A1`; SDC Explorer `SDCX.BIN` uses `$FF42`/`$FF43` presence readback plus `$C0` `'I'`/`'C'`/`'>'` and `$E0`/`$E1` `M:`/`N:`/`D:`/`L:`/`K:`/`X:`/`R:` — all implemented in `cocosdc.h`.)*
 
 ### Timing Considerations
 

@@ -8,6 +8,7 @@ Runs **CoCo 3 Super Extended Color BASIC + HDB-DOS 1.5 for CoCoSDC** (`hdbsdc.ro
 ./tether.sh coco3-hdbdos-sdc.pak
 ./tether.sh coco3-hdbdos-sdc.pak 512k       # 512 KB RAM (also supports 128k, 256k, 2m)
 ./tether.sh -pak-state="$HOME/pak-state" coco3-hdbdos-sdc.pak
+./tether.sh -sdc ~/BIG-Coco-SDC-2026-04-03 coco3-hdbdos-sdc.pak   # Mount SD-card tree & startup.cfg (then RUN"SDCX")
 ```
 
 ## Try in BASIC

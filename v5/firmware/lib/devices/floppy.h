@@ -95,6 +95,22 @@ inline FloppyGeometry floppy_geom[4] = {
 };
 char floppy_vfs_paths[4][136];
 
+// Remount WD1773 floppy drive `drv` (0..3) when CoCoSDC `M:`/`N:` mounts an SD image.
+inline void FloppyRemountDrive(int drv, const char* vfs_path) {
+  if (drv < 0 || drv >= 4) return;
+  if (floppy_vfs_opened[drv]) {
+    vfs_file_close(&floppy_vfs_files[drv]);
+    floppy_vfs_opened[drv] = false;
+  }
+  floppy_vfs_ro[drv] = false;
+  floppy_geom[drv] = FloppyGeometry{1, 35, 18, 18, 256};
+  if (vfs_path && vfs_path[0] != '\0') {
+    snprintf(floppy_vfs_paths[drv], sizeof(floppy_vfs_paths[drv]), "%s", vfs_path);
+  } else {
+    floppy_vfs_paths[drv][0] = '\0';
+  }
+}
+
 void set_floppy_names() {
   const char* cfg_drives[4] = {g_config.drive0, g_config.drive1, g_config.drive2, g_config.drive3};
   for (uint i = 0; i < 4; i++) {
@@ -116,6 +132,7 @@ void set_floppy_names() {
   floppy_in_read = false;
   floppy_in_write = false;
   floppy_latch_written.store(false, std::memory_order_relaxed);
+  cocosdc::g_floppy_remount_fn = FloppyRemountDrive;
   cocosdc::ResetAndConfigure();
 }
 
@@ -377,6 +394,12 @@ struct DoFloppy {
       return;
     }
     switch (abus & 15) {
+      case 0x2:  // CoCoSDC Flash Data ($FF42) — Becker claims $FF42 earlier via IoIsDriven if active
+        dbus = cocosdc::sdc_ff42;
+        break;
+      case 0x3:  // CoCoSDC Flash Control ($FF43) — bits 6:5 mirror $FF42 bits 6:5 (SDCX presence probe)
+        dbus = (byte)((cocosdc::sdc_ff42 & 0x60u) | (cocosdc::sdc_ff43 & 0x07u));
+        break;
       case 0x8:  // ReadStatus ($FF48 read)
         // acquire: ensures floppy_buf writes (by BG) are visible when DRQ is set.
         dbus = floppy_status.load(std::memory_order_acquire);
@@ -445,6 +468,12 @@ struct DoFloppy {
         floppy_latch = dbus;
         floppy_latch_written.store(true, std::memory_order_release);
         PUSH_TO_BG(FG2BG_FLOPPY_LATCH, 0, dbus);
+        break;
+      case 0x2:  // CoCoSDC Flash Data ($FF42)
+        cocosdc::sdc_ff42 = dbus;
+        break;
+      case 0x3:  // CoCoSDC Flash Control ($FF43)
+        cocosdc::sdc_ff43 = dbus;
         break;
       case 0x8:  // WriteCommand
         floppy_latch_written.store(false, std::memory_order_relaxed);

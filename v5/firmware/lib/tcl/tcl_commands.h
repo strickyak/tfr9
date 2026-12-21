@@ -1204,6 +1204,7 @@ struct PakDriveOverrides {
   char drive3[128];
   char vhd0[128];
   char vhd1[128];
+  char sdc_root[128];
   int8_t cold_boot;  // -1 = unset, 0 = warm, 1 = cold on launch, 2 = cold on launch + every RESET#
 };
 static PakDriveOverrides g_pak_drive_overrides = {};
@@ -1236,6 +1237,8 @@ static inline bool capture_pak_drive_override(const char* arg) {
     dst = g_pak_drive_overrides.vhd0; cap = sizeof(g_pak_drive_overrides.vhd0);
   } else if (klen == 4 && !strncmp(arg, "vhd1", 4)) {
     dst = g_pak_drive_overrides.vhd1; cap = sizeof(g_pak_drive_overrides.vhd1);
+  } else if ((klen == 3 && !strncmp(arg, "sdc", 3)) || (klen == 8 && !strncmp(arg, "sdc_root", 8))) {
+    dst = g_pak_drive_overrides.sdc_root; cap = sizeof(g_pak_drive_overrides.sdc_root);
   } else {
     return false;
   }
@@ -1257,8 +1260,9 @@ static inline void apply_pak_drive_overrides(Tcl_Interp* interp) {
   apply_one("drive1", g_pak_drive_overrides.drive1, g_config.drive1, sizeof(g_config.drive1));
   apply_one("drive2", g_pak_drive_overrides.drive2, g_config.drive2, sizeof(g_config.drive2));
   apply_one("drive3", g_pak_drive_overrides.drive3, g_config.drive3, sizeof(g_config.drive3));
-  apply_one("vhd0",   g_pak_drive_overrides.vhd0,   g_config.vhd0,   sizeof(g_config.vhd0));
-  apply_one("vhd1",   g_pak_drive_overrides.vhd1,   g_config.vhd1,   sizeof(g_config.vhd1));
+  apply_one("vhd0",     g_pak_drive_overrides.vhd0,     g_config.vhd0,     sizeof(g_config.vhd0));
+  apply_one("vhd1",     g_pak_drive_overrides.vhd1,     g_config.vhd1,     sizeof(g_config.vhd1));
+  apply_one("sdc_root", g_pak_drive_overrides.sdc_root, g_config.sdc_root, sizeof(g_config.sdc_root));
   if (g_pak_drive_overrides.cold_boot >= 0) {
     g_config.cold_boot = (uint8_t)g_pak_drive_overrides.cold_boot;
     if (interp) {
