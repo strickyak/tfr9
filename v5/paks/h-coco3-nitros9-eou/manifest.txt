@@ -1,4 +1,4 @@
-name = h6309-coco3-nitros9-eou
+name = h-coco3-nitros9-eou
 version = v5
 description = NitrOS-9 Level 2 Ease of Use (EOU 1.0.1, H6309) for CoCo 3 (auto-types DOS)
 boards = tfr911h, centipede32z

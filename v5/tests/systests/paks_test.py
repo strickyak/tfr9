@@ -709,7 +709,7 @@ def test_turbo9os(board, pak_path):
 
 
 def test_turbolab(board, pak_path):
-    # Matches README: `./tether.sh turbolab.pak WITH trigger = r/0xFFFE WITH trace_count = 100`
+    # Matches README: `./tether.sh on9-turbolab.pak WITH trigger = r/0xFFFE WITH trace_count = 100`
     rc, out = run_tether_just(
         ["-wire=" + board["dev"], pak_path, "WITH", "trigger", "=", "r/0xFFFE", "WITH", "trace_count", "=", "100"],
         timeout=40,
@@ -834,7 +834,7 @@ def test_foggy_jamesbrown(board, pak_path):
 
 
 def test_gep9_hatvan(board, pak_path):
-    sess = PtySession([TETHER, "-bind=", "-wire=" + board["dev"], pak_path], log_for(board, "gep9-hatvan"))
+    sess = PtySession([TETHER, "-bind=", "-wire=" + board["dev"], pak_path], log_for(board, "on9-gep9-hatvan"))
     try:
         idx, _ = sess.expect(r"Hatvan OS", timeout=25)
         assert idx is not None, "Missing 'Hatvan OS' banner"
@@ -862,7 +862,7 @@ def test_fuzix(board, pak_path):
     try:
         sess = PtySession(
             [TETHER, "-bind=", "-wire=" + board["dev"], f"-pak-state={state_dir}", pak_path],
-            log_for(board, "fuzix-multicomp09"),
+            log_for(board, "on9-fuzix-multicomp09"),
         )
         try:
             idx, _ = sess.expect(r"FUZIX version", timeout=35)
@@ -900,7 +900,7 @@ def test_fuzix(board, pak_path):
             sess.expect(r"# ", timeout=15)
 
             # Verify -pak-state created persistent writable disk copy
-            persisted = os.path.join(state_dir, "fuzix-multicomp09", "disk.img")
+            persisted = os.path.join(state_dir, "on9-fuzix-multicomp09", "disk.img")
             assert os.path.isfile(persisted), f"-pak-state did not stage {persisted}"
         finally:
             sess.close(quit_ctrl_rbracket=True)
@@ -1196,15 +1196,15 @@ def test_coco3_eou(board, pak_path):
 
 def test_h6309_coco3_eou(board, pak_path):
     # Verify 6309 Native Mode banner early if visible, plus 512k & 2m + RTC + GSHELL
-    _test_eou_common(board, pak_path, "h6309-coco3-nitros9-eou", expect_cpu_substr="6309 (Native Mode)", ram_arg=None)
+    _test_eou_common(board, pak_path, "h-coco3-nitros9-eou", expect_cpu_substr="6309 (Native Mode)", ram_arg=None)
     if os.environ.get("SKIP_2M") != "1":
         reset_board_clean(board, mode=27)
-        _test_eou_common(board, pak_path, "h6309-coco3-nitros9-eou", expect_cpu_substr="6309 (Native Mode)", ram_arg="2m")
+        _test_eou_common(board, pak_path, "h-coco3-nitros9-eou", expect_cpu_substr="6309 (Native Mode)", ram_arg="2m")
 
 
 def test_centiscope(board, pak_path):
-    """centiscope.pak on centipede32z: passive bus trace emits cy-F/cy-r/cy-w cycles & mirrors VDG screen."""
-    log_path = log_for(board, "centiscope")
+    """on23-centiscope.pak on centipede32z: passive bus trace emits cy-F/cy-r/cy-w cycles & mirrors VDG screen."""
+    log_path = log_for(board, "on23-centiscope")
     sess = WebPakSession(board, pak_path, log_path=log_path)
     try:
         assert sess.wait_http(20), "tether web server did not come up"
@@ -1222,22 +1222,22 @@ def test_centiscope(board, pak_path):
                 if saw_read and saw_write:
                     break
             time.sleep(0.25)
-        assert saw_read, "centiscope.pak did not emit any read/FIC cycle lines (cy-F / cy-r)"
-        assert saw_write, "centiscope.pak did not emit any write cycle lines (cy-w)"
+        assert saw_read, "on23-centiscope.pak did not emit any read/FIC cycle lines (cy-F / cy-r)"
+        assert saw_write, "on23-centiscope.pak did not emit any write cycle lines (cy-w)"
     finally:
         sess.close()
 
 
 PAK_TESTS = {
-    "turbo9os": test_turbo9os,
-    "turbolab": test_turbolab,
-    "centiscope": test_centiscope,
+    "on9-turbo9os": test_turbo9os,
+    "on9-turbolab": test_turbolab,
+    "on23-centiscope": test_centiscope,
     "flat65280-nitros9-l1": test_flat65280_l1,
     "deep65280-nitros9-l2": test_deep65280_l2,
     "jamesbrown": test_jamesbrown,
     "foggy-jamesbrown": test_foggy_jamesbrown,
-    "gep9-hatvan": test_gep9_hatvan,
-    "fuzix-multicomp09": test_fuzix,
+    "on9-gep9-hatvan": test_gep9_hatvan,
+    "on9-fuzix-multicomp09": test_fuzix,
     "coco2-basic": test_coco2_basic,
     "coco3-basic": test_coco3_basic,
     "coco2-hdbdos-becker": test_coco2_hdbdos_becker,
@@ -1247,7 +1247,7 @@ PAK_TESTS = {
     "coco2-nitros9-l1": test_coco2_nitros9_l1,
     "coco3-nitros9-l2": test_coco3_nitros9_l2,
     "coco3-nitros9-eou": test_coco3_eou,
-    "h6309-coco3-nitros9-eou": test_h6309_coco3_eou,
+    "h-coco3-nitros9-eou": test_h6309_coco3_eou,
 }
 
 
@@ -1336,7 +1336,7 @@ def main():
             allowed = m.get("boards", [])
             if allowed and b["kind"] not in allowed:
                 continue
-            if stem == "h6309-coco3-nitros9-eou" and b["kind"] == "centipede32z" and not (centipede_6309 and centipede_coco3):
+            if stem == "h-coco3-nitros9-eou" and b["kind"] == "centipede32z" and not (centipede_6309 and centipede_coco3):
                 rec_skip(f"[{bdesc}] {stem}.pak (requires HD6309E + CoCo 3 GIME /IRQ; set CENTIPEDE_6309=1 CENTIPEDE_COCO3=1 on a 6309 CoCo 3)")
                 RESULTS.append((bdesc, stem, "SKIP", "requires HD6309E + CoCo 3"))
                 continue

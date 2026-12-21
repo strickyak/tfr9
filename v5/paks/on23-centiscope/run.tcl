@@ -1,5 +1,5 @@
 if {[string compare $board tfr911h] == 0} {
-  error "centiscope.pak is for Centipede 32z (on a real CoCo 1, 2, or 3); use turbolab.pak on TFR/911H"
+  error "on23-centiscope.pak is for Centipede 32z (on a real CoCo 1, 2, or 3); use on9-turbolab.pak on TFR/911H"
 }
 set host coco2
 set Config(trace_reads) 1

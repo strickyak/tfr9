@@ -1,4 +1,4 @@
-name = gep9-hatvan
+name = on9-gep9-hatvan
 version = v5
 description = Hatvan OS on TFR/911H (gep9 engine)
 boards = tfr911h

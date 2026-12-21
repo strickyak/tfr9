@@ -1,8 +1,8 @@
-# `centiscope.pak` — Passive Bus Cycle Logic Analyzer (CoCo 1, 2, and 3)
+# `on23-centiscope.pak` — Passive Bus Cycle Logic Analyzer (CoCo 1, 2, and 3)
 
 ## Overview
 
-`centiscope.pak` turns a **Centipede 32z** cartridge running the standard v5
+`on23-centiscope.pak` turns a **Centipede 32z** cartridge running the standard v5
 `centipede32z.uf2` firmware into a **strictly passive 6809/6309 bus observer**
 (`gerbil_centiscope` engine):
 
@@ -28,23 +28,23 @@
 ## Hardware
 
 - **Board:** `centipede32z` plugged into a **CoCo 1**, **CoCo 2**, or **CoCo 3**
-  (for cycle-level tracing on **TFR/911H**, use `turbolab.pak` instead).
+  (for cycle-level tracing on **TFR/911H**, use `on9-turbolab.pak` instead).
 
 ## Usage
 
 Capture a full read + write trace to a log file (`stderr`):
 
 ```sh
-./tether.sh build/paks/centiscope.pak 2> /tmp/centiscope.log
+./tether.sh build/paks/on23-centiscope.pak 2> /tmp/centiscope.log
 ```
 
 With an explicit board selector when multiple boards are attached:
 
 ```sh
-./tether.sh -wire id=praha build/paks/centiscope.pak 2> /tmp/centiscope.log
+./tether.sh -wire id=praha build/paks/on23-centiscope.pak 2> /tmp/centiscope.log
 ```
 
-### Optional Arguments (after `centiscope.pak`)
+### Optional Arguments (after `on23-centiscope.pak`)
 
 - `writes` / `writes-only` — log only write cycles (`cy-w`) for near-full-speed
   tracing with minimal `HALT#` throttling (also keeps the live web display
@@ -78,17 +78,17 @@ assembly source, labels, and comments. For example, using the ROM listings in
 # CoCo 1 / CoCo 2 Color BASIC + Extended Color BASIC:
 ./tether.sh \
   -abslists ../../toolshed/cocoroms/bas13.rom.list,../../toolshed/cocoroms/extbas11.rom.list \
-  build/paks/centiscope.pak 2> /tmp/centiscope.log
+  build/paks/on23-centiscope.pak 2> /tmp/centiscope.log
 
 # Add Disk BASIC 1.1 if a disk controller ROM is present:
 ./tether.sh \
   -abslists ../../toolshed/cocoroms/bas13.rom.list,../../toolshed/cocoroms/extbas11.rom.list,../../toolshed/cocoroms/disk11.rom.list \
-  build/paks/centiscope.pak 2> /tmp/centiscope.log
+  build/paks/on23-centiscope.pak 2> /tmp/centiscope.log
 
 # CoCo 3 Super Extended Color BASIC:
 ./tether.sh \
   -abslists ../../toolshed/cocoroms/coco3.rom.list \
-  build/paks/centiscope.pak coco3 2> /tmp/centiscope.log
+  build/paks/on23-centiscope.pak coco3 2> /tmp/centiscope.log
 ```
 
 To inspect the last 256 bus cycles on demand from another terminal, or exit back

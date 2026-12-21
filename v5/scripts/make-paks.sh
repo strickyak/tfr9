@@ -71,20 +71,20 @@ pack_dir() {
 
 echo "Building .pak archives into $OUT_DIR ..."
 
-# 1. turbo9os.pak (TFR/911H)
-d="$STAGE_ROOT/turbo9os"
-stage_pak_src turbo9os "$d"
-pack_dir turbo9os "$d"
+# 1. on9-turbo9os.pak (TFR/911H)
+d="$STAGE_ROOT/on9-turbo9os"
+stage_pak_src on9-turbo9os "$d"
+pack_dir on9-turbo9os "$d"
 
-# 2. turbolab.pak (TFR/911H, forwards argv as WITH clauses)
-d="$STAGE_ROOT/turbolab"
-stage_pak_src turbolab "$d"
-pack_dir turbolab "$d"
+# 2. on9-turbolab.pak (TFR/911H, forwards argv as WITH clauses)
+d="$STAGE_ROOT/on9-turbolab"
+stage_pak_src on9-turbolab "$d"
+pack_dir on9-turbolab "$d"
 
-# 2b. centiscope.pak (Centipede 32z passive bus observer for CoCo 1/2/3)
-d="$STAGE_ROOT/centiscope"
-stage_pak_src centiscope "$d"
-pack_dir centiscope "$d"
+# 2b. on23-centiscope.pak (Centipede 32z passive bus observer for CoCo 1/2/3)
+d="$STAGE_ROOT/on23-centiscope"
+stage_pak_src on23-centiscope "$d"
+pack_dir on23-centiscope "$d"
 
 # 3. flat65280-nitros9-l1.pak (universal: TFR/911H + Centipede 32z)
 FLAT_IMG=$(find_first \
@@ -179,11 +179,11 @@ if [ -n "$C3_DSK" ]; then
   cp "$C3_DSK" "$d/coco3_basic.dsk"
   pack_dir coco3-basic "$d"
 
-  # 7a. coco3-fdc.pak (Centipede 32z minimal zero-SLENB# FDC+Disk1.1 cartridge for real CoCo 3)
-  d="$STAGE_ROOT/coco3-fdc"
-  stage_pak_src coco3-fdc "$d"
+  # 7a. on23-fdc.pak (Centipede 32z minimal zero-SLENB# FDC+Disk1.1 cartridge for real CoCo 3 & CoCo 1/2)
+  d="$STAGE_ROOT/on23-fdc"
+  stage_pak_src on23-fdc "$d"
   cp "$C3_DSK" "$d/coco3_basic.dsk"
-  pack_dir coco3-fdc "$d"
+  pack_dir on23-fdc "$d"
 fi
 
 # 7b-e. HDB-DOS 1.5 paks (Becker DriveWire + CoCoSDC, CoCo 2 & CoCo 3)
@@ -513,15 +513,15 @@ build_eou_pak \
   68EMU \
   68SDC
 
-# 8d. h6309-coco3-nitros9-eou.pak (NitrOS-9 Level 2 Ease of Use 1.0.1 H6309 native mode: 63EMU.DSK + 63SDC.VHD)
+# 8d. h-coco3-nitros9-eou.pak (NitrOS-9 Level 2 Ease of Use 1.0.1 H6309 native mode: 63EMU.DSK + 63SDC.VHD)
 build_eou_pak \
-  h6309-coco3-nitros9-eou \
+  h-coco3-nitros9-eou \
   "${V5_IMG_EOU63_DIR:-$V5_ROOT/build/eou-101-h6309}" \
   "${V5_IMG_EOU63_ZIP:-$SHELF/inputs/eou-101-h6309.zip}" \
   63EMU \
   63SDC
 
-# 9. gep9-hatvan.pak (TFR/911H)
+# 9. on9-gep9-hatvan.pak (TFR/911H)
 HV_BUILD_DIR="${V5_IMG_HATVAN_DIR:-$HOME/github.com/strickyak/hatvan-os/build}"
 HV_KERN=$(find_first \
   "${V5_IMG_HATVAN_KERNEL:-}" \
@@ -546,18 +546,18 @@ HV_DSK=$(find_first \
   "$HV_BUILD_DIR/hatvan0.dsk" \
   "$V5_ROOT/build/demo-pc/tfr911h-gep9-hatvan/hatvan0.dsk" || true)
 if [ -n "$HV_KERN" ] && [ -n "$HV_RBF" ] && [ -n "$HV_PROC" ] && [ -n "$HV_DSK" ]; then
-  d="$STAGE_ROOT/gep9-hatvan"
-  stage_pak_src gep9-hatvan "$d"
+  d="$STAGE_ROOT/on9-gep9-hatvan"
+  stage_pak_src on9-gep9-hatvan "$d"
   cp "$HV_KERN" "$d/kernel_6809.decb"
   cp "$HV_RBF"  "$d/rbf_6809.decb"
   cp "$HV_PROC" "$d/procfs_6809.decb"
   cp "$HV_DSK"  "$d/hatvan0.dsk"
-  pack_dir gep9-hatvan "$d"
+  pack_dir on9-gep9-hatvan "$d"
 else
-  echo "make-paks.sh: skipping gep9-hatvan.pak ($HV_BUILD_DIR not found or missing kernel_6809.decb / rbf_6809.decb / procfs_6809.decb / disk0.dsk)" >&2
+  echo "make-paks.sh: skipping on9-gep9-hatvan.pak ($HV_BUILD_DIR not found or missing kernel_6809.decb / rbf_6809.decb / procfs_6809.decb / disk0.dsk)" >&2
 fi
 
-# 10. fuzix-multicomp09.pak (TFR/911H)
+# 10. on9-fuzix-multicomp09.pak (TFR/911H)
 FZ_BIN=$(find_first \
   "${V5_IMG_FUZIX_BIN:-}" \
   "$V5_ROOT/images/fuzix/fuzix.bin" \
@@ -570,16 +570,16 @@ FZ_CLEAN_ROOT=$(find_first \
   "${V5_IMG_FUZIX_ROOTFS:-}" \
   "$HOME/nand/github.com/EtchedPixels/FUZIX/Images/multicomp09/filesys.img" || true)
 if [ -n "$FZ_BIN" ] && [ -n "$FZ_DSK" ]; then
-  d="$STAGE_ROOT/fuzix-multicomp09"
-  stage_pak_src fuzix-multicomp09 "$d"
+  d="$STAGE_ROOT/on9-fuzix-multicomp09"
+  stage_pak_src on9-fuzix-multicomp09 "$d"
   cp "$FZ_BIN" "$d/fuzix.bin"
   cp "$FZ_DSK" "$d/disk.img"
   # Replace partition 1 (32 MB Fuzix rootfs at sector 2048) with the clean filesys.img when available,
-  # so fuzix-multicomp09.pak always boots cleanly with zero fsck errors.
+  # so on9-fuzix-multicomp09.pak always boots cleanly with zero fsck errors.
   if [ -n "$FZ_CLEAN_ROOT" ]; then
     dd if="$FZ_CLEAN_ROOT" of="$d/disk.img" bs=512 seek=2048 count=65536 conv=notrunc status=none
   fi
-  pack_dir fuzix-multicomp09 "$d"
+  pack_dir on9-fuzix-multicomp09 "$d"
 fi
 
 rm -rf "$STAGE_ROOT"

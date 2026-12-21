@@ -1,5 +1,5 @@
 if {[string compare $board tfr911h] == 0} {
-  error "coco3-fdc.pak is for Centipede 32z on a real CoCo 3 (or CoCo 1/2); use coco3-basic.pak on TFR/911H"
+  error "on23-fdc.pak is for Centipede 32z on a real CoCo 3 (or CoCo 1/2); use coco3-basic.pak on TFR/911H"
 }
 set host coco3
 set Config(floppy_pc) 1

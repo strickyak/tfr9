@@ -1,8 +1,8 @@
-# `coco3-fdc.pak` — Minimal FDC + Disk 1.1 ROM Cartridge (Real CoCo 3 / CoCo 1/2)
+# `on23-fdc.pak` — Minimal FDC + Disk 1.1 ROM Cartridge (Real CoCo 3 / CoCo 1/2)
 
 ## Overview
 
-`coco3-fdc.pak` runs the dedicated **`gerbil_fdc`** engine on a **Centipede 32z**
+`on23-fdc.pak` runs the dedicated **`gerbil_fdc`** engine on a **Centipede 32z**
 cartridge plugged into a real **CoCo 3** (and also works on a real **CoCo 1/2**):
 
 - **Zero `SLENB#` driving (`gerbil_fdc.pio`):** serves only standard cartridge
@@ -28,16 +28,16 @@ cartridge plugged into a real **CoCo 3** (and also works on a real **CoCo 1/2**)
 ## Usage
 
 ```sh
-./tether.sh build/paks/coco3-fdc.pak
+./tether.sh build/paks/on23-fdc.pak
 ```
 
 With a custom floppy image on Drive 0 (or CoCoSDC VHD):
 
 ```sh
-./tether.sh build/paks/coco3-fdc.pak drive0=/path/to/mydisk.dsk
+./tether.sh build/paks/on23-fdc.pak drive0=/path/to/mydisk.dsk
 ```
 
-Optional arguments after `coco3-fdc.pak`:
+Optional arguments after `on23-fdc.pak`:
 - `trace` — enable 0.895 MHz write-cycle streaming over USB (off by default to avoid `HALT#` pauses; auto-pauses at 1.79 MHz).
 - `coco2` / `coco1` — set host label to `coco2` (same `gerbil_fdc` engine).
 

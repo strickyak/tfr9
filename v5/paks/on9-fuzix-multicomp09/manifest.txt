@@ -1,4 +1,4 @@
-name = fuzix-multicomp09
+name = on9-fuzix-multicomp09
 version = v5
 description = FUZIX 6809 (multicomp09) on TFR/911H
 boards = tfr911h

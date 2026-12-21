@@ -4,10 +4,10 @@
 # Uses stdlib-only Python 3 (no pip / third-party packages).
 #
 # Optional env vars:
-#   PAKS="turbo9os coco3-basic ..."   filter pak stems
+#   PAKS="on9-turbo9os coco3-basic ..." filter pak stems
 #   BOARDS="tfr911h centipede32z"     filter board types
 #   IDS="yksi praha"                  filter board flash-label ids/names
-#   CENTIPEDE_6309=1                  also run h6309-coco3-nitros9-eou on centipede32z
+#   CENTIPEDE_6309=1                  also run h-coco3-nitros9-eou on centipede32z
 #   CENTIPEDE_COCO3=1                 also run CoCo 3 GIME-IRQ NitrOS-9 L2/EOU paks on centipede32z (real CoCo 3 host)
 #   SKIP_2M=1                         skip 2m RAM sub-tests
 #   TETHER=/path/to/tether            override tether binary

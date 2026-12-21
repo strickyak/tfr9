@@ -1,12 +1,12 @@
-# fuzix-multicomp09.pak
+# on9-fuzix-multicomp09.pak
 
 Runs **FUZIX** (Unix-like OS for 6809) using the `multicomp09` 256 KB 8 KB-banked engine (`hamster_multicomp`) on the **TFR/911H**.
 
 ## Usage
 
 ```sh
-./tether.sh fuzix-multicomp09.pak
-./tether.sh -pak-state="$HOME/pak-state" fuzix-multicomp09.pak
+./tether.sh on9-fuzix-multicomp09.pak
+./tether.sh -pak-state="$HOME/pak-state" on9-fuzix-multicomp09.pak
 ```
 
 ## Notes

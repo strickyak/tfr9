@@ -39,10 +39,12 @@ tfr9-release-<date>/
 │   ├── deep65280-nitros9-l2.pak  #   NitrOS-9 Level 2 (deep65280 512 KB serial console, both boards)
 │   ├── jamesbrown.pak            #   NitrOS-9 Level 2 + FujiNet (ESP32 hat) + Unix tools + Basic09 (both boards)
 │   ├── foggy-jamesbrown.pak      #   NitrOS-9 Level 2 + FoggyNet (USB simulated FujiNet, no ESP32 needed, both boards)
-│   ├── gep9-hatvan.pak           #   Hatvan OS (gep9 EMBIGGEN paged MMU, TFR/911H)
-│   ├── fuzix-multicomp09.pak     #   FUZIX 6809 Unix (multicomp09 256 KB banked RAM, TFR/911H)
-│   ├── turbo9os.pak              #   Built-in Turbo9OS + Basic09 ROM (TFR/911H)
-│   └── turbolab.pak              #   TurboLab 4-phase cycle-accurate 6309 bus tracer (TFR/911H)
+│   ├── on9-gep9-hatvan.pak       #   Hatvan OS (gep9 EMBIGGEN paged MMU, TFR/911H)
+│   ├── on9-fuzix-multicomp09.pak #   FUZIX 6809 Unix (multicomp09 256 KB banked RAM, TFR/911H)
+│   ├── on9-turbo9os.pak          #   Built-in Turbo9OS + Basic09 ROM (TFR/911H)
+│   ├── on9-turbolab.pak          #   TurboLab 4-phase cycle-accurate 6309 bus tracer (TFR/911H)
+│   ├── on23-centiscope.pak       #   Passive 6809/6309 bus cycle logic analyzer (Centipede 32z on CoCo 1/2/3)
+│   └── on23-fdc.pak              #   Minimal zero-SLENB# FDC + Disk 1.1 cartridge (Centipede 32z on CoCo 3 & 1/2)
 ├── bin/                          # Firmware UF2s + static tether binaries:
 │   ├── tfr911h.uf2               #   TFR/911H RP2350B firmware image
 │   ├── centipede32z.uf2          #   Centipede 32z RP2350B firmware image
@@ -229,19 +231,21 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
 | `./tether.sh deep65280-nitros9-l2.pak` | Both | **NitrOS-9 Level 2 (`deep65280`)** — 512 KB MMU RAM (or `128k`/`256k`/`512k`/`2m`) + serial console + EmuDsk |
 | `./tether.sh jamesbrown.pak` | Both | **NitrOS-9 Level 2 (`jamesbrown`)** — Unix tools (`ls`, `vi`, `man unix`), games (`tetris`), `basic09`, `info`, and hardware FujiNet Hat (`fnstatus`, `fnconfig`, `fnweather`, `fnnews`, `fnstocks`, `fnbounce`, `fnbattleship` — see `jamesbrown-fujinet-guide.md` and `jamesbrown-manual.pdf`) |
 | `./tether.sh foggy-jamesbrown.pak` | Both | **NitrOS-9 Level 2 (`foggy-jamesbrown`)** — same JamesBrown release + FujiNet apps & `/x0..x3` DriveWire mounts simulated over USB (`foggynet`), requiring **no** ESP32 FujiNet Hat |
-| `./tether.sh gep9-hatvan.pak` | TFR/911H | **Hatvan OS (`gep9`)** — 6309E + EMBIGGEN paged MMU |
-| `./tether.sh fuzix-multicomp09.pak` | TFR/911H | **FUZIX (`multicomp09`)** — Unix-like OS in 256 KB banked RAM (`root` login; `shutdown` cleanly before quitting) |
-| `./tether.sh turbo9os.pak` | TFR/911H | **Turbo9OS + Basic09** — built into firmware ROM; try `mdir` or `basic09` |
-| `./tether.sh turbolab.pak WITH trigger = r/0xFFFE WITH trace_count = 100` | TFR/911H | **TurboLab Cycle Tracer** — 4-phase cycle-accurate 6309 bus tracer (pass `WITH` clauses as extra args) |
+| `./tether.sh on9-gep9-hatvan.pak` | TFR/911H | **Hatvan OS (`gep9`)** — 6309E + EMBIGGEN paged MMU |
+| `./tether.sh on9-fuzix-multicomp09.pak` | TFR/911H | **FUZIX (`multicomp09`)** — Unix-like OS in 256 KB banked RAM (`root` login; `shutdown` cleanly before quitting) |
+| `./tether.sh on9-turbo9os.pak` | TFR/911H | **Turbo9OS + Basic09** — built into firmware ROM; try `mdir` or `basic09` |
+| `./tether.sh on9-turbolab.pak WITH trigger = r/0xFFFE WITH trace_count = 100` | TFR/911H | **TurboLab Cycle Tracer** — 4-phase cycle-accurate 6309 bus tracer (pass `WITH` clauses as extra args) |
+| `./tether.sh on23-centiscope.pak 2> /tmp/trace.log` | Centipede 32z | **CentiScope Passive Bus Tracer** — works on CoCo 1, 2, and 3; join with ROM `.list` via `-abslists` |
+| `./tether.sh on23-fdc.pak` | Centipede 32z | **Minimal FDC + Disk 1.1 Cartridge** — zero-`SLENB#` cartridge for real CoCo 3 & CoCo 1/2 (0.895 MHz & 1.79 MHz) |
 | `./tether.sh` | Both | **Interactive `TCL>` Shell** — manage LittleFS (`ls`, `cp`, `df`, `cat`, `edit`), inspect `ports list`, or type `bye` |
 
-*(COCO3 NOT SUPPORTED YET: If you run a Centipede 32z plugged into a real **CoCo 3** rather than a CoCo 2, pass `coco3` after the `.pak` name, e.g. `./tether.sh jamesbrown.pak coco3`.)*
+*(Naming convention: universal `.pak`s have no host prefix; `on9-` = TFR/911H only; `on23-` = Centipede 32z on real CoCo 1/2/3 only; leading `h-` = Hitachi 6309 only, e.g. `h-coco3-nitros9-eou.pak`. On a real **CoCo 3** with Centipede 32z, pass `coco3` after universal CoCo 3 `.pak` names, e.g. `./tether.sh coco3-basic.pak coco3` or `./tether.sh coco3-nitros9-l2.pak coco3`.)*
 
 ### Useful Tips
 
 * **Exiting `tether` (`^C` vs `^]`):**
   * Some `tether` commands and `.pak` sessions are terminated with **`^C`** (`Ctrl-C`) to return to your host shell.
-  * Others forward `^C` directly into the guest OS (any `.pak` with `pass_ctrl_c = true`, such as `jamesbrown.pak`, `foggy-jamesbrown.pak`, `gep9-hatvan.pak`, and `fuzix-multicomp09.pak`, or any run with `-pass_ctrl_c`) — for those, press **`^]`** (`Ctrl-]`) to quit `tether`.
+  * Others forward `^C` directly into the guest OS (any `.pak` with `pass_ctrl_c = true`, such as `jamesbrown.pak`, `foggy-jamesbrown.pak`, `on9-gep9-hatvan.pak`, and `on9-fuzix-multicomp09.pak`, or any run with `-pass_ctrl_c`) — for those, press **`^]`** (`Ctrl-]`) to quit `tether`.
 * **Custom host disk images (`drive0=`..`drive3=`, `vhd0=`..`vhd1=`, `dw0=`..`dw3=`):** Pass your own disk image to any `.pak` via positional args after the `.pak` (or flags `-drive0`..`-drive3`, `-vhd0`..`-vhd1`, `-dw0`..`-dw3`):
   ```sh
   ./tether.sh coco2-basic.pak drive0=/path/to/my.dsk
@@ -251,7 +255,7 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
   Short aliases `d0=`..`d3=` are also accepted. Files are opened read-write (falling back to read-only if the host file lacks write permission).
 * **Persistent disk writes (`-pak-state`) & factory reset:** `.pak` files are immutable stored ZIP archives. Without `-pak-state`, writable disk copies are staged to a temporary `/tmp/tether-pak-rw-*` directory and removed on clean exit. To keep disk writes across runs, pass `-pak-state=<dir>`:
   ```sh
-  ./tether.sh -pak-state="$HOME/pak-state" fuzix-multicomp09.pak
+  ./tether.sh -pak-state="$HOME/pak-state" on9-fuzix-multicomp09.pak
   ./tether.sh -pak-state="$HOME/pak-state" coco3-nitros9-l2.pak
   ```
   Writable copies are stored under `$HOME/pak-state/<pak-name>/` and reused automatically on later runs. Delete `$HOME/pak-state/<pak-name>/` at any time to revert to a fresh factory disk.
