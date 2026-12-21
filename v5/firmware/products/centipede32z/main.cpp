@@ -820,10 +820,35 @@ static FORCE_INLINE bool detect_e_clock_sram() {
 void IN_RAM centipede_core1_entry() {
   save_and_disable_interrupts();
 
-  if (g_passive_boot) {
-    // Passive boot (e.g. centiscope.pak): never run active gspoon bus driving (CoCo 1/2/3 safe).
-    // Keep CoCo cleanly in HALT+RESET while Core 0 runs run.tcl over USB, then release both
-    // right as the passive observer loop starts so we capture cold boot from $FFFE/$FFFF.
+  bool passive_wait = g_passive_boot;
+  if (!passive_wait) {
+    if (!detect_e_clock_sram()) {
+      // No CoCo E clock yet — start USB-only Tcl REPL on Core 0 and poll until CoCo powers on.
+      spoon_has_work = true;
+      while (!detect_e_clock_sram()) {
+        for (volatile uint i = 0; i < 2500000; i++) {}
+      }
+    }
+
+    // CoCo E/Q clocks are running: try CoCo 2 PMODE4 spoonfeed console; if host is a CoCo 3/1
+    // that does not sync on JMP $7E7E within ~110 ms, fall back cleanly to passive USB TCL>!
+    if (!gspoon::SpoonfeedConsoleOnReset()) {
+      pio_sm_set_enabled(pio0, 0, false);
+      pio_sm_clear_fifos(pio0, 0);
+      pio_sm_restart(pio0, 0);
+      // Release D0..D7 and SLENB# back to inputs (gerbil.pio `.side_set 1 pindirs`: side 0 = SLENB# input).
+      pio_sm_exec(pio0, 0, pio_encode_mov(pio_pindirs, pio_null) | pio_encode_sideset(1, 0));
+      gpio_put(G_HALT, 0);  gpio_set_dir(G_HALT, GPIO_OUT);
+      gpio_put(G_RESET, 0); gpio_set_dir(G_RESET, GPIO_OUT);
+      g_passive_boot = true;
+      passive_wait = true;
+    }
+  }
+
+  if (passive_wait) {
+    // Passive boot (centiscope/fdc/coco3 pak, or gspoon fallback on CoCo 3/1):
+    // never drive SLENB# or D0..D7. Keep CoCo in HALT+RESET while Core 0 runs USB TCL> / run.tcl,
+    // then reset PIO SM 0 to PC=0 and release HALT# & RESET# right as the selected engine starts.
     (void)detect_e_clock_sram();
     spoon_has_work = true;
     while (true) {
@@ -841,17 +866,6 @@ void IN_RAM centipede_core1_entry() {
     gpio_set_dir(G_HALT, GPIO_IN);
     for (volatile uint i = 0; i < 10000; i++) {}
     gpio_set_dir(G_RESET, GPIO_IN);
-  } else {
-    if (!detect_e_clock_sram()) {
-      // No CoCo E clock yet — start USB-only Tcl REPL on Core 0 and poll until CoCo powers on.
-      spoon_has_work = true;
-      while (!detect_e_clock_sram()) {
-        for (volatile uint i = 0; i < 2500000; i++) {}
-      }
-    }
-
-    // CoCo E/Q clocks are running: spoonfeed PMODE4 Tcl console until `bye` (`BG2FG_EXIT_CONSOLE`)!
-    gspoon::SpoonfeedConsoleOnReset();
   }
 
   if (g_launch_mode != LAUNCH_CENTISCOPE && g_launch_mode != LAUNCH_FDC) {

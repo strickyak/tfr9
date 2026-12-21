@@ -123,20 +123,29 @@ uint IN_RAM AnyStep() {
   return abus;
 }
 
+// Try to sync on two consecutive executions of the 4-cycle instruction "JMP $7E7E"
+// within `max_steps` bus cycles.  Returns false if the host (e.g. CoCo 3 or CoCo 1)
+// does not accept gspoon's SLENB# takeover, so Core 1 can fall back to passive USB TCL>.
+bool IN_RAM TrySynchronize7E(uint max_steps) {
+  uint a;
+  uint steps = 0;
+  while (steps < max_steps) {
+    steps++; a = AnyStep(); if (a != 0x7e7e) continue;
+    steps++; a = AnyStep(); if (a != 0x7e7f) continue;
+    steps++; a = AnyStep(); if (a != 0x7e80) continue;
+    steps++; a = AnyStep(); if (a != 0xffff) continue;
+    steps++; a = AnyStep(); if (a != 0x7e7e) continue;
+    steps++; a = AnyStep(); if (a != 0x7e7f) continue;
+    steps++; a = AnyStep(); if (a != 0x7e80) continue;
+    steps++; a = AnyStep(); if (a != 0xffff) continue;
+    return true;
+  }
+  return false;
+}
+
 // Sync on two consecutive executions of the 4-cycle instruction "JMP $7E7E".
 void IN_RAM Synchronize7E() {
-  uint a;
-  while (true) {
-    a = AnyStep(); if (a != 0x7e7e) continue;
-    a = AnyStep(); if (a != 0x7e7f) continue;
-    a = AnyStep(); if (a != 0x7e80) continue;
-    a = AnyStep(); if (a != 0xffff) continue;
-    a = AnyStep(); if (a != 0x7e7e) continue;
-    a = AnyStep(); if (a != 0x7e7f) continue;
-    a = AnyStep(); if (a != 0x7e80) continue;
-    a = AnyStep(); if (a != 0xffff) continue;
-    break;
-  }
+  (void)TrySynchronize7E(0xFFFFFFFFu);
 }
 
 void IN_RAM Jump(uint a) {
@@ -365,8 +374,15 @@ void IN_RAM DriveConsole() {
   }
 }
 
-void IN_RAM SpoonfeedConsoleOnReset() {
+bool IN_RAM SpoonfeedConsoleOnReset() {
   coco_running = false;
+
+  // Probe whether this host accepts active SLENB# JMP $7E7E spoonfeeding (CoCo 2).
+  // On a real CoCo 3 (or CoCo 1), this times out in ~110 ms and falls back cleanly
+  // to passive USB-only TCL> so `inject`, `-just-diagnose-rp2350b`, and `TCL>` work!
+  if (!TrySynchronize7E(100000u)) {
+    return false;
+  }
 
   for (auto* p = Coco2StartupGPokes; p->a; p++) {
     GPoke1(p->a, p->b);
@@ -420,6 +436,7 @@ void IN_RAM SpoonfeedConsoleOnReset() {
   }
 
   DriveConsole();
+  return true;
 }
 
 void SleepMillis(Coro* c, uint64_t ms) {
@@ -468,7 +485,9 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
     booted_via_rpc = true;
   } else {
     if (!::startup_e_clock_detected) {
-      ::boot_mode = 2;  // USB-only pseudo-default (stays in REPL)
+      ::boot_mode = 2;   // USB-only pseudo-default (stays in REPL)
+    } else if (::g_passive_boot) {
+      ::boot_mode = 27;  // Passive USB-only fallback (CoCo 3/1): skip CoCo 2 keyboard scan & stay in TCL>
     } else {
       ::boot_mode = 1;  // CoCo powered on default
       bool found = false;
