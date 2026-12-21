@@ -310,9 +310,9 @@ inline void ResetAndConfigure() {
     }
   }
 
-  // If sdc_root is configured and VFS coroutine is ready (e.g. during launch prep at `bye`),
-  // parse <sdc_root>/startup.cfg now so Drive 0/1 (and synced WD1773 drives) are mounted at boot.
-  if (!sdc_root_path.empty() && rpc::g_vfs_coro != nullptr) {
+  // Parse <sdc_root>/startup.cfg now so Drive 0/1 (and synced WD1773 drives) are mounted at boot.
+  // Works both inside a coroutine (centipede32z) and on the main stack (tfr911h, where vfs_rpc pumps USB).
+  if (!sdc_root_path.empty()) {
     LoadStartupCfg(rpc::g_vfs_coro);
   }
 

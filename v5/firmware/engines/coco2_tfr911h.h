@@ -97,6 +97,10 @@ static void Install_Coco2_Basic_IO() {
   g_rx_poll_fn = coco2_poll_rx;
   g_term_acia_arrow_keys = true;
   IoFinish();
+  // Route unclaimed CoCoSDC Flash Data/Control ($FF42/$FF43) to FloppyImpl (for SDCX presence probe),
+  // without colliding with Becker ($FF41-$FF42) when Becker is installed.
+  if (!IoIsDriven(0x42)) IoSet(0xFF42u, coco2_floppy_reader, coco2_floppy_writer);
+  if (!IoIsDriven(0x43)) IoSet(0xFF43u, coco2_floppy_reader, coco2_floppy_writer);
 }
 
 static void setup_coco2_basic() {
@@ -175,6 +179,10 @@ static void Install_Coco3_Basic_IO() {
   g_rx_poll_fn = coco2_poll_rx;
   g_term_acia_arrow_keys = true;
   IoFinish();
+  // Route unclaimed CoCoSDC Flash Data/Control ($FF42/$FF43) to FloppyImpl (for SDCX presence probe),
+  // without colliding with Becker ($FF41-$FF42) when Becker is installed.
+  if (!IoIsDriven(0x42)) IoSet(0xFF42u, coco2_floppy_reader, coco2_floppy_writer);
+  if (!IoIsDriven(0x43)) IoSet(0xFF43u, coco2_floppy_reader, coco2_floppy_writer);
 }
 
 static void setup_coco3_basic() {
