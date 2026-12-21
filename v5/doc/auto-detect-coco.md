@@ -13,7 +13,7 @@ Those hosts require fundamentally different bus behavior on Centipede 32z:
 | Host | Phase 1 (`TCL>` console) | Phase 2 (Runtime engine) | `SLENB#` usage |
 |---|---|---|---|
 | **CoCo 2** | Active `gspoon` PMODE4 video/keyboard console (`JMP $7E7E` takeover) | `gerbil_sam64k` or `gerbil_gime` ("Become CoCo 3") | Full bus takeover on most reads |
-| **CoCo 3** | Passive USB-only `TCL>` (CoCo held in `HALT#` + `RESET#`) | `gerbil_io` or `gerbil_fdc` (real GIME/RAM/video, cartridge I/O + ROM only) | Off (`$C000-$DFFF`, `$FF40-$FF8F`), selective only for PIA0 key injection / one-shot `$FEED` |
+| **CoCo 3** | Passive USB-only `TCL>` (CoCo held in `HALT#` + `RESET#`) | `gerbil_io` or `gerbil_fdc` (real GIME/RAM/video, cartridge I/O + ROM only) | Off (`$C000-$DFFF`, `$FF40-$FF8F`), selective Phase 2 `SLENB#` only for PIA0 key injection / one-shot `$8C1E -> $08` cold-boot intercept |
 | **CoCo 1 / non-`SLENB#`** | Passive USB-only `TCL>` (fallback when `gspoon` does not sync) | Passive engines (`gerbil_centiscope`, `gerbil_fdc`) | Off |
 | **USB-only (no CoCo)** | Passive USB-only `TCL>` | — (waits for E clock) | Off |
 
@@ -122,9 +122,9 @@ Explicit command-line arguments (`./tether.sh build/paks/coco3-basic.pak coco3`)
 | `coco3` | Forces `on coco3` (`gerbil_io`/`gerbil_fdc`/`gerbil_centiscope`) and sets `BOOT_REQ_FLAG_PASSIVE` (skips `gspoon` even if auto-detect saw a custom ROM vector or timed out). |
 | `coco2` | Forces `on coco2` on multi-host packs (`coco3-*`, `jamesbrown`, `on23-*`). |
 | `-passive` *(tether flag)* | Forces `BOOT_REQ_FLAG_PASSIVE` without changing `$host` (safe for CoCo 1 or modified buses). |
-| `cold` | Sets `Config(cold_boot) = 2`: triggers a true hardware cold boot via `CART#` FIRQ (`BFRQSV` → 23-byte `$C000` cold-boot stub clearing `$FEED` and `$0071` in both blocks `$38` and `$00` → `JMP [$FFFE]`) on pak launch **and** re-arms on every physical CoCo 3 RESET button press. |
-| `warm` | Sets `Config(cold_boot) = 0`: skips the `$C000` cold-boot stub so the CoCo 3 performs a normal warm start (preserving BASIC RAM across launch). |
-| *(default)* | `Config(cold_boot) = 1`: runs the one-shot `CART#` + `$C000` cold-boot stub on pak launch so switching `.pak` ROMs always cold-boots cleanly (instead of warm-starting to `OK`), while subsequent physical RESET presses remain normal warm resets. |
+| `cold` | Sets `Config(cold_boot) = 2`: forces a DRAM-proof hardware cold boot on pak launch **and** re-arms on every physical CoCo 3 RESET button press. On instruction #2 after RESET (`$8C1D: LDA #$0A; STA >$FF90; CLR >$FFDE; JMP >$C000`), Core 1 overrides the single ROM byte `$8C1E` from `$0A` to `$08` (`MMUEN=0, MC3=1, 16K int + 16K ext ROM`) via Phase 2 `SLENB#`, diverting `$8C25 JMP >$C000` into an 11-byte SRAM stub (`ORCC #$50; CLR >$FEED; CLR >$0071; JMP >$8C1B`) before restoring real `$8C1E` and real cartridge ROM. Runs with zero reliance on MMU state, stack, `CART#`, or `$010F`/`$FEF4` vectors left in CoCo 3 DRAM by prior games/OSes. |
+| `warm` | Sets `Config(cold_boot) = 0`: skips the `$8C1E -> $08` cold-boot stub so the CoCo 3 performs a normal warm start (preserving BASIC RAM across launch). |
+| *(default)* | `Config(cold_boot) = 1`: runs the one-shot `$8C1E -> $08` → 11-byte `$C000` cold-boot stub on pak launch so switching `.pak` ROMs or restarting after a game always cold-boots cleanly (instead of warm-starting to `OK` or hanging on trashed DRAM), while subsequent physical RESET presses remain normal warm resets. |
 
 ---
 

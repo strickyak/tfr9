@@ -420,20 +420,20 @@ struct GerbilGep9Policy {
 //      - $FF00 PIA0 keyboard injector (only when keyboard_injector::active, using SLENB# bit 9 = 1)
 //    All cartridge-space reads drive D0..D7 WITHOUT SLENB# (bit 9 = 0), using zero-push gerbil_fdc.pio when
 //    booted passively so Core 1 has ~310 ns of Phase 3+4 slack even at 1.79 MHz ($FFD9).
-// 23-byte 6809/6309 cold-boot stub in SRAM, served at $C000..$C017 when CART# FIRQ triggers
-// CoCo BASIC's BFRQSV ($A0F6 -> L8C28 -> JMP $C000). Clears CoCo 3 INT.FLAG ($FEED) and
-// BASIC RSTFLG ($0071) in both block $38 and block $00 using the CoCo's own CPU (no SLENB#
-// DRAM bus fight), then executes JMP [$FFFE] so the CoCo cold-boots with the real ROM!
-static byte kColdBootStubRom[24] = {
+// 11-byte 6809/6309 cold-boot stub in SRAM, entered directly from CoCo 3 reset ($8C1B)
+// by overriding ONE byte of internal ROM at $8C1E ($0A -> $08: MMUEN=0, MC3=1, 16K int +
+// 16K ext ROM at $C000) before $8C25 JMP $C000. Runs with ORCC #$50 on instruction #5
+// after RESET, with ZERO reliance on MMU registers ($FFA0-$FFAF), CART#, FIRQ ($010F/$FEF4),
+// stack, or any state left in CoCo 3 DRAM!
+// With MMUEN=0 and MC3=1 ($FF90=$08): $C000 is always external ROM (CTS#), $FE00-$FEFF is
+// always block $3F RAM ($FEED = INT.FLAG), and $0000-$1FFF is always block $38 RAM ($0071 = RSTFLG).
+// Clearing both flags and jumping back to $8C1B guarantees a 100% clean CoCo 3 cold boot.
+static const byte __not_in_flash("cold_boot_stub") kColdBootStubRom[16] = {
     0x1A, 0x50,              // C000: ORCC #$50       ; disable IRQ & FIRQ
-    0x7F, 0xFE, 0xED,        // C002: CLR  >$FEED     ; clear CoCo 3 INT.FLAG
-    0x7F, 0x00, 0x71,        // C005: CLR  >$0071     ; clear current block 0 RSTFLG
-    0x7F, 0xFF, 0xA0,        // C008: CLR  >$FFA0     ; map physical block 0 at $0000 (CoCo 3)
-    0x7F, 0x00, 0x71,        // C00B: CLR  >$0071     ; clear block 0 RSTFLG too
-    0x86, 0x38,              // C00E: LDA  #$38       ; restore default CoCo 3 block $38
-    0xB7, 0xFF, 0xA0,        // C010: STA  >$FFA0
-    0x6E, 0x9F, 0xFF, 0xFE,  // C013: JMP  [$FFFE]    ; restart reset sequence!
-    0x12                     // C017: NOP
+    0x7F, 0xFE, 0xED,        // C002: CLR  >$FEED     ; clear CoCo 3 INT.FLAG (block $3F, MC3=1)
+    0x7F, 0x00, 0x71,        // C005: CLR  >$0071     ; clear Color BASIC RSTFLG (block $38, MMUEN=0)
+    0x7E, 0x8C, 0x1B,        // C008: JMP  >$8C1B     ; restart CoCo 3 cold reset with real ROM!
+    0x12, 0x12, 0x12, 0x12, 0x12
 };
 
 void IN_RAM gerbil_io_foreground() {
@@ -449,9 +449,10 @@ void IN_RAM gerbil_io_foreground() {
   const uint8_t cold_boot_mode = g_config.cold_boot;
   bool fast_speed = false;
   bool saw_fffe = false;
-  // Cold-boot state: 0=done/off, 1=pulsing CART# until BFRQSV jumps to $C000, 2=executing stub ($C002..$C016).
+  // Cold-boot state: 0=off/done, 1=armed (override $8C1E -> $08 via Phase 2 SLENB#, or $0071 -> $00 on CoCo 2),
+  // 2=executing 11-byte $C000..$C00A cold-boot stub in external ROM.
+  bool cold_boot_done = false;
   uint8_t cold_stub_state = (fast_pio && cold_boot_mode > 0) ? 1u : 0u;
-  uint32_t cold_stub_cycles = 0;
   uint16_t detected_pc = 0;
   uint32_t pending_write_chore = 0;
 
@@ -484,16 +485,23 @@ void IN_RAM gerbil_io_foreground() {
             dbus = (byte)gerbil_program_get_word(pio, sm);
           }
         }
-      } else if (unlikely(cold_stub_state != 0 && abus >= 0xC000u && abus < 0xC018u &&
+      } else if (unlikely(cold_stub_state == 1u && abus == 0x8C1Eu)) {
+        // Override CoCo 3 internal ROM byte at $8C1E ($0A -> $08: 16K ext ROM at $C000) so $8C25 JMP $C000
+        // enters kColdBootStubRom immediately after reset (before any DRAM or $010F is touched!).
+        cold_stub_state = 2u;
+        gerbil_program_put_word(pio, sm, 0x300u | 0x08u);
+      } else if (unlikely(cold_stub_state == 1u && abus == 0x0071u && detected_pc == 0xA027u)) {
+        // Real CoCo 2 running passive engine: override $0071 (RSTFLG) -> $00 via SLENB#.
+        cold_boot_done = true;
+        cold_stub_state = 0u;
+        gerbil_program_put_word(pio, sm, 0x300u | 0x00u);
+      } else if (unlikely(cold_stub_state == 2u && abus >= 0xC000u && abus < 0xC010u &&
                           !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
         dbus = kColdBootStubRom[abus - 0xC000u];
         gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
-        if (abus == 0xC002u) {
-          cold_stub_state = 2u;
-          gpio_set_dir(G_CART, GPIO_IN);
-        } else if (abus == 0xC016u && cold_stub_state == 2u) {
-          cold_stub_state = 0u;
-          gpio_set_dir(G_CART, GPIO_IN);
+        if (abus == 0xC00Au) {
+          cold_boot_done = true;
+          cold_stub_state = 0u;  // Last byte of JMP >$8C1B fetched -> restore real $8C1E + real cartridge ROM!
         }
       } else if (unlikely(g_disk11_rom_enabled && abus >= 0xC000u && abus < 0xE000u &&
                           !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
@@ -515,13 +523,7 @@ void IN_RAM gerbil_io_foreground() {
         saw_fffe = false;
         detected_pc = 0;
         g_detected_reset_pc = 0;
-        gpio_set_dir(G_CART, GPIO_IN);
-        if (fast_pio && cold_boot_mode >= 2) {
-          cold_stub_state = 1u;
-          cold_stub_cycles = 0;
-        } else {
-          cold_stub_state = 0u;
-        }
+        cold_stub_state = (fast_pio && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
         pending_write_chore = 0;
         floppy_in_read = false;
         floppy_in_write = false;
@@ -540,17 +542,6 @@ void IN_RAM gerbil_io_foreground() {
           detected_pc = (uint16_t)abus;
           g_detected_reset_pc = detected_pc;
           PUSH_TO_BG(FG2BG_HOST_DETECTED, detected_pc, 0);
-        }
-      } else if (unlikely(cold_stub_state == 1u)) {
-        cold_stub_cycles++;
-        if (cold_stub_cycles > 1500000u) {
-          cold_stub_state = 0u;
-          gpio_set_dir(G_CART, GPIO_IN);
-        } else if ((cold_stub_cycles & 0x3Fu) == 0x20u) {
-          gpio_put(G_CART, 0);
-          gpio_set_dir(G_CART, GPIO_OUT);
-        } else if ((cold_stub_cycles & 0x3Fu) == 0x00u) {
-          gpio_set_dir(G_CART, GPIO_IN);
         }
       }
 
@@ -928,9 +919,10 @@ void IN_RAM gerbil_fdc_foreground() {
   const uint8_t cold_boot_mode = g_config.cold_boot;
   bool fast_speed = false;
   bool saw_fffe = false;
-  // Cold-boot state: 0=done/off, 1=pulsing CART# until BFRQSV jumps to $C000, 2=executing stub ($C002..$C016).
+  // Cold-boot state: 0=off/done, 1=armed (override $8C1E -> $08 via Phase 2 SLENB#, or $0071 -> $00 on CoCo 2),
+  // 2=executing 11-byte $C000..$C00A cold-boot stub in external ROM.
+  bool cold_boot_done = false;
   uint8_t cold_stub_state = (fast_pio && cold_boot_mode > 0) ? 1u : 0u;
-  uint32_t cold_stub_cycles = 0;
   uint16_t detected_pc = 0;
   uint32_t pending_write_chore = 0;
 
@@ -944,16 +936,23 @@ void IN_RAM gerbil_fdc_foreground() {
       if (unlikely(abus >= 0xFF40u && abus < 0xFF60u && (g_coco3_init0 & 0x04u) != 0)) {
         FloppyImpl::ReadScsFloppy(abus, dbus);
         gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
-      } else if (unlikely(cold_stub_state != 0 && abus >= 0xC000u && abus < 0xC018u &&
+      } else if (unlikely(cold_stub_state == 1u && abus == 0x8C1Eu)) {
+        // Override CoCo 3 internal ROM byte at $8C1E ($0A -> $08: 16K ext ROM at $C000) so $8C25 JMP $C000
+        // enters kColdBootStubRom immediately after reset (before any DRAM or $010F is touched!).
+        cold_stub_state = 2u;
+        gerbil_program_put_word(pio, sm, 0x300u | 0x08u);
+      } else if (unlikely(cold_stub_state == 1u && abus == 0x0071u && detected_pc == 0xA027u)) {
+        // Real CoCo 2 running passive engine: override $0071 (RSTFLG) -> $00 via SLENB#.
+        cold_boot_done = true;
+        cold_stub_state = 0u;
+        gerbil_program_put_word(pio, sm, 0x300u | 0x00u);
+      } else if (unlikely(cold_stub_state == 2u && abus >= 0xC000u && abus < 0xC010u &&
                           !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
         dbus = kColdBootStubRom[abus - 0xC000u];
         gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
-        if (abus == 0xC002u) {
-          cold_stub_state = 2u;
-          gpio_set_dir(G_CART, GPIO_IN);
-        } else if (abus == 0xC016u && cold_stub_state == 2u) {
-          cold_stub_state = 0u;
-          gpio_set_dir(G_CART, GPIO_IN);
+        if (abus == 0xC00Au) {
+          cold_boot_done = true;
+          cold_stub_state = 0u;  // Last byte of JMP >$8C1B fetched -> restore real $8C1E + real cartridge ROM!
         }
       } else if (unlikely(abus >= 0xC000u && abus < 0xE000u && !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
         dbus = sram_disk11_rom[abus - 0xC000u];
@@ -975,13 +974,7 @@ void IN_RAM gerbil_fdc_foreground() {
         saw_fffe = false;
         detected_pc = 0;
         g_detected_reset_pc = 0;
-        gpio_set_dir(G_CART, GPIO_IN);
-        if (fast_pio && cold_boot_mode >= 2) {
-          cold_stub_state = 1u;
-          cold_stub_cycles = 0;
-        } else {
-          cold_stub_state = 0u;
-        }
+        cold_stub_state = (fast_pio && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
         pending_write_chore = 0;
         floppy_in_read = false;
         floppy_in_write = false;
@@ -1001,17 +994,6 @@ void IN_RAM gerbil_fdc_foreground() {
           detected_pc = (uint16_t)abus;
           g_detected_reset_pc = detected_pc;
           PUSH_TO_BG(FG2BG_HOST_DETECTED, detected_pc, 0);
-        }
-      } else if (unlikely(cold_stub_state == 1u)) {
-        cold_stub_cycles++;
-        if (cold_stub_cycles > 1500000u) {
-          cold_stub_state = 0u;
-          gpio_set_dir(G_CART, GPIO_IN);
-        } else if ((cold_stub_cycles & 0x3Fu) == 0x20u) {
-          gpio_put(G_CART, 0);
-          gpio_set_dir(G_CART, GPIO_OUT);
-        } else if ((cold_stub_cycles & 0x3Fu) == 0x00u) {
-          gpio_set_dir(G_CART, GPIO_IN);
         }
       }
 
