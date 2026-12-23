@@ -268,3 +268,10 @@ Launch any guest `.pak` directly from this folder with `./tether.sh`:
   * Run `./tether.sh -just-diagnose-fujinet` to check FujiNet hat wiring, 921,600-baud UART link health, and WiFi status.
   * Run `sh systest-paks.sh` (requires Python 3, standard library only) to validate every `.pak` archive and boot-test each compatible `.pak` across all attached boards (including `fnstatus` on `jamesbrown.pak` if a FujiNet hat is detected). Filter with e.g. `PAKS="coco3-basic jamesbrown" IDS=yksi sh systest-paks.sh`.
 * **Terminal reset:** If `tether` is ever killed abruptly and leaves your Unix terminal without echo, type `Ctrl-J` `reset` `Ctrl-J`.
+
+---
+
+## Known Bugs
+
+* **Centipede 32z on a real CoCo 3 — web display (`http://localhost:8080/`) shows all `@@@@@@...`:**
+  When running a Centipede 32z in a physical **CoCo 3** (using the passive `gerbil_io` engine, e.g. `./tether.sh coco3-basic.pak` or `coco3-hdbdos-sdc.pak`), the CoCo 3's own monitor/TV output works normally and typing into the `http://localhost:8080/` web page injects keystrokes into the CoCo 3 as expected, **but the web page display itself does not mirror the CoCo 3 screen** (it stays filled with `@` characters, i.e., `$00` bytes). This is because continuous write-cycle streaming (`trace_writes`) is disabled by default on real CoCo 3 hosts to avoid saturating the USB FIFO and HALTing the 6809E during BASIC keyboard polling. *(Mirroring on `http://localhost:8080/` works normally on TFR/911H and on Centipede 32z plugged into a CoCo 2.)*
