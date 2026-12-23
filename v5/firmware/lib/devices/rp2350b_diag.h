@@ -25,6 +25,9 @@
 
 namespace rp2350b_diag {
 
+// Optional product hook invoked before probing GPIOs (e.g. to pause Centipede CoCo 3 standby PIO).
+inline void (*g_pre_diag_hook)() = nullptr;
+
 constexpr uint kNumGpios = 48;
 constexpr uint kBurstSamples = 1024;
 
@@ -734,6 +737,7 @@ inline void AppendHumanReport(Tcl_Interp* interp, const FullReport& rep) {
 }  // namespace rp2350b_diag
 
 inline int rp2350b_cmd(ClientData, Tcl_Interp* interp, int argc, char* argv[]) {
+  if (rp2350b_diag::g_pre_diag_hook) rp2350b_diag::g_pre_diag_hook();
   auto& s_rep = *reinterpret_cast<rp2350b_diag::FullReport*>(
       rp2350b_diag::ScratchBase() +
       rp2350b_diag::kBurstSamples * (sizeof(uint32_t) + sizeof(uint16_t)) + 16u);

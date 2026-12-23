@@ -190,6 +190,7 @@ inline bool g_centipede_launch_prepared = false;
 static void centipede_prepare_launch_on_core0() {
   if (g_centipede_launch_prepared) return;
   g_centipede_launch_prepared = true;
+  centipede_stop_coco3_standby();
   (void)ports_check_now(global_tcl_interp, "bye", /*for_launch=*/true);
   const TargetSpec* tgt = nullptr;
   if (!ResolveActiveTarget(g_port_settings, &tgt, kBoardHost).ok || !tgt) {

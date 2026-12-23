@@ -617,6 +617,9 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
   }
 
   {
+    if (::g_passive_boot && ::g_boot_detected_reset_pc == 0x8C1Bu) {
+      ::centipede_start_coco3_standby();
+    }
     bool coco2_welcomed = false;
     static std::string history[20];
     static int history_count = 0;

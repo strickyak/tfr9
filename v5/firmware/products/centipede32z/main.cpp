@@ -80,6 +80,7 @@ enum : byte {
   BG2FG_PEEK = 1,
   BG2FG_POKE = 2,
   BG2FG_EXIT_CONSOLE = 3,
+  BG2FG_START_COCO3_STANDBY = 4,
 };
 
 enum : byte {
@@ -254,6 +255,8 @@ using FloppyImpl = DoFloppy<CentipedeFloppyTraits>;
 #include "deep65280.h"
 #include "gep9.h"
 static void ResetCycleStreamForNewSession();
+static void centipede_start_coco3_standby();
+static void centipede_stop_coco3_standby();
 
 #include "gerbil_guts.h"
 #include "centipede_targets.h"
@@ -865,6 +868,204 @@ done:
   return detected_pc;
 }
 
+static std::atomic<bool> g_standby_active{false};
+static std::atomic<bool> g_standby_stop_req{false};
+
+// Encode ASCII character into 6-bit MC6847 VDG screen byte.
+// inverted=false -> bit6=1 (dark ink on bright bar, e.g. blue on white header)
+// inverted=true  -> bit6=0 (bright ink on dark bg, e.g. white on midnight blue)
+static byte coco3_standby_vdg_char(char c, bool inverted) {
+  if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+  byte code = 0x20u;
+  if (c >= '@' && c <= '_') {
+    code = (byte)(c - '@');
+  } else if (c >= ' ' && c <= '?') {
+    code = (byte)c;
+  }
+  return inverted ? code : (byte)(code | 0x40u);
+}
+
+static void coco3_standby_put_row(byte* scr, int row, const char* text, bool inverted) {
+  if (row < 0 || row >= 16) return;
+  byte* dst = scr + row * 32;
+  int len = (int)strlen(text);
+  if (len > 32) len = 32;
+  for (int i = 0; i < len; i++) {
+    dst[i] = coco3_standby_vdg_char(text[i], inverted);
+  }
+}
+
+static const char* coco3_standby_label_value(const char* key) {
+  if (FlashLabel::Label[0] != 'p' || FlashLabel::Label[1] != '\0' ||
+      FlashLabel::Label[2] != '1' || FlashLabel::Label[3] != '\0') {
+    return nullptr;
+  }
+  const char* p = FlashLabel::Label;
+  while (*p) {
+    const char* q = p + strlen(p) + 1;
+    if (strcmp(p, key) == 0 && *q) return q;
+    p = q + strlen(q) + 1;
+  }
+  return nullptr;
+}
+
+// Build a 768-byte CoCo 3 Phase 1 standby ROM at $C000..$C2FF inside `sram_disk11_rom`
+// (unused during Phase 1). Initializes GIME RGB palette, SAM ($0400), and PIA1, displays
+// a blue-and-white Centipede 32z standby banner, and animates a cyan heartbeat spinner.
+static void prepare_coco3_standby_rom() {
+  // 59-byte lwasm-verified 6809 routine at $C000..$C03A (table at $C040, screen at $C100..$C2FF).
+  static const byte kStandbyCode[59] = {
+      0x1A, 0x50, 0x8E, 0xC0, 0x40, 0x10, 0xAE, 0x81, 0x27, 0x06, 0xA6, 0x80,
+      0xA7, 0xA4, 0x20, 0xF5, 0x8E, 0xC1, 0x00, 0x10, 0x8E, 0x04, 0x00, 0xEC,
+      0x81, 0xED, 0xA1, 0x8C, 0xC3, 0x00, 0x26, 0xF7, 0x8E, 0xC0, 0x37, 0xA6,
+      0x80, 0xB7, 0x05, 0xFE, 0x10, 0x8E, 0x90, 0x00, 0x31, 0x3F, 0x26, 0xFC,
+      0x8C, 0xC0, 0x3B, 0x26, 0xEE, 0x20, 0xE9, 0xD8, 0xD4, 0xD1, 0xD2,
+  };
+  struct RegWrite { uint16_t addr; byte val; };
+  static const RegWrite kInitRegs[] = {
+      // Task 0 MMU ($38..$3F) before enabling MMU in $FF90 (works on 128K & 512K CoCo 3)
+      {0xFFA0, 0x38}, {0xFFA1, 0x39}, {0xFFA2, 0x3A}, {0xFFA3, 0x3B},
+      {0xFFA4, 0x3C}, {0xFFA5, 0x3D}, {0xFFA6, 0x3E}, {0xFFA7, 0x3F},
+      // GIME INIT1/IRQ/Video + midnight-blue RGB border ($01)
+      {0xFF91, 0x00}, {0xFF92, 0x00}, {0xFF93, 0x00},
+      {0xFF98, 0x00}, {0xFF99, 0x00}, {0xFF9A, 0x01},
+      {0xFF9B, 0x00}, {0xFF9C, 0x00}, {0xFF9D, 0xE0}, {0xFF9E, 0x00}, {0xFF9F, 0x00},
+      // GIME INIT0: COCO=1 (compat VDG), MMU=1, MC3=1, SCS=1, ROM=00 (external $C000)
+      {0xFF90, 0xCC},
+      // GIME 6-bit RGB palette: SG4 colors ($FFB0..$FFB7) + VDG dark=$01 blue, bright=$3F white
+      {0xFFB0, 0x12}, {0xFFB1, 0x36}, {0xFFB2, 0x09}, {0xFFB3, 0x24},
+      {0xFFB4, 0x3F}, {0xFFB5, 0x1B}, {0xFFB6, 0x2D}, {0xFFB7, 0x26},
+      {0xFFBC, 0x01}, {0xFFBD, 0x3F}, {0xFFBE, 0x01}, {0xFFBF, 0x3F},
+      // SAM: V=0 (32x16 alpha), F=2 ($0400), P1=0, R=0 (0.895 MHz), M=0, TY=0 (ROM)
+      {0xFFC0, 0x00}, {0xFFC2, 0x00}, {0xFFC4, 0x00},
+      {0xFFC6, 0x00}, {0xFFC9, 0x00}, {0xFFCA, 0x00}, {0xFFCC, 0x00},
+      {0xFFCE, 0x00}, {0xFFD0, 0x00}, {0xFFD2, 0x00},
+      {0xFFD4, 0x00}, {0xFFD6, 0x00}, {0xFFD8, 0x00},
+      {0xFFDA, 0x00}, {0xFFDC, 0x00}, {0xFFDE, 0x00},
+      // PIA1: DDRB=$F8, ORB=$00 (32x16 alpha, CSS=0 -> palette 12 & 13)
+      {0xFF23, 0x00}, {0xFF22, 0xF8}, {0xFF23, 0x04}, {0xFF22, 0x00},
+  };
+
+  memset(sram_disk11_rom, 0x12, 0x300u);
+  memcpy(sram_disk11_rom, kStandbyCode, sizeof(kStandbyCode));
+  uint off = 0x40u;
+  for (const RegWrite& rw : kInitRegs) {
+    sram_disk11_rom[off++] = (byte)(rw.addr >> 8);
+    sram_disk11_rom[off++] = (byte)(rw.addr & 0xFFu);
+    sram_disk11_rom[off++] = rw.val;
+  }
+  sram_disk11_rom[off++] = 0x00;
+  sram_disk11_rom[off++] = 0x00;
+
+  byte* scr = sram_disk11_rom + 0x100u;
+  // Body = midnight blue (inverted space $20); header rows 0..2 = crisp white bar ($60).
+  memset(scr, 0x20, 512);
+  memset(scr, 0x60, 96);
+  coco3_standby_put_row(scr, 1, "  COPICO CENTIPEDE 32Z  (V5)    ", false);
+
+  const char* id = coco3_standby_label_value("id");
+  if (!id) id = coco3_standby_label_value("name");
+  char id_line[36];
+  snprintf(id_line, sizeof(id_line), "  BOARD:  %s", id ? id : "UNLABELED");
+
+  coco3_standby_put_row(scr, 4, "  HOST:   COCO 3 ($8C1B)", true);
+  coco3_standby_put_row(scr, 6, id_line, true);
+  coco3_standby_put_row(scr, 8, "  STATUS: STANDBY / USB TCL>", true);
+  coco3_standby_put_row(scr, 11, "  READY FOR TETHER OR .PAK", true);
+  coco3_standby_put_row(scr, 13, "  RUN ./TETHER.SH ON HOST PC", true);
+  coco3_standby_put_row(scr, 15, "  STANDBY HEARTBEAT:", true);
+}
+
+static void centipede_start_coco3_standby() {
+  if (g_standby_active.load(std::memory_order_acquire)) return;
+  prepare_coco3_standby_rom();
+  pio_sm_set_enabled(pio0, 0, false);
+  pio_clear_instruction_memory(pio0);
+  pio_add_program_at_offset(pio0, &gerbil_fdc_program, 0);
+  gerbil_fdc_program_init(pio0, 0, 0);
+  g_standby_stop_req.store(false, std::memory_order_relaxed);
+  g_standby_active.store(true, std::memory_order_release);
+  (void)bg2fg.push((uint)BG2FG_START_COCO3_STANDBY << 24);
+}
+
+static void centipede_stop_coco3_standby() {
+  if (!g_standby_active.load(std::memory_order_acquire)) return;
+  g_standby_stop_req.store(true, std::memory_order_release);
+  while (g_standby_active.load(std::memory_order_acquire)) {
+    tight_loop_contents();
+  }
+  g_standby_stop_req.store(false, std::memory_order_relaxed);
+  // Restore default `gerbil_program` so Core 0 launch/diag paths see the normal initial PIO state.
+  pio_sm_set_enabled(pio0, 0, false);
+  pio_clear_instruction_memory(pio0);
+  pio_add_program_at_offset(pio0, &gerbil_program, 0);
+  gerbil_program_init(pio0, 0, 0);
+  pio_sm_set_enabled(pio0, 0, false);
+}
+
+// Core 1 IN_RAM standby loop for real CoCo 3 during Phase 1 TCL>:
+// Uses gerbil_fdc.pio to redirect $8C1E ($0A->$08) into our 768-byte standby ROM at $C000..$C2FF
+// so the CoCo 3 RGB/Composite monitor immediately displays a live Centipede 32z standby screen.
+static void IN_RAM run_coco3_standby_sram() {
+  const PIO pio = pio0;
+  constexpr uint sm = 0;
+
+  pio_sm_set_enabled(pio, sm, false);
+  pio_sm_clear_fifos(pio, sm);
+  pio_sm_restart(pio, sm);
+  pio_sm_exec(pio, sm, pio_encode_jmp(0));
+  pio_sm_set_enabled(pio, sm, true);
+
+  gpio_set_dir(G_HALT, GPIO_IN);
+  for (volatile uint i = 0; i < 10000; i++) {}
+  gpio_set_dir(G_RESET, GPIO_IN);
+
+  bool armed = true;
+  while (true) {
+    while (pio_sm_is_rx_fifo_empty(pio, sm)) {
+      if (unlikely(g_standby_stop_req.load(std::memory_order_acquire))) {
+        goto stop_standby;
+      }
+    }
+    const uint signals = gerbil_program_get_word(pio, sm);
+    const bool reading = ((signals & (1u << G_RW)) != 0);
+    const uint abus = (uint)(sio_hw->gpio_hi_in & 0xFFFFu);
+
+    if (likely(reading)) {
+      if (unlikely(armed && abus == 0x8C1Eu)) {
+        gerbil_program_put_word(pio, sm, 0x308u);  // SLENB# low + $08 (16K int + 16K ext ROM)
+      } else if (unlikely(abus >= 0xC000u && abus < 0xC300u)) {
+        gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)sram_disk11_rom[abus - 0xC000u]);
+        if (unlikely(abus == 0xC000u)) armed = false;
+      } else {
+        gerbil_program_put_word(pio, sm, 0x000u);
+      }
+      if (unlikely((signals & (1u << G_RESET)) == 0)) {
+        armed = true;
+      }
+      if (unlikely(g_standby_stop_req.load(std::memory_order_acquire))) {
+        goto stop_standby;
+      }
+    } else {
+      while (pio_sm_is_rx_fifo_empty(pio, sm)) {
+        if (unlikely(g_standby_stop_req.load(std::memory_order_acquire))) {
+          goto stop_standby;
+        }
+      }
+      (void)gerbil_program_get_word(pio, sm);
+    }
+  }
+
+stop_standby:
+  gpio_put(G_HALT, 0);  gpio_set_dir(G_HALT, GPIO_OUT);
+  gpio_put(G_RESET, 0); gpio_set_dir(G_RESET, GPIO_OUT);
+  pio_sm_set_enabled(pio, sm, false);
+  pio_sm_clear_fifos(pio, sm);
+  pio_sm_restart(pio, sm);
+  pio_sm_exec(pio, sm, pio_encode_mov(pio_pindirs, pio_null) | pio_encode_sideset(1, 0));
+  g_standby_active.store(false, std::memory_order_release);
+}
+
 static const char* centipede_detected_host() {
   if (g_boot_detected_reset_pc == 0x8C1Bu) return "coco3";
   return "coco2";
@@ -931,8 +1132,14 @@ void IN_RAM centipede_core1_entry() {
     spoon_has_work = true;
     while (true) {
       uint z = 0;
-      if (bg2fg.pop(z) && (z >> 24) == BG2FG_EXIT_CONSOLE) {
-        break;
+      if (bg2fg.pop(z)) {
+        uint cmd = z >> 24;
+        if (cmd == BG2FG_EXIT_CONSOLE) {
+          break;
+        }
+        if (cmd == BG2FG_START_COCO3_STANDBY) {
+          run_coco3_standby_sram();
+        }
       }
       tight_loop_contents();
     }
@@ -1039,6 +1246,7 @@ int main() {
   g_product_rpc_hook = centipede_rpc_hook;
   g_pre_bye_rpc_hook = centipede_prepare_launch_on_core0;
   g_detected_host_fn = centipede_detected_host;
+  rp2350b_diag::g_pre_diag_hook = centipede_stop_coco3_standby;
 
   global_tcl_interp = Tcl_CreateInterp();
   register_tcl_commands(global_tcl_interp);
