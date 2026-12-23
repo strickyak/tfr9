@@ -247,5 +247,9 @@ say "  [OK] Step 8   : Confirmed board discovery (-just-scan) and label readback
 say "  [OK] Step 9   : Passed 48-GPIO -just-diagnose-rp2350b (0 bridges)"
 say "  [OK] Step 10  : Verified --id=$BOARD_ID addressing & host auto-detect"
 say ""
-say "Next (optional live CoCo smoke test from doc/centipede32z-genesis.md):"
-say "  ./tether.sh --id=$BOARD_ID build/paks/coco2-basic.pak"
+PAK_PREFIX=""
+if [ -d "$V5/build/paks" ] && [ ! -f "$V5/coco2-basic.pak" ]; then
+  PAK_PREFIX="build/paks/"
+fi
+say "Next (optional live CoCo smoke test from centipede32z-genesis.md):"
+say "  ./tether.sh --id=$BOARD_ID ${PAK_PREFIX}coco2-basic.pak"

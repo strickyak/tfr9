@@ -8,7 +8,7 @@ This document is for the person who **assembles, initializes, tests, and ships**
 
 - **Linux PC** (x86_64 or Raspberry Pi) with a **USB-C data cable** (avoid charge-only cables).
 - Your Linux user should be in the `dialout` group so `/dev/ttyACM*` can be opened without `sudo`.
-- A `tfr9/v5` release directory (containing `tether.sh`, `bin/centipede32z.uf2`, and `paks/`) — or a built `tfr9/v5` source checkout (where the firmware is at `build/centipede32z.uf2`).
+- A `tfr9/v5` release directory (containing `tether.sh`, `bin/centipede32z.uf2`, `scripts/*-genesis-*-demo.sh`, and `*.pak`) — or a built `tfr9/v5` source checkout (where firmware is at `build/centipede32z.uf2` and paks are at `build/paks/*.pak`).
 - **Serial-device tip:** If other USB serial boards are already plugged into the PC, check `ls /dev/ttyACM*` before and after plugging in the new Centipede 32z so you know whether it enumerated as `/dev/ttyACM0`, `/dev/ttyACM1`, `/dev/ttyACM2`, etc. Substitute the right device in the commands below.
 
 ---
@@ -90,6 +90,13 @@ Once the board is in BOOTSEL mode (Step 1–2 above, `/media/$USER/RP2350/` moun
 
 This copies `bin/centipede32z.uf2`, waits for `/dev/ttyACM0` to come back, writes the label `p=1,b=centipede,v=32z,mhz=250,id=z201,name=z201`, reformats LittleFS, and checks the `TCL>` REPL. Follow up with `-just-scan` and `-just-diagnose-rp2350b` as in Steps 8–9.
 
+### Ready-to-Run Demo Scripts
+Both flows are also packaged as narrated, self-checking scripts in `scripts/`:
+```sh
+sh scripts/centipede32z-genesis-manual-demo.sh z201 /dev/ttyACM0
+sh scripts/centipede32z-genesis-cold-init-demo.sh z201 /dev/ttyACM0
+```
+
 ---
 
 ## Interpreting `-just-diagnose-rp2350b`
@@ -126,14 +133,15 @@ Before boxing the board, run at least one live `.pak` boot on a real CoCo:
 
 - **On a CoCo 2:**
   ```sh
-  ./tether.sh --id=z201 paks/coco2-basic.pak
-  ./tether.sh --id=z201 paks/coco3-basic.pak
+  ./tether.sh --id=z201 coco2-basic.pak
+  ./tether.sh --id=z201 coco3-basic.pak
   ```
+  *(In a source checkout, use `build/paks/coco2-basic.pak` / `build/paks/coco3-basic.pak`.)*
   Verify Color BASIC boots cleanly on the monitor, keyboard input works, and `DIR` lists the virtual floppy.
 
 - **On a CoCo 3:**
   ```sh
-  ./tether.sh --id=z201 paks/coco3-basic.pak
+  ./tether.sh --id=z201 coco3-basic.pak
   ```
   Verify Super Extended Color BASIC boots cleanly on the monitor, keyboard input works, and `DIR` works.
 

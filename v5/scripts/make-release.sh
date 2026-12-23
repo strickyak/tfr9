@@ -3,10 +3,16 @@
 #
 # Layout:
 #   tfr9-release/
-#     README.md, jamesbrown-fujinet-guide.md, jamesbrown-manual.pdf, io-map.md
-#     tether.sh          (self-contained POSIX launcher; no scripts/ dir needed)
+#     README.md, jamesbrown-fujinet-guide.md, jamesbrown-manual.pdf, io-map.md,
+#     centipede32z-genesis.md
+#     tether.sh          (self-contained POSIX launcher)
 #     systest-paks.sh    (self-contained live .pak test runner using bin/paks_test.py)
 #     *.pak              (stored-ZIP software packs; unzip any .pak for raw images)
+#     scripts/
+#       centipede32z-genesis-manual-demo.sh
+#       centipede32z-genesis-cold-init-demo.sh
+#       tfr911h-genesis-manual-demo.sh
+#       tfr911h-genesis-cold-init-demo.sh
 #     bin/
 #       tfr911h.uf2
 #       centipede32z.uf2
@@ -54,6 +60,11 @@ need_file "$V5/tests/systests/paks_test.py" "release systest-paks runner"
 need_file "$V5/doc/release-README.md" "release README"
 need_file "$V5/doc/jamesbrown-fujinet-guide.md" "jamesbrown FujiNet guide"
 need_file "$V5/doc/jamesbrown-manual.pdf" "jamesbrown manual PDF"
+need_file "$V5/doc/centipede32z-genesis.md" "Centipede 32z genesis guide"
+need_file "$V5/scripts/centipede32z-genesis-manual-demo.sh" "Centipede 32z manual genesis demo"
+need_file "$V5/scripts/centipede32z-genesis-cold-init-demo.sh" "Centipede 32z cold-init genesis demo"
+need_file "$V5/scripts/tfr911h-genesis-manual-demo.sh" "TFR/911H manual genesis demo"
+need_file "$V5/scripts/tfr911h-genesis-cold-init-demo.sh" "TFR/911H cold-init genesis demo"
 need_file "$V5_BUILD/generated/io-map.md" "run: make gen-ports"
 need_file "$V5_BUILD/tfr911h.uf2" "run: make tfr911h"
 need_file "$V5_BUILD/centipede32z.uf2" "run: make centipede32z"
@@ -83,21 +94,31 @@ if ! command -v zip >/dev/null 2>&1; then
 fi
 
 rm -rf "$REL" "$ZIP_OUT" "$V5_BUILD/tfr9-release"
-mkdir -p "$REL/bin" "$REL/contrib/fujinet"
+mkdir -p "$REL/bin" "$REL/scripts" "$REL/contrib/fujinet"
 
 # Documentation
 cp "$V5/doc/release-README.md" "$REL/README.md"
 cp "$V5/doc/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-fujinet-guide.md"
 cp "$V5/doc/jamesbrown-manual.pdf" "$REL/jamesbrown-manual.pdf"
+cp "$V5/doc/centipede32z-genesis.md" "$REL/centipede32z-genesis.md"
 cp "$V5_BUILD/generated/io-map.md" "$REL/io-map.md"
-chmod 0644 "$REL/README.md" "$REL/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-manual.pdf" "$REL/io-map.md"
+chmod 0644 "$REL/README.md" "$REL/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-manual.pdf" "$REL/centipede32z-genesis.md" "$REL/io-map.md"
 
-# Self-contained top-level launchers (no scripts/ directory needed)
+# Self-contained top-level launchers and board-genesis demo scripts
 cp "$V5/tether.sh" "$REL/tether.sh"
 cp "$V5/systest-paks.sh" "$REL/systest-paks.sh"
 chmod 0755 "$REL/tether.sh" "$REL/systest-paks.sh"
 cp "$V5/tests/systests/paks_test.py" "$REL/bin/paks_test.py"
 chmod 0755 "$REL/bin/paks_test.py"
+for gs in \
+  centipede32z-genesis-manual-demo.sh \
+  centipede32z-genesis-cold-init-demo.sh \
+  tfr911h-genesis-manual-demo.sh \
+  tfr911h-genesis-cold-init-demo.sh
+do
+  cp "$V5/scripts/$gs" "$REL/scripts/$gs"
+  chmod 0755 "$REL/scripts/$gs"
+done
 
 # Software packs (*.pak) in the release root so `./tether.sh coco3-basic.pak` works directly
 for pf in "$PAKS_DIR"/*.pak; do
