@@ -39,6 +39,7 @@ volatile byte g_pia1_crb = 0x34;
 volatile uint32_t g_fg2bg_push_fail = 0;
 bool g_sam64k_ram_enabled = true;
 bool g_disk11_rom_enabled = false;
+bool g_coco3_boot_rom_redirect = false;
 bool g_floppy_enabled = false;
 bool g_gime_rom_mode = false;
 bool fg_halt_for_flow_control = false;
@@ -514,6 +515,7 @@ void IN_RAM gerbil_io_foreground() {
   const bool fast_pio = g_fdc_fast_pio;
   const bool floppy_en = g_floppy_enabled;
   const bool disk_rom_en = g_disk11_rom_enabled;
+  const bool boot_rom_redirect = g_coco3_boot_rom_redirect;
   const TraceMode trace_mode = g_config.trace;
   const bool want_all_writes = (trace_mode >= TRACE_WRITES);
   const bool want_mirror_screen = (trace_mode == TRACE_MIRROR_SCREEN);
@@ -523,7 +525,8 @@ void IN_RAM gerbil_io_foreground() {
   // Cold-boot state: 0=off/done, 1=armed (override $8C1E -> $08 via Phase 2 SLENB#, or $0071 -> $00 on CoCo 2),
   // 2=executing 11-byte $C000..$C00A cold-boot stub in external ROM.
   bool cold_boot_done = false;
-  uint8_t cold_stub_state = (fast_pio && cold_boot_mode > 0) ? 1u : 0u;
+  bool boot_redirect_armed = (fast_pio && boot_rom_redirect);
+  uint8_t cold_stub_state = (fast_pio && !boot_rom_redirect && cold_boot_mode > 0) ? 1u : 0u;
   uint16_t detected_pc = 0;
   uint32_t pending_write_chore = 0;
 
@@ -588,6 +591,9 @@ void IN_RAM gerbil_io_foreground() {
         dbus = (emudsk_bra_phase == 0) ? 0x20u : 0xFEu;
         emudsk_bra_phase = (uint8_t)(emudsk_bra_phase + 1u);
         gerbil_program_put_word(pio, sm, 0x300u | (uint32_t)dbus);
+      } else if (unlikely(boot_redirect_armed && abus == 0x8C1Eu)) {
+        // Redirect CoCo 3 internal ROM $8C1E ($0A -> $08) so $8C25 JMP $C000 enters our Track-34 OS loader.
+        gerbil_program_put_word(pio, sm, 0x300u | 0x08u);
       } else if (unlikely(cold_stub_state == 1u && abus == 0x8C1Eu)) {
         // Override CoCo 3 internal ROM byte at $8C1E ($0A -> $08: 16K ext ROM at $C000) so $8C25 JMP $C000
         // enters kColdBootStubRom immediately after reset (before any DRAM or $010F is touched!).
@@ -610,6 +616,9 @@ void IN_RAM gerbil_io_foreground() {
                           !SamTyBit && (g_coco3_init0 & 0x03u) != 0x02u)) {
         dbus = sram_disk11_rom[abus - 0xC000u];
         gerbil_program_put_word(pio, sm, 0x100u | (uint32_t)dbus);
+        if (unlikely(boot_redirect_armed && abus == 0xC000u)) {
+          boot_redirect_armed = false;
+        }
       } else {
         gerbil_program_put_word(pio, sm, 0x000u);
         if (unlikely(!fast_pio)) {
@@ -636,7 +645,8 @@ void IN_RAM gerbil_io_foreground() {
         saw_fffe = false;
         detected_pc = 0;
         g_detected_reset_pc = 0;
-        cold_stub_state = (fast_pio && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
+        boot_redirect_armed = (fast_pio && boot_rom_redirect);
+        cold_stub_state = (fast_pio && !boot_rom_redirect && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
         pending_write_chore = 0;
         floppy_in_read = false;
         floppy_in_write = false;

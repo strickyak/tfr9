@@ -368,6 +368,7 @@ static void setup_centipede_host_coco3_rsbasic() {
   set_default_trace_mode(TRACE_MIRROR_SCREEN);
   g_sam64k_ram_enabled = false;
   g_disk11_rom_enabled = g_config.rom_disk11;
+  g_coco3_boot_rom_redirect = false;
   g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
                      g_config.vhd0[0] != '\0' || g_config.vhd1[0] != '\0' ||
                      g_config.sdc_root[0] != '\0';
@@ -482,6 +483,54 @@ static void setup_centipede_nitros9l2_coco3_on_coco2() {
   g_launch_initial_sp = 0;
 }
 
+// Build a $C000 external boot ROM in `sram_disk11_rom` that copies an 18-sector
+// Track-34 'OS' kernel (LSN 612..629 = 4608 bytes) from `g_drive_nodes[0]` into
+// real CoCo 3 motherboard RAM at $2600..$37FF and jumps to $2602 (`rel`).
+static bool load_coco3_host_track34_boot_rom() {
+  if (!g_drive_nodes[0]) return false;
+  byte* dst = sram_disk11_rom + 0x0100u;
+  if (g_drive_nodes[0]->seek(612 * 256, LFS_SEEK_SET, nullptr) != 612 * 256) return false;
+  for (int s = 0; s < 18; s++) {
+    if (g_drive_nodes[0]->read(dst + s * 256, 256) != 256) return false;
+  }
+  if (dst[0] != 'O' || dst[1] != 'S') return false;
+
+  // 39-byte lwasm-verified 6809 Track-34 loader at $C000..$C026 (init table at $C040).
+  static const byte kT34LoaderCode[39] = {
+      0x1A, 0x50, 0x8E, 0xC0, 0x40, 0x10, 0xAE, 0x81, 0x27, 0x06, 0xA6, 0x80,
+      0xA7, 0xA4, 0x20, 0xF5, 0x8E, 0xC1, 0x00, 0x10, 0x8E, 0x26, 0x00, 0xEC,
+      0x81, 0xED, 0xA1, 0x8C, 0xD3, 0x00, 0x26, 0xF7, 0x10, 0xCE, 0x05, 0x00,
+      0x7E, 0x26, 0x02,
+  };
+  struct RegWrite { uint16_t addr; byte val; };
+  static const RegWrite kInitRegs[] = {
+      // Task 0 & Task 1 MMU: $38..$3F so $2600..$37FF lands in Slot 1 = block $39.
+      {0xFFA0, 0x38}, {0xFFA1, 0x39}, {0xFFA2, 0x3A}, {0xFFA3, 0x3B},
+      {0xFFA4, 0x3C}, {0xFFA5, 0x3D}, {0xFFA6, 0x3E}, {0xFFA7, 0x3F},
+      {0xFFA8, 0x38}, {0xFFA9, 0x39}, {0xFFAA, 0x3A}, {0xFFAB, 0x3B},
+      {0xFFAC, 0x3C}, {0xFFAD, 0x3D}, {0xFFAE, 0x3E}, {0xFFAF, 0x3F},
+      // GIME: Task 0, IRQs off, COCO=1, MMU=1, MC3=1, SCS=1, ROM=00 (external $C000).
+      {0xFF91, 0x00}, {0xFF92, 0x00}, {0xFF93, 0x00}, {0xFF90, 0xCC},
+      // SAM: 0.895 MHz normal speed and ROM mode while copying from $C100..$D2FF.
+      {0xFFD8, 0x00}, {0xFFDE, 0x00},
+  };
+  memset(sram_disk11_rom, 0x12, 0x0100u);
+  memcpy(sram_disk11_rom, kT34LoaderCode, sizeof(kT34LoaderCode));
+  uint off = 0x40u;
+  for (const RegWrite& rw : kInitRegs) {
+    sram_disk11_rom[off++] = (byte)(rw.addr >> 8);
+    sram_disk11_rom[off++] = (byte)(rw.addr & 0xFFu);
+    sram_disk11_rom[off++] = rw.val;
+  }
+  sram_disk11_rom[off++] = 0x00;
+  sram_disk11_rom[off++] = 0x00;
+
+  g_disk11_rom_enabled = true;
+  g_coco3_boot_rom_redirect = true;
+  cobs_printf("[coco3-boot: loaded 4608-byte Track-34 'OS' kernel into $C000 boot ROM]\n");
+  return true;
+}
+
 // ── 9. coco3 / nitros9l2 / coco3 (`gerbil_io`) ──
 static void setup_centipede_nitros9l2_coco3_on_coco3() {
   is_an_os9 = true;
@@ -498,6 +547,8 @@ static void setup_centipede_nitros9l2_coco3_on_coco3() {
   TermAcia::Install(PortBase("acia", 0xFF88));
   IoFinish();
   g_disk11_rom_enabled = false;
+  g_coco3_boot_rom_redirect = false;
+  (void)load_coco3_host_track34_boot_rom();
   g_coco3_init0 = 0x04u;
   SamTyBit = false;
   switch_to_fast_coco3_pio_if_passive();
@@ -544,6 +595,8 @@ static void setup_centipede_nitros9l2_jamesbrown_on_coco3() {
   TermAcia::Install(PortBase("acia", 0xFF88));
   IoFinish();
   g_disk11_rom_enabled = false;
+  g_coco3_boot_rom_redirect = false;
+  (void)load_coco3_host_track34_boot_rom();
   g_coco3_init0 = 0x04u;
   SamTyBit = false;
   switch_to_fast_coco3_pio_if_passive();
