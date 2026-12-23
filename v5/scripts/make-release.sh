@@ -4,7 +4,8 @@
 # Layout:
 #   tfr9-release/
 #     README.md, jamesbrown-fujinet-guide.md, jamesbrown-manual.pdf, io-map.md,
-#     centipede32z-genesis.md, tfr911h-genesis.md, fujinet-hat-genesis.md
+#     centipede32z-genesis.md, tfr911h-genesis.md, fujinet-hat-genesis.md,
+#     centipede32z-tutorial.md, tfr911h-tutorial.md, fujinet-hat-tutorial.md
 #     tether.sh          (self-contained POSIX launcher)
 #     systest-paks.sh    (self-contained live .pak test runner using bin/paks_test.py)
 #     *.pak              (stored-ZIP software packs; unzip any .pak for raw images)
@@ -65,6 +66,9 @@ need_file "$V5/doc/jamesbrown-manual.pdf" "jamesbrown manual PDF"
 need_file "$V5/doc/centipede32z-genesis.md" "Centipede 32z genesis guide"
 need_file "$V5/doc/tfr911h-genesis.md" "TFR/911H genesis guide"
 need_file "$V5/doc/fujinet-hat-genesis.md" "FujiNet Hat genesis guide"
+need_file "$V5/doc/centipede32z-tutorial.md" "Centipede 32z user tutorial"
+need_file "$V5/doc/tfr911h-tutorial.md" "TFR/911H user tutorial"
+need_file "$V5/doc/fujinet-hat-tutorial.md" "FujiNet Hat user tutorial"
 need_file "$V5/scripts/centipede32z-genesis-manual-demo.sh" "Centipede 32z manual genesis demo"
 need_file "$V5/scripts/centipede32z-genesis-cold-init-demo.sh" "Centipede 32z cold-init genesis demo"
 need_file "$V5/scripts/tfr911h-genesis-manual-demo.sh" "TFR/911H manual genesis demo"
@@ -109,8 +113,14 @@ cp "$V5/doc/jamesbrown-manual.pdf" "$REL/jamesbrown-manual.pdf"
 cp "$V5/doc/centipede32z-genesis.md" "$REL/centipede32z-genesis.md"
 cp "$V5/doc/tfr911h-genesis.md" "$REL/tfr911h-genesis.md"
 cp "$V5/doc/fujinet-hat-genesis.md" "$REL/fujinet-hat-genesis.md"
+cp "$V5/doc/centipede32z-tutorial.md" "$REL/centipede32z-tutorial.md"
+cp "$V5/doc/tfr911h-tutorial.md" "$REL/tfr911h-tutorial.md"
+cp "$V5/doc/fujinet-hat-tutorial.md" "$REL/fujinet-hat-tutorial.md"
 cp "$V5_BUILD/generated/io-map.md" "$REL/io-map.md"
-chmod 0644 "$REL/README.md" "$REL/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-manual.pdf" "$REL/centipede32z-genesis.md" "$REL/tfr911h-genesis.md" "$REL/fujinet-hat-genesis.md" "$REL/io-map.md"
+chmod 0644 "$REL/README.md" "$REL/jamesbrown-fujinet-guide.md" "$REL/jamesbrown-manual.pdf" \
+  "$REL/centipede32z-genesis.md" "$REL/tfr911h-genesis.md" "$REL/fujinet-hat-genesis.md" \
+  "$REL/centipede32z-tutorial.md" "$REL/tfr911h-tutorial.md" "$REL/fujinet-hat-tutorial.md" \
+  "$REL/io-map.md"
 
 # Self-contained top-level launchers and board-genesis demo scripts
 cp "$V5/tether.sh" "$REL/tether.sh"
