@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestIsLabelSelector(t *testing.T) {
 	cases := []struct {
@@ -89,5 +93,29 @@ func TestIsSerialDeviceWire(t *testing.T) {
 		if isSerialDeviceWire(w) {
 			t.Errorf("isSerialDeviceWire(%q) = true, want false", w)
 		}
+	}
+}
+
+func TestFormatScanDevice(t *testing.T) {
+	dir := t.TempDir()
+	// Resolve TempDir itself in case /tmp is a symlink (e.g. macOS /private/tmp).
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(dir): %v", err)
+	}
+	target := filepath.Join(realDir, "ttyACM0")
+	if err := os.WriteFile(target, nil, 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	link := filepath.Join(realDir, "usb-Raspberry_Pi_Pico-if00")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+
+	if got, want := formatScanDevice(target), target; got != want {
+		t.Errorf("formatScanDevice(direct) = %q, want %q", got, want)
+	}
+	if got, want := formatScanDevice(link), link+"  "+target; got != want {
+		t.Errorf("formatScanDevice(symlink) = %q, want %q", got, want)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -290,8 +291,19 @@ func ResolveWireFlag() {
 	*WIRE = dev
 }
 
+// formatScanDevice returns dev followed by its resolved symlink target (e.g.
+// "/dev/serial/by-id/usb-...  /dev/ttyACM0") when dev is a symlink, or just dev
+// when it is already a direct device node.
+func formatScanDevice(dev string) string {
+	if resolved, err := filepath.EvalSymlinks(dev); err == nil && resolved != "" && resolved != dev {
+		return fmt.Sprintf("%s  %s", dev, resolved)
+	}
+	return dev
+}
+
 // RunJustScan probes all platform candidate serial devices in parallel and
-// prints each attached board's device path and flash label.
+// prints each attached board's device path (plus resolved symlink target, if
+// any) and flash label.
 func RunJustScan() {
 	candidates, supported := discoverCandidateWires()
 	if !supported {
@@ -317,10 +329,10 @@ func RunJustScan() {
 	found := 0
 	for _, r := range results {
 		if r.err == nil && r.label != "" {
-			fmt.Printf("%s  %s\n", r.dev, r.label)
+			fmt.Printf("%s  %s\n", formatScanDevice(r.dev), r.label)
 			found++
 		} else if r.err != nil && isSerialBusy(r.err) {
-			fmt.Fprintf(os.Stderr, "%s  (busy)\n", r.dev)
+			fmt.Fprintf(os.Stderr, "%s  (busy)\n", formatScanDevice(r.dev))
 		}
 	}
 	if found == 0 {

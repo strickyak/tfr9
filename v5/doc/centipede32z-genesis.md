@@ -69,7 +69,7 @@ Perform these steps on the bench (unplugged from any CoCo, powered over USB):
    ```
    The board should be listed with its serial path and the label you just wrote, e.g.:
    ```text
-   /dev/serial/by-id/usb-Raspberry_Pi_Pico_...-if00  p=1,b=centipede,v=32z,id=z201,name=z201
+   /dev/serial/by-id/usb-Raspberry_Pi_Pico_...-if00  /dev/ttyACM0  p=1,b=centipede,v=32z,mhz=250,id=z201,name=z201
    ```
 
 9. **Run the 48-GPIO RP2350B electrical & solder-bridge diagnostic:**

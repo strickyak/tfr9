@@ -150,10 +150,10 @@ def scan_boards():
         line = line.strip()
         if not line or "p=" not in line:
             continue
-        parts = line.split(None, 1)
-        if len(parts) != 2:
+        parts = line.split()
+        if len(parts) < 2:
             continue
-        dev, label_str = parts[0], parts[1].strip()
+        dev, label_str = parts[0], parts[-1].strip()
         lbl = parse_label(label_str)
         kind = board_kind_from_label(lbl)
         boards.append({
