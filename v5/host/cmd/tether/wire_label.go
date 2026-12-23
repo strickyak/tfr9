@@ -301,9 +301,61 @@ func formatScanDevice(dev string) string {
 	return dev
 }
 
+// canonicalWirePath resolves symlinks when possible so /dev/serial/by-id/...
+// and /dev/ttyACM0 compare equal for the same underlying device node.
+func canonicalWirePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != "" {
+		return resolved
+	}
+	return p
+}
+
+// findSessionForDevice returns the active tether SessionInfo serving dev (or
+// matching label), or nil if no local tether server is attached to it.
+func findSessionForDevice(dev, label string, sessions []SessionInfo) *SessionInfo {
+	canonDev := canonicalWirePath(dev)
+	for i := range sessions {
+		s := &sessions[i]
+		if s.Wire != "" && canonicalWirePath(s.Wire) == canonDev {
+			return s
+		}
+	}
+	if label != "" {
+		for i := range sessions {
+			s := &sessions[i]
+			if s.Label != "" && s.Label == label {
+				return s
+			}
+		}
+	}
+	return nil
+}
+
+// formatScanLine formats one --just-scan output line, appending the local
+// tether web server URL and PID when a session is running on that device.
+func formatScanLine(dev, label string, sess *SessionInfo) string {
+	lbl := label
+	if lbl == "" && sess != nil {
+		lbl = sess.Label
+	}
+	if lbl == "" {
+		lbl = "(busy)"
+	}
+	line := fmt.Sprintf("%s  %s", formatScanDevice(dev), lbl)
+	if sess != nil && sess.Port > 0 {
+		line += fmt.Sprintf("  http://localhost:%d  pid=%d", sess.Port, sess.PID)
+	}
+	return line
+}
+
 // RunJustScan probes all platform candidate serial devices in parallel and
 // prints each attached board's device path (plus resolved symlink target, if
-// any) and flash label.
+// any), flash label, and (if a local tether web server is running on that
+// device) its http://localhost:<port> URL and PID.
 func RunJustScan() {
 	candidates, supported := discoverCandidateWires()
 	if !supported {
@@ -313,6 +365,14 @@ func RunJustScan() {
 	if len(candidates) == 0 {
 		os.Exit(1)
 	}
+
+	var sessions []SessionInfo
+	var sessWG sync.WaitGroup
+	sessWG.Add(1)
+	go func() {
+		defer sessWG.Done()
+		sessions = ProbeSessionInfos("127.0.0.1", autoPortStart, autoPortEnd, 500*time.Millisecond)
+	}()
 
 	results := make([]wireProbeEntry, len(candidates))
 	var wg sync.WaitGroup
@@ -325,14 +385,21 @@ func RunJustScan() {
 		}(i, dev)
 	}
 	wg.Wait()
+	sessWG.Wait()
 
 	found := 0
 	for _, r := range results {
 		if r.err == nil && r.label != "" {
-			fmt.Printf("%s  %s\n", formatScanDevice(r.dev), r.label)
+			sess := findSessionForDevice(r.dev, r.label, sessions)
+			fmt.Println(formatScanLine(r.dev, r.label, sess))
 			found++
 		} else if r.err != nil && isSerialBusy(r.err) {
-			fmt.Fprintf(os.Stderr, "%s  (busy)\n", formatScanDevice(r.dev))
+			if sess := findSessionForDevice(r.dev, "", sessions); sess != nil {
+				fmt.Println(formatScanLine(r.dev, "", sess))
+				found++
+			} else {
+				fmt.Fprintf(os.Stderr, "%s  (busy)\n", formatScanDevice(r.dev))
+			}
 		}
 	}
 	if found == 0 {

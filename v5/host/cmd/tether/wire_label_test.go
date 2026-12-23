@@ -118,4 +118,22 @@ func TestFormatScanDevice(t *testing.T) {
 	if got, want := formatScanDevice(link), link+"  "+target; got != want {
 		t.Errorf("formatScanDevice(symlink) = %q, want %q", got, want)
 	}
+
+	lbl := "p=1,b=centipede,v=32z,mhz=250,id=z201,name=z201"
+	sessions := []SessionInfo{
+		{Tether: true, Port: 8080, PID: 4242, Wire: target, Label: lbl},
+	}
+	// Session opened via direct /dev/ttyACM0 must match candidate symlink /dev/serial/by-id/...
+	matched := findSessionForDevice(link, "", sessions)
+	if matched == nil || matched.Port != 8080 || matched.PID != 4242 {
+		t.Fatalf("findSessionForDevice(symlink) = %+v, want port=8080 pid=4242", matched)
+	}
+	wantLine := link + "  " + target + "  " + lbl + "  http://localhost:8080  pid=4242"
+	if got := formatScanLine(link, "", matched); got != wantLine {
+		t.Errorf("formatScanLine = %q, want %q", got, wantLine)
+	}
+	wantNoSess := link + "  " + target + "  " + lbl
+	if got := formatScanLine(link, lbl, nil); got != wantNoSess {
+		t.Errorf("formatScanLine(nil sess) = %q, want %q", got, wantNoSess)
+	}
 }

@@ -153,7 +153,10 @@ def scan_boards():
         parts = line.split()
         if len(parts) < 2:
             continue
-        dev, label_str = parts[0], parts[-1].strip()
+        dev = parts[0]
+        label_str = next((tok for tok in parts[1:] if tok.startswith("p=")), "")
+        if not label_str:
+            continue
         lbl = parse_label(label_str)
         kind = board_kind_from_label(lbl)
         boards.append({

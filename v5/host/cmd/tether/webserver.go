@@ -339,6 +339,57 @@ func ProbeSessions(host string, startPort, endPort int, timeout time.Duration) [
 	return lines
 }
 
+// ProbeSessionInfos queries /session.json across host:startPort..endPort in
+// parallel and returns the SessionInfo for every responding tether server.
+func ProbeSessionInfos(host string, startPort, endPort int, timeout time.Duration) []SessionInfo {
+	if startPort > endPort {
+		return nil
+	}
+	count := endPort - startPort + 1
+	results := make([]*SessionInfo, count)
+	client := &http.Client{
+		Timeout: timeout,
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < count; i++ {
+		port := startPort + i
+		wg.Add(1)
+		go func(idx, p int) {
+			defer wg.Done()
+			url := fmt.Sprintf("http://%s:%d/session.json", host, p)
+			resp, err := client.Get(url)
+			if err != nil {
+				return
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				return
+			}
+			body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
+			if err != nil {
+				return
+			}
+			var info SessionInfo
+			if json.Unmarshal(body, &info) != nil || !info.Tether {
+				return
+			}
+			if info.Port <= 0 {
+				info.Port = p
+			}
+			results[idx] = &info
+		}(i, port)
+	}
+	wg.Wait()
+
+	var infos []SessionInfo
+	for _, info := range results {
+		if info != nil {
+			infos = append(infos, *info)
+		}
+	}
+	return infos
+}
+
 func RunJustListSessions() {
 	lines := ProbeSessions("127.0.0.1", autoPortStart, autoPortEnd, 1500*time.Millisecond)
 	for _, line := range lines {
