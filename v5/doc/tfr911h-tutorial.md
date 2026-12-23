@@ -510,3 +510,16 @@ The RP2350B dedicates 256 KB of fast onboard SRAM (`ram[]`) to guest memory:
 - **Core 1 (strictly in SRAM, zero flash calls):** Runs the PIO-driven `hamster` bus loop, clocking `E`/`Q` and servicing every 6809E/6309E read/write cycle via fast `$FFxx` I/O dispatch tables (`IOReaders[]` / `IOWriters[]`).
 - **Core 0 (cooperative coroutines in Flash):** Handles USB COBS framing, VFS/disk RPCs, `TetherDrum` swaps, keyboard injection, RTC, Becker/FujiNet UART, and audio interrupts.
 - All `$FFxx` port assignments across every engine are defined centrally in `firmware/engines/ports.tsv` and documented in **`io-map.md`** (included in every release). Every launch verifies its installed I/O map against the generated port table before releasing `RESET#`.
+
+### 6. Bus Cycle Tracing Modes (`trace`)
+`tether` and the v5 firmware share a unified `trace` vocabulary for selecting which 6809E/6309E bus cycles are streamed over USB to `tether` (for `http://localhost:8080/` display mirroring, `/ram` inspection, or instruction tracing):
+
+| Tcl / CLI `trace` | Value | C++ / Go Enum | What Gets Streamed over USB |
+|---|---|---|---|
+| `none` | `0` | `TRACE_NONE` | Nothing (zero bus-cycle USB traffic) |
+| `mirror` | `1` | `TRACE_MIRROR_SCREEN` | Video/GIME/MMU/SAM/palette registers + active framebuffer writes only |
+| `write` / `writes` | `2` | `TRACE_WRITES` | Every CPU write cycle (default for TFR/911H BASIC / CoCo video sessions) |
+| `all` | `3` | `TRACE_READS_WRITES` | Reads and writes (may omit known idle cycles from `LIC`/`FIC` or opcode heuristics) |
+| `allplus` *(future)* | `4` | `TRACE_READS_WRITES_IDLES` | Reads, writes, **and** every idle cycle — for exact cycle-by-cycle timing of machine-code routines |
+
+On TFR/911H, because Core 1 drives the 6309E/6809E directly (and already knows every write cycle without needing `HALT#` backpressure on an external motherboard), video-enabled `.pak`s stream **`writes`** by default while `on9-turbolab.pak` captures full read/write/FIC instruction traces. You can pass `-trace=<mode>` or `trace=<mode>` (or `set Config(trace) <mode>` in Tcl) when sharing `.pak` scripts across TFR/911H and Centipede 32z.

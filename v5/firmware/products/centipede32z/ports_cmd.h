@@ -37,10 +37,20 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_bool("fuzix",        g_config.fuzix);
   sync_bool("ram_64k",      g_config.ram_64k);
   sync_bool("rom_disk11",   g_config.rom_disk11);
-  sync_bool("floppy_fd",    g_config.floppy_fd);
-  sync_bool("floppy_pc",    g_config.floppy_pc);
-  sync_bool("trace_writes",    g_config.trace_writes);
-  sync_bool("trace_reads",     g_config.trace_reads);
+  sync_bool("floppy_fd",       g_config.floppy_fd);
+  sync_bool("floppy_pc",       g_config.floppy_pc);
+  if (const char* v = Tcl_GetVar2(interp, (char*)"Config", (char*)"trace", TCL_GLOBAL_ONLY)) {
+    TraceMode tm = TRACE_NONE;
+    if (ParseTraceMode(v, &tm)) g_config.trace = tm;
+  } else {
+    const char* tw = Tcl_GetVar2(interp, (char*)"Config", (char*)"trace_writes", TCL_GLOBAL_ONLY);
+    const char* tr = Tcl_GetVar2(interp, (char*)"Config", (char*)"trace_reads", TCL_GLOBAL_ONLY);
+    if (tr || tw) {
+      if (tr && atoi(tr) != 0)      g_config.trace = TRACE_READS_WRITES;
+      else if (tw && atoi(tw) != 0) g_config.trace = TRACE_WRITES;
+      else                          g_config.trace = TRACE_NONE;
+    }
+  }
   sync_bool("centiscope_halt", g_config.centiscope_halt);
   if (const char* v = Tcl_GetVar2(interp, (char*)"Config", (char*)"cold_boot", TCL_GLOBAL_ONLY)) {
     int cb = atoi(v);

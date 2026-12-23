@@ -223,11 +223,19 @@ int menu_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
         val = Tcl_GetVar2(interp, (char*)arr, (char*)"floppy_pc", 0);
         if (val && atoi(val) != 0) g_config.floppy_pc = true;
 
-        val = Tcl_GetVar2(interp, (char*)arr, (char*)"trace_writes", 0);
-        if (val && atoi(val) != 0) g_config.trace_writes = true;
-        
-        val = Tcl_GetVar2(interp, (char*)arr, (char*)"trace_reads", 0);
-        if (val && atoi(val) != 0) g_config.trace_reads = true;
+        val = Tcl_GetVar2(interp, (char*)arr, (char*)"trace", 0);
+        TraceMode tm = TRACE_NONE;
+        if (val && ParseTraceMode(val, &tm)) {
+            g_config.trace = tm;
+        } else {
+            const char* tw = Tcl_GetVar2(interp, (char*)arr, (char*)"trace_writes", 0);
+            const char* tr = Tcl_GetVar2(interp, (char*)arr, (char*)"trace_reads", 0);
+            if (tr && atoi(tr) != 0) {
+                g_config.trace = TRACE_READS_WRITES;
+            } else if (tw && atoi(tw) != 0) {
+                g_config.trace = TRACE_WRITES;
+            }
+        }
 
         val = Tcl_GetVar2(interp, (char*)arr, (char*)"become_coco3", 0);
         if (val && atoi(val) != 0) g_config.become_coco3 = true;
@@ -310,8 +318,9 @@ int menu_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
         Tcl_SetVar2(interp, (char*)arr, (char*)"rom_disk11", (char*)(g_config.rom_disk11 ? "1" : "0"), 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"floppy_fd", (char*)(g_config.floppy_fd ? "1" : "0"), 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"floppy_pc", (char*)(g_config.floppy_pc ? "1" : "0"), 0);
-        Tcl_SetVar2(interp, (char*)arr, (char*)"trace_writes", (char*)(g_config.trace_writes ? "1" : "0"), 0);
-        Tcl_SetVar2(interp, (char*)arr, (char*)"trace_reads", (char*)(g_config.trace_reads ? "1" : "0"), 0);
+        Tcl_SetVar2(interp, (char*)arr, (char*)"trace", (char*)TraceModeName(g_config.trace), 0);
+        Tcl_SetVar2(interp, (char*)arr, (char*)"trace_writes", (char*)(g_config.trace >= TRACE_WRITES ? "1" : "0"), 0);
+        Tcl_SetVar2(interp, (char*)arr, (char*)"trace_reads", (char*)(g_config.trace >= TRACE_READS_WRITES ? "1" : "0"), 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"become_coco3", (char*)(g_config.become_coco3 ? "1" : "0"), 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"fuzix", (char*)(g_config.fuzix ? "1" : "0"), 0);
         Tcl_SetVar2(interp, (char*)arr, (char*)"preload_decb", (char*)g_config.preload_decb, 0);

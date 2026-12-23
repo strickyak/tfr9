@@ -1206,6 +1206,7 @@ struct PakDriveOverrides {
   char vhd1[128];
   char sdc_root[128];
   int8_t cold_boot;  // -1 = unset, 0 = warm, 1 = cold on launch, 2 = cold on launch + every RESET#
+  int8_t trace_mode; // -1 = unset, 0..4 = TraceMode
 };
 static PakDriveOverrides g_pak_drive_overrides = {};
 
@@ -1223,6 +1224,14 @@ static inline bool capture_pak_drive_override(const char* arg) {
   if (!eq || eq == arg || eq[1] == '\0') return false;
   size_t klen = (size_t)(eq - arg);
   const char* val = eq + 1;
+  if (klen == 5 && !strncmp(arg, "trace", 5)) {
+    TraceMode tm = TRACE_NONE;
+    if (ParseTraceMode(val, &tm)) {
+      g_pak_drive_overrides.trace_mode = (int8_t)tm;
+      return true;
+    }
+    return false;
+  }
   char* dst = nullptr;
   size_t cap = 0;
   if ((klen == 6 && !strncmp(arg, "drive0", 6)) || (klen == 2 && !strncmp(arg, "d0", 2))) {
@@ -1271,6 +1280,13 @@ static inline void apply_pak_drive_overrides(Tcl_Interp* interp) {
       Tcl_SetVar2(interp, (char*)"Config", (char*)"cold_boot", cb_buf, TCL_GLOBAL_ONLY);
     }
   }
+  if (g_pak_drive_overrides.trace_mode >= 0) {
+    g_config.trace = (TraceMode)g_pak_drive_overrides.trace_mode;
+    if (interp) {
+      Tcl_SetVar2(interp, (char*)"Config", (char*)"trace",
+                  (char*)TraceModeName(g_config.trace), TCL_GLOBAL_ONLY);
+    }
+  }
 }
 
 using DetectedHostFn = const char* (*)();
@@ -1308,8 +1324,17 @@ int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]
 
   memset(&g_pak_drive_overrides, 0, sizeof(g_pak_drive_overrides));
   g_pak_drive_overrides.cold_boot = -1;
+  g_pak_drive_overrides.trace_mode = -1;
   std::vector<char*> filtered_argv;
   for (int i = 2; i < argc; i++) {
+    if (strcmp(argv[i], "trace") == 0 && i + 1 < argc) {
+      TraceMode tm = TRACE_NONE;
+      if (ParseTraceMode(argv[i + 1], &tm)) {
+        g_pak_drive_overrides.trace_mode = (int8_t)tm;
+        i++;
+        continue;
+      }
+    }
     if (!capture_pak_drive_override(argv[i])) {
       filtered_argv.push_back(argv[i]);
     }

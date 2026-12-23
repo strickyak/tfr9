@@ -61,6 +61,7 @@ var JUST_PING = flag.Int("just-ping", -1, "Just mode: connect, send a PicoRPC pi
 var JUST_RESTART = flag.Uint("just-restart", 0, "Just mode: connect and restart the Pico firmware with this boot_mode")
 var BOOTMODE = flag.Uint("bootmode", 0, "Restart firmware in this mode and then run tether console as usual")
 var PAK = flag.String("pak", "", "Path to a .pak archive (or unpacked pak directory) to mount at /pak and boot")
+var TRACE = flag.String("trace", "", "Override bus cycle tracing mode for a .pak: none|mirror|write|writes|all|allplus (0..4)")
 var PASSIVE = flag.Bool("passive", false, "Set BOOT_REQ_FLAG_PASSIVE (skip active gspoon console on Centipede 32z; auto-enabled when 'coco3' is passed as a .pak arg)")
 var PAK_STATE_DIR = flag.String("pak-state", "", "Persistent directory for writable disk copies staged from immutable .pak files")
 var JUST_BOOT_PAK = flag.String("just-boot-pak", "", "Just mode: send boot-pak PicoRPC for this VFS pak path (with remaining args as argv) and exit")
@@ -568,6 +569,14 @@ func main() {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "tether: %v\n", err)
 			os.Exit(1)
+		}
+		if *TRACE != "" {
+			tm, err := ParseTraceMode(*TRACE)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "tether: %v\n", err)
+				os.Exit(1)
+			}
+			pakArgv = append(pakArgv, "trace="+tm.String())
 		}
 		ApplyPakManifestDefaults(pm.Manifest, explicitFlags)
 		hooks, err := pm.ParsePakHooks(pakArgv)
@@ -1585,14 +1594,23 @@ func SyncBoardLabelFromPico(ch chan []byte, timeout time.Duration) {
 	}
 }
 
+// passiveHostRam is true when the Pico is running a passive cartridge engine
+// (gerbil_io / gerbil_fdc on a real CoCo 3) whose guest DRAM lives on the CoCo
+// motherboard rather than in Pico ram[]. In that mode, tether receives video
+// updates via filtered FG2BG_WRITE cycles and must NOT overwrite the_ram from
+// Pico get-guest-ram / get-ram.
+var passiveHostRam atomic.Bool
+
 // refreshVideoStateFromPico queries get-video-state via PicoRPC and updates
 // SamBits + CoCo 3 GIME/MMU/Palette/PIA1 state in the_ram.
-func refreshVideoStateFromPico(ch chan []byte, verbose bool) bool {
+// Returns (ok, flags) where flags bit 0x20 = coco_running and bit 0x40 = passiveHostRam.
+func refreshVideoStateFromPico(ch chan []byte, verbose bool) (bool, byte) {
 	vsResp, vsErr := PicoRpcCall(ch, "get-video-state", nil, 1500*time.Millisecond)
 	if vsErr != nil || vsResp.Status != 0 || len(vsResp.Data) < 54 {
-		return false
+		return false, 0
 	}
 	flags := vsResp.Data[0]
+	passiveHostRam.Store((flags & 0x40) != 0)
 	p1b := vsResp.Data[1]
 	crb := vsResp.Data[2]
 	sam := uint(vsResp.Data[3]) | (uint(vsResp.Data[4]) << 8)
@@ -1633,7 +1651,7 @@ func refreshVideoStateFromPico(ch chan []byte, verbose bool) bool {
 			log.Printf("SyncInitialRamFromPico: video-state flags=$%02x SAM=$%04x P1B=$%02x", flags, sam, p1b)
 		}
 	}
-	return true
+	return true, flags
 }
 
 func SyncInitialRamFromPico(ch chan []byte) {
@@ -1649,7 +1667,28 @@ func SyncInitialRamFromPico(ch chan []byte) {
 
 	// Query live GIME/MMU/Palette/SAM/PIA1 state first so CoCo 3 MMU mappings and video registers
 	// are known even when tether attaches after CoCo 3 BASIC has already cold-booted.
-	refreshVideoStateFromPico(ch, true)
+	// When booting a .pak, wait briefly for Phase 2 (coco_running = flags & 0x20) so we read
+	// the launched engine's real flags (including passiveHostRam) rather than Phase 1 defaults.
+	ok, flags := refreshVideoStateFromPico(ch, activePak == nil)
+	if ok && (flags&0x20) == 0 && activePak != nil {
+		for i := 0; i < 20; i++ {
+			time.Sleep(150 * time.Millisecond)
+			ok, flags = refreshVideoStateFromPico(ch, false)
+			if !ok || (flags&0x20) != 0 {
+				break
+			}
+		}
+		if ok {
+			refreshVideoStateFromPico(ch, true)
+		}
+	}
+	if ok && (flags&0x20) == 0 {
+		return
+	}
+	if passiveHostRam.Load() {
+		log.Printf("SyncInitialRamFromPico: passive host RAM (real CoCo 3); using streamed video writes")
+		return
+	}
 
 	if c3, ok := the_ram.(*Coco3Ram); ok && (c3.gimeRomMode || *COCO3) && (*BOOTMODE&1024) == 0 && *LEVEL == 0 {
 		// Sync all resident CoCo 3 guest RAM blocks (128K / 256K / 512K / 2M; skips non-resident drum blocks
@@ -1680,6 +1719,7 @@ func SyncInitialRamFromPico(ch chan []byte) {
 
 func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, channelFromPico chan byte, person Personality) {
 	defer func() { Shutdown(recover()) }()
+	passiveHostRam.Store(false)
 	currentChannelToPico = channelToPico
 	defer func() { currentChannelToPico = nil }()
 

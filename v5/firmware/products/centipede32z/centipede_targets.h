@@ -213,14 +213,15 @@ static bool centipede_load_decb_flat(const char* path, uint16_t* out_exec, Coro*
   return got_exec || total_loaded > 0;
 }
 
-// Enable compressed write-cycle streaming for BASIC modes (so Tether's localhost:8080 screen
-// updates live through SAM/VDG and CoCo 3 GIME/MMU) unless Tcl `Config(trace_writes)` was explicitly set.
-static void enable_trace_writes_unless_overridden() {
-  const char* v = global_tcl_interp
-      ? Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)"trace_writes", TCL_GLOBAL_ONLY)
-      : nullptr;
-  if (!v) {
-    g_config.trace_writes = true;
+// Set a target's default bus-cycle TraceMode unless explicitly overridden in Tcl
+// via `Config(trace)` (or legacy `Config(trace_writes)` / `Config(trace_reads)`).
+static void set_default_trace_mode(TraceMode mode) {
+  auto tcl_has = [](const char* key) {
+    return global_tcl_interp &&
+           Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)key, TCL_GLOBAL_ONLY) != nullptr;
+  };
+  if (!tcl_has("trace") && !tcl_has("trace_writes") && !tcl_has("trace_reads")) {
+    g_config.trace = mode;
   }
 }
 
@@ -228,7 +229,9 @@ static void enable_trace_writes_unless_overridden() {
 static void setup_centipede_rsbasic_coco2() {
   is_an_os9 = false;
   keyboard_injector::coco3_mode = false;
-  enable_trace_writes_unless_overridden();
+  set_default_trace_mode(TRACE_WRITES);
+  g_coco3_init0 = 0x84u;
+  g_sam_bits = 0x0010u;
   IoReset();
   SamP1Bit = false;
   SamTyBit = false;
@@ -268,7 +271,7 @@ static void setup_centipede_rsbasic_coco2() {
 static void setup_centipede_rsbasic_coco3() {
   is_an_os9 = false;
   keyboard_injector::coco3_mode = true;
-  enable_trace_writes_unless_overridden();
+  set_default_trace_mode(TRACE_WRITES);
   IoReset();
   SamP1Bit = false;
   SamTyBit = false;
@@ -360,13 +363,9 @@ static void switch_to_fast_coco3_pio_if_passive() {
 static void setup_centipede_host_coco3_rsbasic() {
   is_an_os9 = false;
   keyboard_injector::coco3_mode = true;
-  // Default trace_writes=false on real CoCo 3 (unless explicitly set in Tcl Config(trace_writes))
-  // so BASIC POLCAT stack/$FF02 writes don't saturate fg2bg and HALT the CoCo 3 while typing.
-  if (!global_tcl_interp ||
-      Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)"trace_writes", TCL_GLOBAL_ONLY) == nullptr) {
-    g_config.trace_writes = false;
-  }
-  g_config.trace_reads = false;
+  // Default to TRACE_MIRROR_SCREEN on a real CoCo 3 (filtered video/GIME/MMU/SAM writes
+  // with zero HALT# overhead at 0.895 MHz & 1.79 MHz) unless overridden via `trace=...`.
+  set_default_trace_mode(TRACE_MIRROR_SCREEN);
   g_sam64k_ram_enabled = false;
   g_disk11_rom_enabled = g_config.rom_disk11;
   g_floppy_enabled = g_config.floppy_fd || g_config.floppy_pc ||
@@ -374,9 +373,25 @@ static void setup_centipede_host_coco3_rsbasic() {
                      g_config.sdc_root[0] != '\0';
   g_gime_rom_mode = false;
   g_deep_mmu_active = false;
+  g_deep_mmu_mask = 0x3Fu;
   SamP1Bit = false;
   SamTyBit = false;
-  g_coco3_init0 = 0x04u;
+  g_coco3_init0 = 0x84u;
+  g_gime_init0 = 0x84u;
+  g_gime_init1 = 0x00u;
+  g_gime_irqenr = 0x00u;
+  g_gime_firqenr = 0x00u;
+  g_pia1_ff22 = 0x00u;
+  g_pia1_crb = 0x00u;
+  g_sam_bits = 0x0010u;  // F1=1 -> $0400 default VDG text page
+  for (int i = 0; i < 16; i++) {
+    g_gime_regs[i] = 0;
+    g_gime_palette[i] = 0;
+  }
+  for (int s = 0; s < 8; s++) {
+    deep65280_mmu[0][s] = (byte)(0x38u + s);
+    deep65280_mmu[1][s] = (byte)(0x38u + s);
+  }
   g_fdc_fast_speed = false;
   g_detected_reset_pc = 0;
   g_fg2bg_push_fail = 0;
@@ -649,13 +664,11 @@ static void setup_centipede_centiscope() {
   memset(ram, 0, 65536);
 
   // Default to full read+write cycle tracing unless explicitly overridden in Tcl Config(...).
-  auto tcl_has = [](const char* key) {
-    return global_tcl_interp &&
-           Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)key, TCL_GLOBAL_ONLY) != nullptr;
-  };
-  if (!tcl_has("trace_writes"))    g_config.trace_writes = true;
-  if (!tcl_has("trace_reads"))     g_config.trace_reads = true;
-  if (!tcl_has("centiscope_halt")) g_config.centiscope_halt = true;
+  set_default_trace_mode(TRACE_READS_WRITES);
+  if (!global_tcl_interp ||
+      Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)"centiscope_halt", TCL_GLOBAL_ONLY) == nullptr) {
+    g_config.centiscope_halt = true;
+  }
 
   IoReset();
   IoFinish();
@@ -672,21 +685,33 @@ static void setup_centipede_centiscope() {
 static void setup_centipede_fdc() {
   is_an_os9 = false;
   keyboard_injector::coco3_mode = false;
-  // Default trace_writes=false so the CoCo 3 never HALTs on write-trace FIFO pressure
-  // (pass `trace` to coco3-fdc.pak or set Config(trace_writes)=1 to stream 0.895 MHz writes).
-  if (!global_tcl_interp ||
-      Tcl_GetVar2(global_tcl_interp, (char*)"Config", (char*)"trace_writes", TCL_GLOBAL_ONLY) == nullptr) {
-    g_config.trace_writes = false;
-  }
-  g_config.trace_reads = false;
+  // Default TRACE_NONE so minimal FDC never HALTs on FIFO pressure
+  // (pass `trace=mirror`, `trace=writes`, or `trace` to enable streaming).
+  set_default_trace_mode(TRACE_NONE);
   g_sam64k_ram_enabled = false;
   g_disk11_rom_enabled = true;
   g_floppy_enabled = true;
   g_gime_rom_mode = false;
   g_deep_mmu_active = false;
+  g_deep_mmu_mask = 0x3Fu;
   SamP1Bit = false;
   SamTyBit = false;
-  g_coco3_init0 = 0x04u;
+  g_coco3_init0 = 0x84u;
+  g_gime_init0 = 0x84u;
+  g_gime_init1 = 0x00u;
+  g_gime_irqenr = 0x00u;
+  g_gime_firqenr = 0x00u;
+  g_pia1_ff22 = 0x00u;
+  g_pia1_crb = 0x00u;
+  g_sam_bits = 0x0010u;  // F1=1 -> $0400 default VDG text page
+  for (int i = 0; i < 16; i++) {
+    g_gime_regs[i] = 0;
+    g_gime_palette[i] = 0;
+  }
+  for (int s = 0; s < 8; s++) {
+    deep65280_mmu[0][s] = (byte)(0x38u + s);
+    deep65280_mmu[1][s] = (byte)(0x38u + s);
+  }
   g_fdc_fast_speed = false;
   g_detected_reset_pc = 0;
   g_fg2bg_push_fail = 0;

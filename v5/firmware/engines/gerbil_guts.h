@@ -142,6 +142,73 @@ FORCE_INLINE void IN_RAM GerbilPushWrite(uint abus, byte dbus) {
   GerbilPushChore(((uint)FG2BG_WRITE << 24) | (abus << 8) | dbus);
 }
 
+FORCE_INLINE void IN_RAM ShadowGimeWrite(uint abus, byte dbus) {
+  if (abus < 0xFFA0u) {
+    uint r = abus - 0xFF90u;
+    if (r == 0u) {
+      g_gime_init0 = dbus;
+      g_coco3_init0 = dbus;
+    } else if (r == 1u) {
+      g_gime_init1 = dbus;
+    } else if (r == 2u) {
+      g_gime_irqenr = dbus;
+    } else if (r == 3u) {
+      g_gime_firqenr = dbus;
+    } else {
+      g_gime_regs[r] = dbus;
+    }
+  } else if (abus < 0xFFB0u) {
+    uint idx = abus - 0xFFA0u;
+    deep65280_mmu[idx >> 3][idx & 7u] = dbus;
+  } else {
+    g_gime_palette[abus - 0xFFB0u] = (byte)(dbus & 0x3Fu);
+  }
+}
+
+// Filter CoCo 3 motherboard writes for lightweight web-display mirroring:
+// streams video/MMU/palette/SAM registers + writes inside the active video
+// buffer, while dropping ZP/stack ($0000..$03FF, $7Exx) and PIA0 ($FF02)
+// keyboard-scan spam so fg2bg never saturates or HALTs the CoCo 3.
+static bool __no_inline_not_in_flash_func(ShouldMirrorCoco3VideoWrite)(uint abus) {
+  if (abus >= 0xFF00u) {
+    if (abus >= 0xFF90u && abus <= 0xFFDFu) return true;
+    return (abus & 0xFFE2u) == 0xFF22u;  // $FF22/$FF23 (PIA1 VDG mode & CRB)
+  }
+  if (abus < 0x0400u || abus >= 0xFE00u) {
+    return false;
+  }
+  if ((g_coco3_init0 & 0x80u) != 0) {
+    // CoCo 2 compatible video mode (32x16 VDG text = 512B, PMODE 0..4 = up to 6KB).
+    uint32_t sam_fb = ((uint32_t)(g_sam_bits >> 3) & 0x7Fu) << 9;
+    uint32_t sam_len = ((g_pia1_ff22 & 0x80u) != 0) ? 0x1800u : 0x0200u;
+    if ((uint32_t)(abus - sam_fb) < sam_len) return true;
+    // Also mirror default Disk BASIC PMODE 0..4 pages ($0E00..$25FF) written before SCREEN 1.
+    if (abus >= 0x0E00u && abus < 0x2600u) return true;
+    // Also catch pre-switch clears to CoCo 3 BASIC's GIME text buffer ($6C000..$6DFFF,
+    // block $36, or active VOFF) before WIDTH 40/80 flips INIT0 bit 7 to 0.
+    uint slot = abus >> 13;
+    uint blk = (g_coco3_init0 & 0x40u)
+                   ? (uint)(deep65280_mmu[g_gime_init1 & 1u][slot] & 0x3Fu)
+                   : (0x38u + slot);
+    if (blk == 0x36u) return true;
+    if (g_gime_regs[13] != 0) {
+      uint32_t phys = (blk << 13) | (abus & 0x1FFFu);
+      uint32_t vbase = (((uint32_t)g_gime_regs[13] << 11) | ((uint32_t)g_gime_regs[14] << 3)) & 0x7FFFFu;
+      if ((uint32_t)(phys - vbase) < 0x2000u) return true;
+    }
+    return false;
+  }
+  // CoCo 3 GIME native mode (WIDTH 40/80 text = up to 8KB; HSCREEN 1..4 = up to 48KB).
+  uint slot = abus >> 13;
+  uint blk = (g_coco3_init0 & 0x40u)
+                 ? (uint)(deep65280_mmu[g_gime_init1 & 1u][slot] & 0x3Fu)
+                 : (0x38u + slot);
+  uint32_t phys = (blk << 13) | (abus & 0x1FFFu);
+  uint32_t vbase = (((uint32_t)g_gime_regs[13] << 11) | ((uint32_t)g_gime_regs[14] << 3)) & 0x7FFFFu;
+  uint32_t vlen = ((g_gime_regs[8] & 0x80u) != 0) ? 0xC000u : 0x2000u;
+  return (uint32_t)(phys - vbase) < vlen;
+}
+
 FORCE_INLINE void IN_RAM ShadowSamAndPiaWrite(uint abus, byte dbus) {
   const bool shadow_low64k = !g_deep_mmu_active && !g_gime_rom_mode;
   if ((abus & 0xFFE3u) == 0xFF02u) {
@@ -447,7 +514,9 @@ void IN_RAM gerbil_io_foreground() {
   const bool fast_pio = g_fdc_fast_pio;
   const bool floppy_en = g_floppy_enabled;
   const bool disk_rom_en = g_disk11_rom_enabled;
-  const bool want_trace_writes = g_config.trace_writes;
+  const TraceMode trace_mode = g_config.trace;
+  const bool want_all_writes = (trace_mode >= TRACE_WRITES);
+  const bool want_mirror_screen = (trace_mode == TRACE_MIRROR_SCREEN);
   const uint8_t cold_boot_mode = g_config.cold_boot;
   bool fast_speed = false;
   bool saw_fffe = false;
@@ -550,7 +619,17 @@ void IN_RAM gerbil_io_foreground() {
 
       // Phase 3+4 slack (~310 ns even at 1.79 MHz with gerbil_fdc.pio):
       if (unlikely((signals & (1u << G_RESET)) == 0)) {
-        g_coco3_init0 = 0x04u;
+        g_coco3_init0 = 0x84u;
+        g_gime_init0 = 0x84u;
+        g_gime_init1 = 0x00u;
+        g_pia1_ff22 = 0x00u;
+        g_pia1_crb = 0x00u;
+        g_sam_bits = 0x0010u;  // F1=1 -> $0400 default VDG text page
+        for (int i = 4; i < 16; i++) g_gime_regs[i] = 0;
+        for (int s = 0; s < 8; s++) {
+          deep65280_mmu[0][s] = (byte)(0x38u + s);
+          deep65280_mmu[1][s] = (byte)(0x38u + s);
+        }
         SamTyBit = false;
         fast_speed = false;
         g_fdc_fast_speed = false;
@@ -586,7 +665,7 @@ void IN_RAM gerbil_io_foreground() {
 
       bool want_halt = GerbilEmuDskWantsHalt() ||
                        (unlikely(g_floppy_enabled) && FloppyImpl::WantsHalt());
-      if (!fast_speed && want_trace_writes) {
+      if (!fast_speed && want_all_writes) {
         uint sz = fg2bg.size();
         if (!fg_halt_for_flow_control) {
           if (sz >= GERBIL_HIGH_WATERMARK) fg_halt_for_flow_control = true;
@@ -616,8 +695,8 @@ void IN_RAM gerbil_io_foreground() {
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
       if (unlikely(abus >= 0xFF00u)) {
-        if (abus == 0xFF90u) {
-          g_coco3_init0 = dbus;
+        if (abus >= 0xFF90u && abus <= 0xFFBFu) {
+          ShadowGimeWrite(abus, dbus);
         } else if (abus == 0xFFDEu) {
           SamTyBit = false;
         } else if (abus == 0xFFDFu) {
@@ -637,14 +716,15 @@ void IN_RAM gerbil_io_foreground() {
           FloppyImpl::WriteScsFloppy(abus, dbus);
         } else if ((abus & 0xFFE3u) == 0xFF02u) {
           g_pia0_ff02 = dbus;
-        } else if (!fast_speed) {
+        } else if (abus < 0xFF90u || abus >= 0xFFC0u) {
           ShadowSamAndPiaWrite(abus, dbus);
         }
       } else if (!fast_speed) {
         ram[abus] = dbus;
       }
 
-      if (!fast_speed && want_trace_writes) {
+      if (unlikely(want_all_writes ? !fast_speed
+                                   : (want_mirror_screen && ShouldMirrorCoco3VideoWrite(abus)))) {
         if (unlikely(pending_write_chore != 0)) {
           GerbilPushChore(pending_write_chore);
         }
@@ -716,11 +796,14 @@ FORCE_INLINE void GerbilForegroundLoop() {
         GerbilPushChore(pending_write_chore);
         pending_write_chore = 0;
       }
-      if (unlikely(g_config.trace_reads)) {
+      if (unlikely(g_config.trace >= TRACE_READS_WRITES)) {
         GerbilPushRead(abus, dbus);
       }
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
+      const TraceMode tm = g_config.trace;
+      const bool emit_write = unlikely(tm >= TRACE_WRITES ||
+                                       (tm == TRACE_MIRROR_SCREEN && ShouldMirrorCoco3VideoWrite(abus)));
 #if USE_TETHER_DRUM
       if constexpr (Policy::kHasDrumMmu) {
         if (unlikely(g_drum_halt_pending)) {
@@ -729,7 +812,7 @@ FORCE_INLINE void GerbilForegroundLoop() {
           if (g_drum_bra_phase == 1) g_drum_bra_phase = 2;
           if (!g_drum_req_sent) {
             Policy::Write(signals, abus, dbus);
-            if (unlikely(g_config.trace_writes)) {
+            if (emit_write) {
               if (unlikely(pending_write_chore != 0)) {
                 GerbilPushChore(pending_write_chore);
               }
@@ -741,7 +824,7 @@ FORCE_INLINE void GerbilForegroundLoop() {
           }
         } else {
           Policy::Write(signals, abus, dbus);
-          if (unlikely(g_config.trace_writes)) {
+          if (emit_write) {
             if (unlikely(pending_write_chore != 0)) {
               GerbilPushChore(pending_write_chore);
             }
@@ -755,7 +838,7 @@ FORCE_INLINE void GerbilForegroundLoop() {
 #endif
       {
         Policy::Write(signals, abus, dbus);
-        if (unlikely(g_config.trace_writes)) {
+        if (emit_write) {
           if (unlikely(pending_write_chore != 0)) {
             GerbilPushChore(pending_write_chore);
           }
@@ -868,8 +951,10 @@ void IN_RAM gerbil_centiscope_foreground() {
   GerbilReleaseHalt();
 
   const bool allow_halt = g_config.centiscope_halt;
-  const bool trace_reads = g_config.trace_reads;
-  const bool trace_writes = g_config.trace_writes;
+  const TraceMode trace_mode = g_config.trace;
+  const bool trace_reads = (trace_mode >= TRACE_READS_WRITES);
+  const bool trace_writes = (trace_mode >= TRACE_WRITES);
+  const bool mirror_screen = (trace_mode == TRACE_MIRROR_SCREEN);
   uint32_t pending_write_chore = 0;
 
   while (true) {
@@ -914,9 +999,13 @@ void IN_RAM gerbil_centiscope_foreground() {
       dbus = (byte)gerbil_program_get_word(pio, sm);
       ram[abus] = dbus;
       if (unlikely(abus >= 0xFF00u)) {
-        ShadowSamAndPiaWrite(abus, dbus);
+        if (abus >= 0xFF90u && abus <= 0xFFBFu) {
+          ShadowGimeWrite(abus, dbus);
+        } else {
+          ShadowSamAndPiaWrite(abus, dbus);
+        }
       }
-      if (trace_writes) {
+      if (trace_writes || (mirror_screen && ShouldMirrorCoco3VideoWrite(abus))) {
         if (unlikely(pending_write_chore != 0)) {
           GerbilPushChore(pending_write_chore);
         }
@@ -949,7 +1038,9 @@ void IN_RAM gerbil_fdc_foreground() {
   GerbilReleaseHalt();
 
   const bool fast_pio = g_fdc_fast_pio;
-  const bool want_trace_writes = g_config.trace_writes;
+  const TraceMode trace_mode = g_config.trace;
+  const bool want_all_writes = (trace_mode >= TRACE_WRITES);
+  const bool want_mirror_screen = (trace_mode == TRACE_MIRROR_SCREEN);
   const uint8_t cold_boot_mode = g_config.cold_boot;
   bool fast_speed = false;
   bool saw_fffe = false;
@@ -1065,7 +1156,7 @@ void IN_RAM gerbil_fdc_foreground() {
 
       // Floppy HALT# wait-state (and optional FIFO flow control when write-tracing at 0.895 MHz).
       bool want_halt = FloppyImpl::WantsHalt();
-      if (!fast_speed && want_trace_writes) {
+      if (!fast_speed && want_all_writes) {
         uint sz = fg2bg.size();
         if (!fg_halt_for_flow_control) {
           if (sz >= GERBIL_HIGH_WATERMARK) fg_halt_for_flow_control = true;
@@ -1095,8 +1186,8 @@ void IN_RAM gerbil_fdc_foreground() {
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
       if (unlikely(abus >= 0xFF00u)) {
-        if (abus == 0xFF90u) {
-          g_coco3_init0 = dbus;
+        if (abus >= 0xFF90u && abus <= 0xFFBFu) {
+          ShadowGimeWrite(abus, dbus);
         } else if (abus == 0xFFDEu) {
           SamTyBit = false;
         } else if (abus == 0xFFDFu) {
@@ -1109,12 +1200,15 @@ void IN_RAM gerbil_fdc_foreground() {
           g_fdc_fast_speed = false;
         } else if (abus >= 0xFF40u && abus < 0xFF60u && (g_coco3_init0 & 0x04u) != 0) {
           FloppyImpl::WriteScsFloppy(abus, dbus);
+        } else if (abus < 0xFF90u || abus >= 0xFFC0u) {
+          ShadowSamAndPiaWrite(abus, dbus);
         }
       } else if (!fast_speed) {
         ram[abus] = dbus;
       }
 
-      if (!fast_speed && want_trace_writes) {
+      if (unlikely(want_all_writes ? !fast_speed
+                                   : (want_mirror_screen && ShouldMirrorCoco3VideoWrite(abus)))) {
         if (unlikely(pending_write_chore != 0)) {
           GerbilPushChore(pending_write_chore);
         }

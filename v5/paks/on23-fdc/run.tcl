@@ -4,13 +4,13 @@ if {[string compare $board tfr911h] == 0} {
 if {[info exists default_host]} { set host $default_host } else { set host coco3 }
 set Config(floppy_pc) 1
 set Config(floppy_fd) 0
-set Config(trace_writes) 0
+set Config(trace) none
 set Config(drive0) [which-file /pak/rw/coco3_basic.dsk "$pak_dir/coco3_basic.dsk"]
 foreach arg $argv {
   if {[string compare $arg coco2] == 0 || [string compare $arg coco1] == 0} { set host coco2 }
   if {[string compare $arg coco3] == 0} { set host coco3 }
-  if {[string compare $arg trace] == 0} { set Config(trace_writes) 1 }
-  if {[string compare $arg notrace] == 0} { set Config(trace_writes) 0 }
+  if {[string compare $arg trace] == 0} { set Config(trace) writes }
+  if {[string compare $arg notrace] == 0} { set Config(trace) none }
 }
 on $host run fdc for passive
 bye

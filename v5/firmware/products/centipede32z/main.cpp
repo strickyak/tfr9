@@ -349,9 +349,10 @@ static bool centipede_rpc_hook(const pcb::RpcRequest& req, pcb::RpcResponse& res
     if (g_gime_rom_mode) flags |= 0x01u;
     if (SamTyBit) flags |= 0x02u;
     if (SamP1Bit) flags |= 0x04u;
-    if (g_gerbil_loop_fn == gerbil_gime_foreground) flags |= 0x08u;
+    if (g_gerbil_loop_fn == gerbil_gime_foreground || g_launch_mode == LAUNCH_HOST_COCO3) flags |= 0x08u;
     if (g_deep_mmu_mask >= 0x1Fu) flags |= 0x10u;
     if (coco_running) flags |= 0x20u;
+    if (g_gerbil_loop_fn == gerbil_io_foreground || g_gerbil_loop_fn == gerbil_fdc_foreground) flags |= 0x40u;
     uint16_t sam = g_sam_bits;
     resp.data[0] = (char)flags;
     resp.data[1] = (char)g_pia1_ff22;
@@ -1049,7 +1050,7 @@ int main() {
       (boot_mode == 3 || boot_mode == 89 || boot_mode == 90)) {
     g_config.become_coco3 = true;
   }
-  g_config.trace_reads = false;
+  g_config.trace = TRACE_NONE;
   g_config.floppy_pc = false;
   set_floppy_names();
 

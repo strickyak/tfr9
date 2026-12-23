@@ -571,7 +571,7 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
   } else {
     if (boot_mode == 70 || boot_mode == 1170) {
       g_config.fuzix = true;
-      g_config.trace_writes = (boot_mode == 1170);
+      g_config.trace = (boot_mode == 1170) ? TRACE_WRITES : TRACE_NONE;
       goto BYE;
     }
 

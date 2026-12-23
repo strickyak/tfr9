@@ -138,7 +138,7 @@ Filename prefixes tell you what each `.pak` targets:
 - **Command:** `./tether.sh coco3-basic.pak` (or `./tether.sh coco3-basic.pak cold` on a CoCo 3)
 - **Pak options:** `coco2` | `coco3`, `cold` | `warm`, `128k` | `256k` | `512k` | `2m` (on CoCo 2), `drive0=`..`drive3=`.
 - **Known bugs:**
-  - **Real CoCo 3 web display:** `http://localhost:8080/` currently displays all `@@@@@@...` on a physical CoCo 3 (write-cycle streaming is off by default so BASIC keyboard polling does not HALT the 6809E). Your CoCo 3's own monitor/TV works normally, and typing on the web page still injects keys into the CoCo 3!
+  - **Real CoCo 3 warm attach:** Live mirroring on `http://localhost:8080/` works for 32×16 text, PMODE 0–4, `WIDTH 40`/`80`, and `HSCREEN 1–4` (at both 0.895 MHz and 1.79 MHz) via filtered video-write streaming. Because guest DRAM lives on the CoCo 3 motherboard, a warm start without `cold` only shows newly updated screen lines until you run `CLS` (pass `cold` for a full screen from boot).
   - **CoCo 2 "Become CoCo 3":** CoCo 3 `WIDTH 40`/`80` and `HSCREEN` modes appear on `http://localhost:8080/` (a physical CoCo 2 has no GIME chip for its own TV output).
 
 #### 3. `coco2-hdbdos-becker.pak` and `coco3-hdbdos-becker.pak`
@@ -163,7 +163,6 @@ Filename prefixes tell you what each `.pak` targets:
 - **Known bugs/limitations:**
   - Long-filename synthetic 8.3 conversion is not yet implemented; standard 8.3 CoCoSDC archives work cleanly.
   - **1983 OS-9 Level 1 v1.00 (`OS9L1V1M.DSK`)** cannot boot on a real **CoCo 3** (its Track 34 boot loader overwrites CoCo 3's `$FEFD` NMI vector with `$E5`). Boot OS-9 Level 1 on a CoCo 2 (`coco2-hdbdos-sdc.pak`), and boot **OS-9 Level 2** (e.g. `OS9MV80A.DSK` Multi-Vue — works at 1.79 MHz!) on a CoCo 3.
-  - Same real-CoCo 3 `localhost:8080` `@@@@@@...` mirroring limitation as `coco3-basic.pak`.
 
 ---
 
@@ -317,7 +316,7 @@ Whenever `tether` runs, it serves a local browser console on **`http://localhost
 
 ### What Works Where (CoCo 2 vs. Real CoCo 3)
 - **On a CoCo 2 (`coco2-basic.pak`, `coco3-basic.pak`, `coco3-nitros9-l2.pak`, etc.):** Both **live screen mirroring** (CoCo 2 VDG 32×16 & PMODE 1–4, plus emulated CoCo 3 `WIDTH 40`/`80` & `HSCREEN` 1–4!) and **browser keyboard injection** work seamlessly.
-- **On a real CoCo 3 (`coco3-basic.pak`, `coco3-hdbdos-sdc.pak`, etc.):** **Browser keyboard injection works** (typing in the web page types on your CoCo 3!), **but the browser canvas currently shows all `@@@@@@...`** (known bug: write-cycle streaming is off by default on real CoCo 3 to avoid HALTing during BASIC `POLCAT` loops). Use your CoCo 3's own monitor/TV for video.
+- **On a real CoCo 3 (`coco3-basic.pak`, `coco3-hdbdos-sdc.pak`, `coco3-hdbdos-becker.pak`):** Both **live screen mirroring** (32×16 VDG text, PMODE 0–4, `WIDTH 40`/`80`, and `HSCREEN 1–4`, at 0.895 MHz and 1.79 MHz!) and **browser keyboard injection** work seamlessly via filtered video-write streaming. *(Pass `cold` or run `CLS` if you attached mid-session so the whole screen redraws.)*
 
 ### Browser Keyboard Mapping & Mouse Joystick
 | Browser Key | CoCo 2 Action | CoCo 3 Action |
@@ -342,7 +341,7 @@ Whenever `tether` runs, it serves a local browser console on **`http://localhost
 | Symptom | Fix |
 |---|---|
 | CoCo 3 boots straight to `OK` instead of cold banner / `startup.cfg` | Pass `cold` after the `.pak` name (e.g., `./tether.sh coco3-hdbdos-sdc.pak cold`). |
-| `http://localhost:8080/` shows all `@@@@@@...` on a real CoCo 3 | Known limitation (see Chapter 3 & Chapter 6) — use your CoCo 3's monitor for video; web-page typing still works! |
+| `http://localhost:8080/` shows `@` on untouched lines after warm-starting a real CoCo 3 | Pass `cold` after the `.pak` name (or run `CLS` in BASIC) so the CoCo 3 redraws the screen into the mirrored buffer. |
 | `./tether.sh --just-scan` shows nothing | Check USB-C data cable, Linux `dialout` group, and [centipede32z-genesis.md](centipede32z-genesis.md). |
 | OS-9 Level 1 v1.00 (`OS9L1V1M.DSK`) fails on CoCo 3 | 1983 OS-9 L1 v1.00 overwrites CoCo 3's `$FEFD` NMI vector — run it on a CoCo 2, or boot OS-9 Level 2 (`OS9MV80A.DSK`) on CoCo 3. |
 | Pressing the CoCo's physical RESET button restarts Centipede 32z | Expected on CoCo 2 active modes; `tether` notices the USB disconnect or restart cleanly. |
@@ -383,3 +382,28 @@ A `.pak` is an uncompressed ZIP (`zip -0`) containing `manifest.txt`, `run.tcl`,
 
 ### 5. `TetherDrum` Expanded RAM
 On CoCo 2 "Become CoCo 3" and NitrOS-9 L2 modes, `128k` and `256k` live 100% in RP2350B SRAM, while `512k` and `2m` transparently page 8 KB MMU frames over USB with `tether`.
+
+### 6. Bus Cycle Tracing Modes (`trace`)
+Core 1 can stream compressed 6809E bus cycles over USB to `tether` for browser screen mirroring (`http://localhost:8080/`), live `/ram` inspection, or full bus-level tracing (`on23-centiscope.pak`). There are four active tracing levels (plus one planned timing mode):
+
+| Tcl / CLI `trace` | Value | C++ / Go Enum | What Gets Streamed over USB |
+|---|---|---|---|
+| `none` | `0` | `TRACE_NONE` | Nothing (zero USB bus traffic, zero `HALT#`) |
+| `mirror` | `1` | `TRACE_MIRROR_SCREEN` | Video/GIME/MMU/SAM/palette registers + active framebuffer writes only (zero `HALT#`; works at 0.895 MHz & 1.79 MHz) |
+| `write` / `writes` | `2` | `TRACE_WRITES` | Every CPU write cycle (full live `/ram` mirror in `tether`) |
+| `all` | `3` | `TRACE_READS_WRITES` | Reads and writes (may omit known idle cycles identified via LIC/FIC or opcode heuristics) |
+| `allplus` *(future)* | `4` | `TRACE_READS_WRITES_IDLES` | Reads, writes, **and** every idle cycle — for exact cycle-by-cycle timing of machine-code routines |
+
+**Sensible defaults (so ordinary users never have to think about tracing):**
+- **CoCo 2 & "Become CoCo 3" BASIC:** defaults to **`writes`** (`TRACE_WRITES`).
+- **Real CoCo 3 (`coco3-basic.pak`, `coco3-hdbdos-sdc.pak`, `coco3-hdbdos-becker.pak`):** defaults to **`mirror`** (`TRACE_MIRROR_SCREEN`), keeping `http://localhost:8080/` live even at 1.79 MHz (`POKE 65497,0`) without HALTing the 6809E.
+- **`on23-centiscope.pak`:** defaults to **`all`** (`TRACE_READS_WRITES`).
+- **`on23-fdc.pak` & serial-console OS `.pak`s (`jamesbrown`, `fuzix`, `hatvan`, etc.):** default to **`none`** (`TRACE_NONE`).
+
+**Overriding the tracing mode:**
+```sh
+./tether.sh -trace=none coco3-basic.pak cold        # disable USB screen mirroring
+./tether.sh coco3-basic.pak cold trace=writes       # stream all 0.895 MHz writes for /ram
+./tether.sh on23-fdc.pak trace=mirror cold          # add live web display to minimal FDC
+```
+In Tcl scripts (`run.tcl` or `TCL>`), set `set Config(trace) mirror` (or `none`, `writes`, `all`).
