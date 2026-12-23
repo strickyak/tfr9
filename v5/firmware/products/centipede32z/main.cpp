@@ -255,6 +255,7 @@ using FloppyImpl = DoFloppy<CentipedeFloppyTraits>;
 #include "deep65280.h"
 #include "gep9.h"
 static void ResetCycleStreamForNewSession();
+static std::atomic<bool> g_coco3_ready_for_standby{false};
 static void centipede_start_coco3_standby();
 static void centipede_stop_coco3_standby();
 
@@ -1076,6 +1077,7 @@ void IN_RAM centipede_core1_entry() {
 
   bool passive_wait = g_passive_boot;
   bool has_e_clock = detect_e_clock_sram();
+  bool hot_powered = false;
   if (!has_e_clock && !passive_wait) {
     // No CoCo E clock yet — start USB-only Tcl REPL on Core 0 and poll until CoCo powers on.
     spoon_has_work = true;
@@ -1083,6 +1085,10 @@ void IN_RAM centipede_core1_entry() {
       for (volatile uint i = 0; i < 2500000; i++) {}
     }
     has_e_clock = true;
+    hot_powered = true;
+    // CoCo was powered on while Centipede was already running on USB power:
+    // keep HALT#/RESET# low ~250 ms so the CoCo's 5V rail & RC reset circuit stabilize cleanly.
+    for (volatile uint i = 0; i < 10000000; i++) {}
   }
 
   // Passive Phase 1 host auto-detect from the CoCo's own hardware reset vector ($FFFE/$FFFF):
@@ -1090,7 +1096,11 @@ void IN_RAM centipede_core1_entry() {
   //   $A027 -> real CoCo 1/2
   //   $B3B4 -> Dragon 32/64
   if (has_e_clock) {
-    uint16_t rst_pc = probe_reset_vector_sram(250000u);
+    uint16_t rst_pc = probe_reset_vector_sram(hot_powered ? 500000u : 250000u);
+    if (rst_pc == 0 && hot_powered) {
+      for (volatile uint i = 0; i < 6000000; i++) {}
+      rst_pc = probe_reset_vector_sram(500000u);
+    }
     g_boot_detected_reset_pc = rst_pc;
     g_detected_reset_pc = rst_pc;
     if (rst_pc == 0x8C1Bu) {
@@ -1129,6 +1139,9 @@ void IN_RAM centipede_core1_entry() {
     // Passive boot (CoCo 3 auto-detected, centiscope/fdc pak, or gspoon fallback on CoCo 1):
     // never drive SLENB# or D0..D7. Keep CoCo in HALT+RESET while Core 0 runs USB TCL> / run.tcl,
     // then reset PIO SM 0 to PC=0 and release HALT# & RESET# right as the selected engine starts.
+    if (g_boot_detected_reset_pc == 0x8C1Bu) {
+      g_coco3_ready_for_standby.store(true, std::memory_order_release);
+    }
     spoon_has_work = true;
     while (true) {
       uint z = 0;

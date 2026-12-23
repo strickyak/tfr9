@@ -617,15 +617,21 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
   }
 
   {
-    if (::g_passive_boot && ::g_boot_detected_reset_pc == 0x8C1Bu) {
-      ::centipede_start_coco3_standby();
-    }
+    bool coco3_standby_started = false;
+    auto maybe_start_coco3_standby = [&]() {
+      if (!coco3_standby_started && ::g_coco3_ready_for_standby.load(std::memory_order_acquire)) {
+        coco3_standby_started = true;
+        ::centipede_start_coco3_standby();
+      }
+    };
+    maybe_start_coco3_standby();
     bool coco2_welcomed = false;
     static std::string history[20];
     static int history_count = 0;
 
     while (true) {
       while (tcl_io::active_io == 0) {
+        maybe_start_coco3_standby();
         SleepMillis(coro_self, 50);
       }
 
@@ -651,6 +657,7 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
       redraw_line();
 
       while (true) {
+        maybe_start_coco3_standby();
         if (!g_pending_injections.empty()) {
           pcb::RpcRequest req = g_pending_injections.front();
           g_pending_injections.erase(g_pending_injections.begin());
