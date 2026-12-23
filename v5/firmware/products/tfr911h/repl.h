@@ -159,9 +159,13 @@ static void tcl_repl_task(Coro& self) {
         resp.status = rc;
         const char* out = global_tcl_interp->result;
         if (out && out[0]) {
-          resp.message = out;
-          resp.data = out;
+          if (rc == TCL_OK || rc == TCL_BYE) {
+            resp.data = out;
+          } else {
+            resp.message = out;
+          }
         }
+        Tcl_ResetResult(global_tcl_interp);
         pico_rpc::send_response(resp);
         if (rc == TCL_BYE) goto BYE;
         cobs_printf("TCL> ");

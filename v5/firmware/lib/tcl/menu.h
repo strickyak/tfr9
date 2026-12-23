@@ -366,9 +366,13 @@ int menu_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]) 
                     resp.serial = req.serial;
                     resp.status = rc;
                     if (interp->result && interp->result[0]) {
-                        resp.message = interp->result;
-                        resp.data = interp->result;
+                        if (rc == TCL_OK || rc == TCL_BYE) {
+                            resp.data = interp->result;
+                        } else {
+                            resp.message = interp->result;
+                        }
                     }
+                    Tcl_ResetResult(interp);
                     pico_rpc::send_response(resp);
                     if (rc == TCL_BYE) {
                         g_menu.active = false;

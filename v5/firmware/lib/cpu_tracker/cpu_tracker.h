@@ -216,7 +216,7 @@ class CpuTracker {
 
   RegisterState regs_;
   TrackerStats stats_;
-  static inline OpcodeTable opcode_tables_{};
+  static inline constexpr OpcodeTable opcode_tables_{};
 
   // Internal cycle processing fields
   uint8_t reset_msb_ = 0;

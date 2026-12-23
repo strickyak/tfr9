@@ -28,8 +28,17 @@ namespace rp2350b_diag {
 constexpr uint kNumGpios = 48;
 constexpr uint kBurstSamples = 1024;
 
-static uint32_t s_burst_lo[kBurstSamples];
-static uint16_t s_burst_hi[kBurstSamples];
+// Reuse guest `ram[]` (256 KB, completely idle during Phase 1 TCL>) for the
+// 6 KB burst capture and FullReport struct instead of permanently consuming .bss.
+inline uintptr_t ScratchBase() {
+  return (reinterpret_cast<uintptr_t>(::ram) + 7u) & ~uintptr_t(7u);
+}
+inline uint32_t* BurstLoBuf() {
+  return reinterpret_cast<uint32_t*>(ScratchBase());
+}
+inline uint16_t* BurstHiBuf() {
+  return reinterpret_cast<uint16_t*>(ScratchBase() + kBurstSamples * sizeof(uint32_t));
+}
 
 enum PinClass : uint8_t {
   PC_HI_Z = 0,      // Floating high-Z: pulls move it AND pad capacitance holds both 0 and 1
@@ -328,26 +337,28 @@ inline void RunFullProbe(FullReport* rep, bool run_shorts = true, bool run_cpu_t
   busy_wait_us_32(30);
 
   // Pass 1: Simultaneous 48-pin high-speed burst capture (~30-40 MSa/s)
-  SampleBurst48Sram(s_burst_lo, s_burst_hi, kBurstSamples, &rep->burst_dt_us);
+  uint32_t* burst_lo = BurstLoBuf();
+  uint16_t* burst_hi = BurstHiBuf();
+  SampleBurst48Sram(burst_lo, burst_hi, kBurstSamples, &rep->burst_dt_us);
 
   for (uint p = 0; p < kNumGpios; p++) {
     uint16_t edges = 0;
     uint16_t ones = 0;
     if (p < 32) {
       uint32_t m = (1u << p);
-      uint32_t prev = s_burst_lo[0] & m;
+      uint32_t prev = burst_lo[0] & m;
       if (prev) ones++;
       for (uint i = 1; i < kBurstSamples; i++) {
-        uint32_t cur = s_burst_lo[i] & m;
+        uint32_t cur = burst_lo[i] & m;
         if (cur) ones++;
         if (cur != prev) { edges++; prev = cur; }
       }
     } else {
       uint16_t m = (uint16_t)(1u << (p - 32));
-      uint16_t prev = s_burst_hi[0] & m;
+      uint16_t prev = burst_hi[0] & m;
       if (prev) ones++;
       for (uint i = 1; i < kBurstSamples; i++) {
-        uint16_t cur = s_burst_hi[i] & m;
+        uint16_t cur = burst_hi[i] & m;
         if (cur) ones++;
         if (cur != prev) { edges++; prev = cur; }
       }
@@ -357,10 +368,10 @@ inline void RunFullProbe(FullReport* rep, bool run_shorts = true, bool run_cpu_t
   }
 
   // Quadrature state analysis on (GPIO 21, GPIO 22):
-  uint prev_eq = ((s_burst_lo[0] >> 21) & 1u) | (((s_burst_lo[0] >> 22) & 1u) << 1);
+  uint prev_eq = ((burst_lo[0] >> 21) & 1u) | (((burst_lo[0] >> 22) & 1u) << 1);
   rep->eq_state_counts[prev_eq]++;
   for (uint i = 1; i < kBurstSamples; i++) {
-    uint cur_eq = ((s_burst_lo[i] >> 21) & 1u) | (((s_burst_lo[i] >> 22) & 1u) << 1);
+    uint cur_eq = ((burst_lo[i] >> 21) & 1u) | (((burst_lo[i] >> 22) & 1u) << 1);
     rep->eq_state_counts[cur_eq]++;
     if (cur_eq != prev_eq) {
       // Gray-code forward: 0(00)->1(01)->3(11)->2(10)->0(00)
@@ -723,7 +734,9 @@ inline void AppendHumanReport(Tcl_Interp* interp, const FullReport& rep) {
 }  // namespace rp2350b_diag
 
 inline int rp2350b_cmd(ClientData, Tcl_Interp* interp, int argc, char* argv[]) {
-  static rp2350b_diag::FullReport s_rep;
+  auto& s_rep = *reinterpret_cast<rp2350b_diag::FullReport*>(
+      rp2350b_diag::ScratchBase() +
+      rp2350b_diag::kBurstSamples * (sizeof(uint32_t) + sizeof(uint16_t)) + 16u);
   if (argc > 1 && !strcmp(argv[1], "help")) {
     Tcl_AppendResult(interp,
         "rp2350b ?diag?       probe all 48 GPIOs, clocks, shorts & infer board/population\n"

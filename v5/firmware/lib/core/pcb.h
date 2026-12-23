@@ -64,6 +64,7 @@ struct RpcRequest {
 
   std::vector<uint8_t> encode() const {
     std::vector<uint8_t> buf;
+    buf.reserve(method.size() + path.size() + path2.size() + data.size() + 64);
     if (!method.empty()) put_str(buf, 1, method);
     if (serial != 0) put_int(buf, 2, serial);
     if (!path.empty()) put_str(buf, 3, path);
@@ -177,8 +178,10 @@ struct RpcResponse {
     return resp;
   }
 
-  std::vector<uint8_t> encode() const {
+  std::vector<uint8_t> encode_with_prefix(bool has_prefix, uint8_t prefix) const {
     std::vector<uint8_t> buf;
+    buf.reserve((has_prefix ? 1u : 0u) + message.size() + data.size() + 48u);
+    if (has_prefix) buf.push_back(prefix);
     if (status != 0) put_int(buf, 1, status);
     if (!message.empty()) put_str(buf, 1, message);
     if (serial != 0) put_int(buf, 2, serial);
@@ -188,6 +191,14 @@ struct RpcResponse {
     if (is_dir != 0) put_int(buf, 6, is_dir);
     buf.push_back(0);  // Terminator
     return buf;
+  }
+
+  std::vector<uint8_t> encode() const {
+    return encode_with_prefix(false, 0);
+  }
+
+  std::vector<uint8_t> encode_packet(uint8_t prefix) const {
+    return encode_with_prefix(true, prefix);
   }
 };
 

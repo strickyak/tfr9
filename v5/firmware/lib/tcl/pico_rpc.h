@@ -28,14 +28,8 @@ extern unsigned char ram[256 * 1024];
 namespace pico_rpc {
 
 inline void send_response(const pcb::RpcResponse& resp) {
-  std::vector<uint8_t> payload = resp.encode();
-  unsigned char* pkt = new unsigned char[payload.size() + 1];
-  pkt[0] = T_PICO_RPC;
-  for (size_t i = 0; i < payload.size(); i++) {
-    pkt[i + 1] = payload[i];
-  }
-  CobsEncodeAndTransmit(pkt, payload.size() + 1, putchar_raw);
-  delete[] pkt;
+  std::vector<uint8_t> pkt = resp.encode_packet(T_PICO_RPC);
+  CobsEncodeAndTransmit(pkt.data(), pkt.size(), putchar_raw);
 }
 
 }  // namespace pico_rpc

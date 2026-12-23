@@ -64,15 +64,11 @@ class OpcodeTable {
   OpcodeInfo page2[256];
   OpcodeInfo page3[256];
 
-  OpcodeTable() : page1{}, page2{}, page3{} {
+  constexpr OpcodeTable() : page1{}, page2{}, page3{} {
     Init();
   }
 
-  void Init() {
-    std::memset(page1, 0, sizeof(page1));
-    std::memset(page2, 0, sizeof(page2));
-    std::memset(page3, 0, sizeof(page3));
-
+  constexpr void Init() {
     // =========================================================================
     // Page 1: Motorola 6809 & Hitachi 6309 Page 1 Opcodes
     // =========================================================================

@@ -606,13 +606,13 @@ inline void BackgroundExtendedWriteCmd(Coro& self, byte cmd) {
         return;
       }
       // Write 630 * 256 = 161,280 zero bytes (in 4 KB chunks for fast USB throughput).
-      static byte zero_chunk[4096];
-      memset(zero_chunk, 0, sizeof(zero_chunk));
+      // Keep the zero buffer in Flash .rodata (Core 0 only) so it consumes 0 bytes of SRAM.
+      static const byte kZeroChunk[4096] = {};
       size_t rem = 630u * 256u;
       bool ok = true;
       while (rem > 0) {
-        size_t chunk = rem < sizeof(zero_chunk) ? rem : sizeof(zero_chunk);
-        if (vfs_file_write(&nf, zero_chunk, chunk) != (lfs_ssize_t)chunk) {
+        size_t chunk = rem < sizeof(kZeroChunk) ? rem : sizeof(kZeroChunk);
+        if (vfs_file_write(&nf, kZeroChunk, chunk) != (lfs_ssize_t)chunk) {
           ok = false;
           break;
         }

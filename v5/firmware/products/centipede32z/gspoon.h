@@ -665,9 +665,14 @@ void BackgroundSpoonFeeder(Coro* coro_self) {
           resp.serial = req.serial;
           resp.status = rc;
           if (global_tcl_interp->result && global_tcl_interp->result[0]) {
-            resp.message = global_tcl_interp->result;
-            resp.data = global_tcl_interp->result;
+            if (rc == TCL_OK || rc == TCL_BYE) {
+              resp.data = global_tcl_interp->result;
+            } else {
+              resp.message = global_tcl_interp->result;
+            }
           }
+          // Free Tcl's dynamic result buffer BEFORE encoding the RPC packet.
+          Tcl_ResetResult(global_tcl_interp);
           pico_rpc::send_response(resp);
 
           if (rc == TCL_BYE) goto BYE;
