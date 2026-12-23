@@ -1,6 +1,6 @@
 # TFR/911H Genesis — Assembly Bring-Up, Initialization & Test Guide
 
-*(Looking for the Centipede 32z CoCo cartridge? See [centipede32z-genesis.md](centipede32z-genesis.md).)*
+*(Looking for the other boards? See [centipede32z-genesis.md](centipede32z-genesis.md) and [fujinet-hat-genesis.md](fujinet-hat-genesis.md).)*
 
 This document is for the person who **assembles, initializes, tests, and ships** a new **TFR/911H** board. It walks through bringing a freshly soldered RP2350B board (with or without a 63C09E/6809E CPU in its 40-pin socket) from blank flash to flashed, uniquely labeled, LittleFS-formatted, electrically diagnosed, and verified with a live `.pak` boot.
 

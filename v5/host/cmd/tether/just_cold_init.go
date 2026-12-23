@@ -345,10 +345,40 @@ func tclEscapeArg(s string) string {
 	return b.String()
 }
 
+// wipeFujinetWifi erases the ESP32 NVS partition (0x9000, 28 KB) and re-flashes
+// the factory-clean littlefs.bin (0x570000) so bench WiFi credentials are not
+// left on a hat being prepared for shipment.
+func wipeFujinetWifi(esptoolPath, esp32Wire, binDir string) error {
+	eraseCmd := exec.Command(esptoolPath,
+		"--port", esp32Wire,
+		"--baud", "460800",
+		"erase-region",
+		"0x9000", "0x7000",
+	)
+	eraseCmd.Stdout = os.Stdout
+	eraseCmd.Stderr = os.Stderr
+	if err := eraseCmd.Run(); err != nil {
+		return fmt.Errorf("esptool erase-region NVS failed: %w", err)
+	}
+	fsCmd := exec.Command(esptoolPath,
+		"--port", esp32Wire,
+		"--baud", "460800",
+		"write-flash",
+		"0x570000", filepath.Join(binDir, "littlefs.bin"),
+	)
+	fsCmd.Stdout = os.Stdout
+	fsCmd.Stderr = os.Stderr
+	if err := fsCmd.Run(); err != nil {
+		return fmt.Errorf("esptool write-flash clean littlefs.bin failed: %w", err)
+	}
+	return nil
+}
+
 // RunJustColdInitFujinetEsp32Devkitc flashes a brand-new ESP32-DevKitC FujiNet hat
-// from contrib/fujinet/, verifies the 921600-baud link via -wire, configures WiFi,
-// and runs `fujinet ping80 google.com`.
-func RunJustColdInitFujinetEsp32Devkitc(ssidPass string, explicitWire bool, esp32Wire string) {
+// from contrib/fujinet/, verifies the 921600-baud link via -wire, optionally
+// configures WiFi + runs `fujinet ping80 google.com` (unless skipWifi), and
+// optionally wipes WiFi credentials afterward (if wipeWifi).
+func RunJustColdInitFujinetEsp32Devkitc(ssidPass string, explicitWire bool, esp32Wire string, skipWifi, wipeWifi bool) {
 	const tag = "just-cold-init-fujinet-esp32-devkitc"
 
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
@@ -369,15 +399,17 @@ func RunJustColdInitFujinetEsp32Devkitc(ssidPass string, explicitWire bool, esp3
 	}
 
 	var ssid, pass string
-	if idx := strings.IndexByte(ssidPass, ':'); idx >= 0 {
-		ssid = ssidPass[:idx]
-		pass = ssidPass[idx+1:]
-	} else {
-		ssid = ssidPass
-	}
-	if ssid == "" {
-		fmt.Fprintf(os.Stderr, "%s: SSID cannot be empty (expected 'ssid:password')\n", tag)
-		os.Exit(1)
+	if !skipWifi {
+		if idx := strings.IndexByte(ssidPass, ':'); idx >= 0 {
+			ssid = ssidPass[:idx]
+			pass = ssidPass[idx+1:]
+		} else {
+			ssid = ssidPass
+		}
+		if ssid == "" {
+			fmt.Fprintf(os.Stderr, "%s: SSID cannot be empty (expected 'ssid:password', or pass --skip-wifi)\n", tag)
+			os.Exit(1)
+		}
 	}
 
 	esptoolPath, binDir, err := findFujinetContribAssets()
@@ -386,8 +418,19 @@ func RunJustColdInitFujinetEsp32Devkitc(ssidPass string, explicitWire bool, esp3
 		os.Exit(1)
 	}
 
+	totalSteps := 5
+	if skipWifi {
+		if wipeWifi {
+			totalSteps = 3
+		} else {
+			totalSteps = 2
+		}
+	} else if wipeWifi {
+		totalSteps = 6
+	}
+
 	// Step 1: Flash all 4 images via esptool
-	fmt.Printf("[%s] Step 1/5: Flashing ESP32 on %s using %s...\n", tag, esp32Wire, esptoolPath)
+	fmt.Printf("[%s] Step 1/%d: Flashing ESP32 on %s using %s...\n", tag, totalSteps, esp32Wire, esptoolPath)
 	cmd := exec.Command(esptoolPath,
 		"--port", esp32Wire,
 		"--baud", "460800",
@@ -407,62 +450,91 @@ func RunJustColdInitFujinetEsp32Devkitc(ssidPass string, explicitWire bool, esp3
 	time.Sleep(3 * time.Second)
 
 	// Step 2: Verify 921600-baud FujiNet link & LittleFS via -wire
-	fmt.Printf("[%s] Step 2/5: Verifying FujiNet hat link on %s...\n", tag, *WIRE)
+	fmt.Printf("[%s] Step 2/%d: Verifying FujiNet hat link on %s...\n", tag, totalSteps, *WIRE)
 	if !diagnoseOneFujinet(*WIRE) {
 		fmt.Fprintf(os.Stderr, "%s: FujiNet hardware/link diagnostic failed on %s\n", tag, *WIRE)
 		os.Exit(1)
 	}
 
-	// Step 3: Configure WiFi SSID & password (never print password!)
-	fmt.Printf("[%s] Step 3/5: Configuring FujiNet WiFi SSID %q...\n", tag, ssid)
-	ch, disconnect := justConnect(tag)
-	defer disconnect()
+	if !skipWifi {
+		// Step 3: Configure WiFi SSID & password (never print password!)
+		fmt.Printf("[%s] Step 3/%d: Configuring FujiNet WiFi SSID %q...\n", tag, totalSteps, ssid)
+		ch, disconnect := justConnect(tag)
 
-	wifiCmd := fmt.Sprintf("fujinet wifi %s %s", tclEscapeArg(ssid), tclEscapeArg(pass))
-	wResp, wErr := PicoRpcCall(ch, "inject", []byte(wifiCmd), 20*time.Second)
-	if wErr != nil || wResp.Status != 0 {
-		fmt.Fprintf(os.Stderr, "%s: fujinet wifi failed: status=%d msg=%q err=%v\n", tag, wResp.Status, wResp.Message, wErr)
-		os.Exit(1)
-	}
-	fmt.Printf("  %s\n", strings.TrimSpace(string(wResp.Data)))
+		wifiCmd := fmt.Sprintf("fujinet wifi %s %s", tclEscapeArg(ssid), tclEscapeArg(pass))
+		wResp, wErr := PicoRpcCall(ch, "inject", []byte(wifiCmd), 20*time.Second)
+		if wErr != nil || wResp.Status != 0 {
+			disconnect()
+			fmt.Fprintf(os.Stderr, "%s: fujinet wifi failed: status=%d msg=%q err=%v\n", tag, wResp.Status, wResp.Message, wErr)
+			os.Exit(1)
+		}
+		fmt.Printf("  %s\n", strings.TrimSpace(string(wResp.Data)))
 
-	// Step 4: Wait for WiFi CONNECTED (code 3)
-	fmt.Printf("[%s] Step 4/5: Waiting for WiFi connection...\n", tag)
-	connected := false
-	var lastStatus string
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		time.Sleep(1500 * time.Millisecond)
-		sResp, sErr := PicoRpcCall(ch, "inject", []byte("fujinet status"), 10*time.Second)
-		if sErr == nil && sResp.Status == 0 {
-			lastStatus = string(sResp.Data)
-			if strings.Contains(lastStatus, "CONNECTED (code 3)") {
-				connected = true
-				break
+		// Step 4: Wait for WiFi CONNECTED (code 3)
+		fmt.Printf("[%s] Step 4/%d: Waiting for WiFi connection...\n", tag, totalSteps)
+		connected := false
+		var lastStatus string
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			time.Sleep(1500 * time.Millisecond)
+			sResp, sErr := PicoRpcCall(ch, "inject", []byte("fujinet status"), 10*time.Second)
+			if sErr == nil && sResp.Status == 0 {
+				lastStatus = string(sResp.Data)
+				if strings.Contains(lastStatus, "CONNECTED (code 3)") {
+					connected = true
+					break
+				}
 			}
 		}
-	}
-	fmt.Print(lastStatus)
-	if !strings.HasSuffix(lastStatus, "\n") {
-		fmt.Println()
-	}
-	if !connected {
-		fmt.Fprintf(os.Stderr, "%s: WiFi did not reach CONNECTED (code 3) within 20s\n", tag)
-		os.Exit(1)
+		fmt.Print(lastStatus)
+		if !strings.HasSuffix(lastStatus, "\n") {
+			fmt.Println()
+		}
+		if !connected {
+			disconnect()
+			fmt.Fprintf(os.Stderr, "%s: WiFi did not reach CONNECTED (code 3) within 20s\n", tag)
+			os.Exit(1)
+		}
+
+		// Step 5: End-to-end DNS + TCP:80 smoke test
+		fmt.Printf("[%s] Step 5/%d: Running 'fujinet ping80 google.com'...\n", tag, totalSteps)
+		pResp, pErr := PicoRpcCall(ch, "inject", []byte("fujinet ping80 google.com"), 15*time.Second)
+		disconnect()
+		if pErr != nil || pResp.Status != 0 {
+			fmt.Fprintf(os.Stderr, "%s: fujinet ping80 failed: status=%d msg=%q err=%v\n", tag, pResp.Status, pResp.Message, pErr)
+			os.Exit(1)
+		}
+		fmt.Print(string(pResp.Data))
+		if !strings.HasSuffix(string(pResp.Data), "\n") {
+			fmt.Println()
+		}
 	}
 
-	// Step 5: End-to-end DNS + TCP:80 smoke test
-	fmt.Printf("[%s] Step 5/5: Running 'fujinet ping80 google.com'...\n", tag)
-	pResp, pErr := PicoRpcCall(ch, "inject", []byte("fujinet ping80 google.com"), 15*time.Second)
-	if pErr != nil || pResp.Status != 0 {
-		fmt.Fprintf(os.Stderr, "%s: fujinet ping80 failed: status=%d msg=%q err=%v\n", tag, pResp.Status, pResp.Message, pErr)
-		os.Exit(1)
-	}
-	fmt.Print(string(pResp.Data))
-	if !strings.HasSuffix(string(pResp.Data), "\n") {
-		fmt.Println()
+	if wipeWifi {
+		stepNum := totalSteps
+		fmt.Printf("[%s] Step %d/%d: Wiping WiFi credentials (erasing NVS 0x9000+0x7000 and restoring clean littlefs.bin)...\n",
+			tag, stepNum, totalSteps)
+		if err := wipeFujinetWifi(esptoolPath, esp32Wire, binDir); err != nil {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", tag, err)
+			os.Exit(1)
+		}
+		fmt.Println("  WiFi wipe complete; waiting 3s for FujiNet boot and re-verifying UART link...")
+		time.Sleep(3 * time.Second)
+		if !diagnoseOneFujinet(*WIRE) {
+			fmt.Fprintf(os.Stderr, "%s: post-wipe FujiNet diagnostic failed on %s\n", tag, *WIRE)
+			os.Exit(1)
+		}
 	}
 
-	fmt.Printf("[%s] COMPLETE — FujiNet hat on %s is flashed, verified, and online!\n", tag, *WIRE)
+	switch {
+	case skipWifi && wipeWifi:
+		fmt.Printf("[%s] COMPLETE — FujiNet hat on %s is flashed, UART-verified, and WiFi-wiped!\n", tag, *WIRE)
+	case skipWifi:
+		fmt.Printf("[%s] COMPLETE — FujiNet hat on %s is flashed and UART-verified (WiFi skipped)!\n", tag, *WIRE)
+	case wipeWifi:
+		fmt.Printf("[%s] COMPLETE — FujiNet hat on %s passed WiFi + ping80 test and is WiFi-wiped for shipping!\n", tag, *WIRE)
+	default:
+		fmt.Printf("[%s] COMPLETE — FujiNet hat on %s is flashed, verified, and online!\n", tag, *WIRE)
+	}
 	os.Exit(0)
 }

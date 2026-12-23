@@ -51,8 +51,10 @@ var JUST_DIAGNOSE_RP2350B = flag.Bool("just-diagnose-rp2350b", false, "Just mode
 var JUST_DIAGNOSE_FUJINET = flag.Bool("just-diagnose-fujinet", false, "Just mode: run FujiNet hat pin probe, 921600-baud UART scan, status, and JamesBrown compatibility verdict")
 var JUST_COLD_INIT_CENTIPEDE32Z = flag.String("just-cold-init-centipede32z", "", "Just mode (Linux, requires explicit -wire): cold-init a BOOTSEL Centipede 32z with this id/name")
 var JUST_COLD_INIT_TFR911H = flag.String("just-cold-init-tfr911h", "", "Just mode (Linux, requires explicit -wire): cold-init a BOOTSEL TFR/911H with this id/name")
-var JUST_COLD_INIT_FUJINET = flag.String("just-cold-init-fujinet-esp32-devkitc", "", "Just mode (Linux amd64, requires -wire and -esp32wire): flash and configure a raw FujiNet ESP32-DevKitC hat ('ssid:password')")
+var JUST_COLD_INIT_FUJINET = flag.String("just-cold-init-fujinet-esp32-devkitc", "", "Just mode (Linux amd64, requires -wire and -esp32wire): flash and configure a raw FujiNet ESP32-DevKitC hat ('ssid:password', or 'none' with -skip-wifi)")
 var ESP32_WIRE = flag.String("esp32wire", "", "Serial device connected to the FujiNet ESP32-DevKitC USB-UART (e.g. /dev/ttyUSB0)")
+var SKIP_WIFI = flag.Bool("skip-wifi", false, "For -just-cold-init-fujinet-esp32-devkitc: skip WiFi configuration and ping80 (flash + UART link check only)")
+var WIPE_WIFI = flag.Bool("wipe-wifi", false, "For -just-cold-init-fujinet-esp32-devkitc: erase NVS and restore clean littlefs.bin after testing so WiFi credentials are not left in flash")
 var UF2_PATH = flag.String("uf2", "", "Optional path to .uf2 firmware image for -just-cold-init-centipede32z / -just-cold-init-tfr911h")
 var TETHER_LOG_USB = flag.Bool("tether_log_usb", false, "Log USB COBS and RPC traffic")
 var JUST_PING = flag.Int("just-ping", -1, "Just mode: connect, send a PicoRPC ping with this uint32 payload, print result, and exit")
@@ -594,8 +596,8 @@ func main() {
 		RunJustDiagnoseFujinet(explicitFlags["wire"])
 		return
 	}
-	if *JUST_COLD_INIT_FUJINET != "" {
-		RunJustColdInitFujinetEsp32Devkitc(*JUST_COLD_INIT_FUJINET, explicitFlags["wire"], *ESP32_WIRE)
+	if explicitFlags["just-cold-init-fujinet-esp32-devkitc"] || *JUST_COLD_INIT_FUJINET != "" {
+		RunJustColdInitFujinetEsp32Devkitc(*JUST_COLD_INIT_FUJINET, explicitFlags["wire"], *ESP32_WIRE, *SKIP_WIFI, *WIPE_WIFI)
 		return
 	}
 	if doJustRestart {

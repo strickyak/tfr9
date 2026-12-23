@@ -1,6 +1,6 @@
 # Centipede 32z Genesis — Assembly Bring-Up, Initialization & Test Guide
 
-*(Looking for the TFR/911H single-board computer? See [tfr911h-genesis.md](tfr911h-genesis.md).)*
+*(Looking for the other boards? See [tfr911h-genesis.md](tfr911h-genesis.md) and [fujinet-hat-genesis.md](fujinet-hat-genesis.md).)*
 
 This document is for the person who **assembles, initializes, tests, and ships** a new **Centipede 32z** board. It walks through bringing a freshly soldered RP2350B board from blank flash to flashed, uniquely labeled, LittleFS-formatted, electrically diagnosed, and verified on a CoCo.
 
