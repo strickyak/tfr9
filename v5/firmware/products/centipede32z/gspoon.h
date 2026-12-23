@@ -35,7 +35,7 @@ struct addr_byte __not_in_flash("coco2_reset") Coco2StartupGPokes[] = {
     {0xff21, 0x00},  // choose data directions
     {0xff23, 0x00},  // choose data directions
     {0xff20, 0xfe},  // PA* outputs, except PA0 input.
-    {0xff22, 0xfe},  // PB* outputs, except PB0 input.
+    {0xff22, 0xfa},  // PB* outputs, except PB0 and PB2 (RAM size / kbd col 7) inputs.
     {0xff21, 0x34},  // CA2 is 0. Choose data. disable irqA (firq on rs232)
     {0xff23, 0x34},  // Disables IRQB by CB1
     {0xff22, 0x00},  // PB* are zero.
