@@ -62,6 +62,7 @@ var PAK = flag.String("pak", "", "Path to a .pak archive (or unpacked pak direct
 var PASSIVE = flag.Bool("passive", false, "Set BOOT_REQ_FLAG_PASSIVE (skip active gspoon console on Centipede 32z; auto-enabled when 'coco3' is passed as a .pak arg)")
 var PAK_STATE_DIR = flag.String("pak-state", "", "Persistent directory for writable disk copies staged from immutable .pak files")
 var JUST_BOOT_PAK = flag.String("just-boot-pak", "", "Just mode: send boot-pak PicoRPC for this VFS pak path (with remaining args as argv) and exit")
+var JUST_BOOTSEL = flag.Bool("just-bootsel", false, "Just mode (requires explicit -wire): reboot Pico into BOOTSEL mode and exit without flashing")
 var JUST_REFLASH = flag.String("just-reflash", "", "Just mode: reboot Pico into BOOTSEL and copy this UF2 file to it")
 var JUST_REFORMAT = flag.Bool("just-reformat", false, "Just mode: connect and reformat the Pico's LittleFS flash filesystem")
 var JUST_INJECT = flag.String("just-inject", "", "Just mode: connect and inject a Tcl command to the Pico's REPL")
@@ -607,6 +608,11 @@ func main() {
 	}
 	if *JUST_SET_LABEL != "" {
 		RunJustSetLabel(*JUST_SET_LABEL)
+		return
+	}
+	// Just-bootsel mode: connect, reboot into BOOTSEL, and exit without flashing.
+	if *JUST_BOOTSEL {
+		RunJustBootsel(explicitFlags["wire"])
 		return
 	}
 	// Just-reflash mode: connect, reboot into BOOTSEL, copy UF2 file.

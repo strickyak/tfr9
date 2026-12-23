@@ -105,6 +105,7 @@ while [ "$i" -lt "$n" ]; do
     -h|--help|-exit|--exit|\
     -just-list-sessions|--just-list-sessions|\
     -just-scan|--just-scan|\
+    -just-bootsel|--just-bootsel|\
     -just-diagnose-rp2350b|--just-diagnose-rp2350b|\
     -just-diagnose-fujinet|--just-diagnose-fujinet|\
     -just-cold-init-centipede32z|--just-cold-init-centipede32z|\

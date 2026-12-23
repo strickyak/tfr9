@@ -591,6 +591,79 @@ func touchBootsel1200Baud(portName string) error {
 	return nil
 }
 
+// triggerBootsel sends a reflash PicoRPC to reboot the RP2350 into BOOTSEL mode,
+// falling back to a 1200-baud USB CDC touch on direct serial devices if PicoRPC fails.
+func triggerBootsel(label string) {
+	ch, disconnect := justConnect(label)
+	resp, err := PicoRpcCall(ch, "reflash", nil, 5*time.Second)
+	if err == nil && resp.Status == 0 {
+		// Close the serial port so the host can cleanly re-enumerate when the Pico reboots.
+		disconnect()
+		fmt.Printf("%s: Pico entering BOOTSEL mode, waiting for mount...\n", label)
+		return
+	}
+	disconnect()
+	var reason string
+	if err != nil {
+		reason = err.Error()
+	} else {
+		reason = fmt.Sprintf("status=%d %s", resp.Status, resp.Message)
+	}
+	if !isSerialDeviceWire(*WIRE) {
+		fmt.Fprintf(os.Stderr, "%s: FAIL: %s\n", label, reason)
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "%s: PicoRPC reflash failed (%s); falling back to 1200-baud BOOTSEL touch on %s...\n", label, reason, *WIRE)
+	time.Sleep(150 * time.Millisecond)
+	if berr := touchBootsel1200Baud(*WIRE); berr != nil {
+		fmt.Fprintf(os.Stderr, "%s: 1200-baud fallback FAIL: %v\n", label, berr)
+		os.Exit(1)
+	}
+	fmt.Printf("%s: 1200-baud BOOTSEL signal sent, waiting for mount...\n", label)
+}
+
+// RunJustBootsel reboots an explicitly targeted RP2350 board into BOOTSEL mode
+// and exits without copying a UF2 binary. Requires an explicit --wire flag.
+func RunJustBootsel(explicitWire bool) {
+	if !explicitWire || *WIRE == "" {
+		fmt.Fprintf(os.Stderr, "just-bootsel: safety check failed: you MUST explicitly pass --wire=/dev/ttyACM... (or --wire=id=...) (refusing to guess a board)\n")
+		os.Exit(1)
+	}
+
+	preMounts := make(map[string]bool)
+	for _, m := range findBootselMounts() {
+		preMounts[m] = true
+	}
+
+	triggerBootsel("just-bootsel")
+
+	time.Sleep(1 * time.Second)
+	serialWire := isSerialDeviceWire(*WIRE)
+	var detachedAt time.Time
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, m := range findBootselMounts() {
+			if !preMounts[m] {
+				fmt.Printf("just-bootsel: OK (mounted at %s)\n", m)
+				os.Exit(0)
+			}
+		}
+		if serialWire {
+			if _, err := os.Stat(*WIRE); os.IsNotExist(err) {
+				if detachedAt.IsZero() {
+					detachedAt = time.Now()
+				} else if time.Since(detachedAt) >= 5*time.Second {
+					fmt.Printf("just-bootsel: OK (serial device %s detached; no auto-mounted BOOTSEL volume detected)\n", *WIRE)
+					os.Exit(0)
+				}
+			}
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	fmt.Fprintf(os.Stderr, "just-bootsel: FAIL: no new BOOTSEL volume (INFO_UF2.TXT) found within 13s\n")
+	os.Exit(1)
+}
+
 // RunJustReflash sends a reflash RPC to enter BOOTSEL mode (falling back to a
 // 1200-baud USB CDC touch on direct serial devices if PicoRPC fails/times out),
 // waits for the Pico to appear as a USB mass storage device, copies the UF2 file
@@ -601,32 +674,7 @@ func RunJustReflash(uf2path string) {
 		os.Exit(1)
 	}
 
-	ch, disconnect := justConnect("just-reflash")
-	resp, err := PicoRpcCall(ch, "reflash", nil, 5*time.Second)
-	if err == nil && resp.Status == 0 {
-		// Close the serial port so the host can cleanly re-enumerate when the Pico reboots.
-		disconnect()
-		fmt.Printf("just-reflash: Pico entering BOOTSEL mode, waiting for mount...\n")
-	} else {
-		disconnect()
-		var reason string
-		if err != nil {
-			reason = err.Error()
-		} else {
-			reason = fmt.Sprintf("status=%d %s", resp.Status, resp.Message)
-		}
-		if !isSerialDeviceWire(*WIRE) {
-			fmt.Fprintf(os.Stderr, "just-reflash: FAIL: %s\n", reason)
-			os.Exit(1)
-		}
-		fmt.Fprintf(os.Stderr, "just-reflash: PicoRPC reflash failed (%s); falling back to 1200-baud BOOTSEL touch on %s...\n", reason, *WIRE)
-		time.Sleep(150 * time.Millisecond)
-		if berr := touchBootsel1200Baud(*WIRE); berr != nil {
-			fmt.Fprintf(os.Stderr, "just-reflash: 1200-baud fallback FAIL: %v\n", berr)
-			os.Exit(1)
-		}
-		fmt.Printf("just-reflash: 1200-baud BOOTSEL signal sent, waiting for mount...\n")
-	}
+	triggerBootsel("just-reflash")
 	time.Sleep(1 * time.Second)
 	var mounts []string
 	deadline := time.Now().Add(12 * time.Second)
