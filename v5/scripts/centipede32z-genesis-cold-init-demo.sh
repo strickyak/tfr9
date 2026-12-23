@@ -107,7 +107,7 @@ wait_for_bootsel_mount() {
 # Preflight summary
 # ---------------------------------------------------------------------------
 banner "CENTIPEDE 32Z GENESIS — AUTOMATED COLD-INIT DEMO"
-say "Parallels: doc/centipede32z-genesis.md (Section: Automated One-Command Alternative)"
+say "Parallels: doc/centipede32z-genesis.md (Technique One: Automated Cold-Init Demo Script)"
 say "Working dir : $V5"
 say "Board ID    : $BOARD_ID"
 say "Serial wire : $WIRE"

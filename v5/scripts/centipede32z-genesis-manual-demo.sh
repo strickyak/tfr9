@@ -109,7 +109,7 @@ wait_for_bootsel_mount() {
 # Preflight summary
 # ---------------------------------------------------------------------------
 banner "CENTIPEDE 32Z GENESIS — MANUAL INITIALIZATION DEMO"
-say "Parallels: doc/centipede32z-genesis.md (Section: Centipede 32z Manual Initialization)"
+say "Parallels: doc/centipede32z-genesis.md (Technique Two: Manual-Steps Demo Script)"
 say "Working dir : $V5"
 say "Board ID    : $BOARD_ID"
 say "Flash label : $LABEL"

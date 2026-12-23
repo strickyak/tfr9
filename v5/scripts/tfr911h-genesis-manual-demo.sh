@@ -110,6 +110,7 @@ wait_for_bootsel_mount() {
 # Preflight summary
 # ---------------------------------------------------------------------------
 banner "TFR/911H GENESIS — MANUAL INITIALIZATION DEMO"
+say "Parallels: doc/tfr911h-genesis.md (Technique Two: Manual-Steps Demo Script)"
 say "Working dir : $V5"
 say "Board ID    : $BOARD_ID"
 say "Flash label : $LABEL"
@@ -305,4 +306,4 @@ if [ -d "$V5/build/paks" ] && [ ! -f "$V5/coco3-basic.pak" ]; then
 fi
 say "Next (optional live smoke tests on TFR/911H):"
 say "  ./tether.sh --id=$BOARD_ID ${PAK_PREFIX}coco3-basic.pak"
-say "  ./tether.sh --id=$BOARD_ID ${PAK_PREFIX}on9-h-jamesbrown.pak"
+say "  ./tether.sh --id=$BOARD_ID ${PAK_PREFIX}foggy-jamesbrown.pak"
