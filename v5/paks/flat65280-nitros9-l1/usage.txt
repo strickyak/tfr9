@@ -1,0 +1,13 @@
+flat65280-nitros9-l1.pak -- NitrOS-9 Level 1 (flat65280) direct boot
+Boards: tfr911h, centipede32z (on CoCo 2 or real CoCo 3)
+
+Usage:
+  ./tether.sh flat65280-nitros9-l1.pak [options]
+
+Options:
+  coco2 | coco3              Override detected host machine (Centipede 32z)
+  drive0=<file> (or d0=...)  Override OS-9 RBF drive 0 image
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh flat65280-nitros9-l1.pak

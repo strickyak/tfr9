@@ -1,0 +1,22 @@
+jamesbrown.pak -- NitrOS-9 Level 2 + Physical FujiNet Hat + Basic09 (JamesBrown)
+Boards: tfr911h, centipede32z (on CoCo 2 or real CoCo 3)
+
+Usage:
+  ./tether.sh jamesbrown.pak [options]
+
+Options:
+  coco2 | coco3              Override detected host machine (Centipede 32z)
+  128k | 256k | 512k | 2m    Emulated GIME RAM size (TFR/911H & CoCo 2 host)
+  drive0=<file> (or d0=...)  Override NitrOS-9 boot disk image
+  startup=<file>             Inject a custom OS-9 /startup file before boot
+  nostartup=1 | run=none     Skip injecting any bundled /startup hook
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Notes:
+  Requires a physical ESP32 FujiNet Hat attached to UART0. Use
+  foggy-jamesbrown.pak to run without a FujiNet Hat (over USB FoggyNet).
+  Quit tether with ^] (Ctrl-C is passed through to NitrOS-9).
+
+Examples:
+  ./tether.sh jamesbrown.pak
+  ./tether.sh jamesbrown.pak 512k

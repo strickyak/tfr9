@@ -1205,6 +1205,7 @@ struct PakDriveOverrides {
   char vhd0[128];
   char vhd1[128];
   char sdc_root[128];
+  char run_mode[64];
   int8_t cold_boot;  // -1 = unset, 0 = warm, 1 = cold on launch, 2 = cold on launch + every RESET#
   int8_t trace_mode; // -1 = unset, 0..4 = TraceMode
 };
@@ -1221,9 +1222,29 @@ static inline bool capture_pak_drive_override(const char* arg) {
     return true;
   }
   const char* eq = strchr(arg, '=');
-  if (!eq || eq == arg || eq[1] == '\0') return false;
+  if (!eq || eq == arg) return false;
   size_t klen = (size_t)(eq - arg);
   const char* val = eq + 1;
+  if (klen == 3 && !strncasecmp(arg, "run", 3)) {
+    if (val[0] == '\0' || !strcasecmp(val, "none")) {
+      strcpy(g_pak_drive_overrides.run_mode, "none");
+    } else if (!strcasecmp(val, "auto")) {
+      strcpy(g_pak_drive_overrides.run_mode, "auto");
+    } else if (!strcasecmp(val, "fuji")) {
+      strcpy(g_pak_drive_overrides.run_mode, "fuji");
+    } else if (!strcasecmp(val, "lobby")) {
+      strcpy(g_pak_drive_overrides.run_mode, "lobby");
+    } else if (!strcasecmp(val, "dos")) {
+      strcpy(g_pak_drive_overrides.run_mode, "dos");
+    } else if (!strcasecmp(val, "sdcx")) {
+      strcpy(g_pak_drive_overrides.run_mode, "sdcx");
+    } else {
+      strncpy(g_pak_drive_overrides.run_mode, val, sizeof(g_pak_drive_overrides.run_mode) - 1);
+      g_pak_drive_overrides.run_mode[sizeof(g_pak_drive_overrides.run_mode) - 1] = '\0';
+    }
+    return true;
+  }
+  if (val[0] == '\0') return false;
   if (klen == 5 && !strncmp(arg, "trace", 5)) {
     TraceMode tm = TRACE_NONE;
     if (ParseTraceMode(val, &tm)) {
@@ -1323,6 +1344,7 @@ int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]
   }
 
   memset(&g_pak_drive_overrides, 0, sizeof(g_pak_drive_overrides));
+  strcpy(g_pak_drive_overrides.run_mode, "auto");
   g_pak_drive_overrides.cold_boot = -1;
   g_pak_drive_overrides.trace_mode = -1;
   std::vector<char*> filtered_argv;
@@ -1346,6 +1368,7 @@ int launch_cmd(ClientData clientData, Tcl_Interp* interp, int argc, char* argv[]
 
   Tcl_SetVar(interp, (char*)"pak_filepath", const_cast<char*>(pak_filepath.c_str()), TCL_GLOBAL_ONLY);
   Tcl_SetVar(interp, (char*)"pak_dir", const_cast<char*>(pak_dir.c_str()), TCL_GLOBAL_ONLY);
+  Tcl_SetVar(interp, (char*)"run_mode", g_pak_drive_overrides.run_mode, TCL_GLOBAL_ONLY);
   update_tcl_host_vars(interp);
   Tcl_SetVar(interp, (char*)"argc", argc_buf, TCL_GLOBAL_ONLY);
   if (pak_argc > 0) {

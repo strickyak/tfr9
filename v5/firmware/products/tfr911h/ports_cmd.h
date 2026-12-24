@@ -120,6 +120,10 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_one("task1",    g_config.task1,    sizeof(g_config.task1));
   sync_one("task2",    g_config.task2,    sizeof(g_config.task2));
   sync_one("disk_rom", g_config.disk_rom, sizeof(g_config.disk_rom));
+  sync_one("becker_init", g_config.becker_init, sizeof(g_config.becker_init));
+  if (const char* v = Tcl_GetVar2(interp, (char*)"Config", (char*)"sdc_skip_startup", TCL_GLOBAL_ONLY)) {
+    g_config.sdc_skip_startup = (atoi(v) != 0);
+  }
   apply_pak_drive_overrides(interp);
 }
 

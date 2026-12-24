@@ -1,8 +1,14 @@
 package foggynet
 
 import (
+	"crypto/md5"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -47,13 +53,43 @@ type mountedDisk interface {
 }
 
 type localDiskFile struct {
-	f        *os.File
-	writable bool
+	f          *os.File
+	writable   bool
+	dataOffset int64
+}
+
+// detectDiskDataOffset detects optional .jvc (1..5 byte header) or .vdk ("dk" + le16 header size)
+// prefixes so raw 256-byte sector reads/writes align cleanly on CoCo/Dragon disk images.
+func detectDiskDataOffset(name string, size int64, hdr []byte) int64 {
+	lower := strings.ToLower(name)
+	if len(hdr) >= 12 && hdr[0] == 'd' && hdr[1] == 'k' {
+		vdkHdr := int64(binary.LittleEndian.Uint16(hdr[2:4]))
+		if vdkHdr >= 12 && vdkHdr < size {
+			return vdkHdr
+		}
+	}
+	if strings.HasSuffix(lower, ".jvc") {
+		rem := size % 256
+		if rem >= 1 && rem <= 5 && size > rem {
+			return rem
+		}
+	}
+	return 0
+}
+
+func newLocalDiskFile(f *os.File, writable bool) *localDiskFile {
+	var dataOffset int64
+	if fi, err := f.Stat(); err == nil {
+		var hdr [16]byte
+		n, _ := f.ReadAt(hdr[:], 0)
+		dataOffset = detectDiskDataOffset(f.Name(), fi.Size(), hdr[:n])
+	}
+	return &localDiskFile{f: f, writable: writable, dataOffset: dataOffset}
 }
 
 func (d *localDiskFile) ReadSector(lsn uint32) ([256]byte, byte) {
 	var sec [256]byte
-	off := int64(lsn) * 256
+	off := d.dataOffset + int64(lsn)*256
 	fi, err := d.f.Stat()
 	if err != nil {
 		return sec, 0xF4
@@ -72,7 +108,7 @@ func (d *localDiskFile) WriteSector(lsn uint32, sec [256]byte) byte {
 	if !d.writable {
 		return 0xF5
 	}
-	off := int64(lsn) * 256
+	off := d.dataOffset + int64(lsn)*256
 	if _, err := d.f.WriteAt(sec[:], off); err != nil {
 		return 0xF5
 	}
@@ -90,11 +126,13 @@ func (s *Server) loadOrInitConfig() {
 	_ = os.MkdirAll(s.sdDir(), 0755)
 	_ = os.MkdirAll(s.appKeyDir(), 0755)
 
-	// Default configuration: SSID "simulated" (no password), Slot 0 = SD, Slot 1 = tnfs.fujinet.online
+	// Default configuration: SSID "simulated" (no password),
+	// Slot 0 = SD, Slot 1 = tnfs.fujinet.online, Slot 2 = apps.irata.online
 	s.cfg.SSID = "simulated"
 	s.cfg.Password = ""
 	s.cfg.HostSlots[0] = "SD"
 	s.cfg.HostSlots[1] = "tnfs.fujinet.online"
+	s.cfg.HostSlots[2] = "apps.irata.online"
 	for i := 0; i < maxDeviceSlots; i++ {
 		s.cfg.DeviceSlots[i] = deviceSlotState{
 			HostSlot: invalidHostSlot,
@@ -135,7 +173,10 @@ func (s *Server) mountInitialDisks(paths [maxDeviceSlots]string) {
 		if s.disks[i] != nil {
 			s.disks[i].Close()
 		}
-		s.disks[i] = &localDiskFile{f: f, writable: writable}
+		s.disks[i] = newLocalDiskFile(f, writable)
+		if i == 0 {
+			s.bootDiskActive = false
+		}
 		mode := byte(diskModeRead | diskModeMounted)
 		if writable {
 			mode = byte(diskModeWrite | diskModeMounted)
@@ -301,6 +342,117 @@ func (s *Server) unmountHostSlot(slot int) error {
 	return nil
 }
 
+// insertBootDevice mounts the FujiNet boot disk into DriveWire slot 0 without
+// overwriting s.cfg.DeviceSlots[0].
+//   mode 0 (CONFIG): local read-only autorun.dsk (ConfigDiskPath)
+//   mode 2 (Lobby):  tnfs://tnfs.fujinet.online/COCO/lobby.dsk (falls back to autorun.dsk on error)
+func (s *Server) insertBootDevice(mode byte) error {
+	if s.disks[0] != nil {
+		s.disks[0].Close()
+		s.disks[0] = nil
+	}
+	if mode == 2 {
+		s.logf("FUJI insertBootDevice: mounting Lobby tnfs://tnfs.fujinet.online/COCO/lobby.dsk")
+		cli, err := DialTNFS("tnfs.fujinet.online")
+		if err == nil {
+			tf, openErr := cli.OpenFile("/COCO/lobby.dsk", false)
+			if openErr == nil {
+				s.disks[0] = &ownedTNFSFile{TNFSFile: tf, cli: cli}
+				s.bootDiskActive = true
+				s.logf("FUJI insertBootDevice: Lobby mounted on Drive 0")
+				return nil
+			}
+			_ = cli.Close()
+			err = openErr
+		}
+		s.logf("FUJI insertBootDevice: Lobby TNFS failed (%v), falling back to autorun.dsk", err)
+		if s.configDiskPath == "" {
+			return err
+		}
+	}
+	if s.configDiskPath == "" {
+		return fmt.Errorf("no config disk (autorun.dsk) configured")
+	}
+	f, err := os.Open(s.configDiskPath)
+	if err != nil {
+		return err
+	}
+	s.disks[0] = newLocalDiskFile(f, false)
+	s.bootDiskActive = true
+	s.logf("FUJI insertBootDevice: mounted %s read-only on Drive 0 (mode=%d)", s.configDiskPath, mode)
+	return nil
+}
+
+type ownedTNFSFile struct {
+	*TNFSFile
+	cli *TNFSClient
+}
+
+func (o *ownedTNFSFile) Close() {
+	if o.TNFSFile != nil {
+		o.TNFSFile.Close()
+	}
+	if o.cli != nil {
+		_ = o.cli.Close()
+		o.cli = nil
+	}
+}
+
+func (s *Server) copyFileBetweenHosts(srcSlot, dstSlot int, srcPath, dstPath string) error {
+	if srcSlot < 0 || srcSlot >= maxHostSlots || dstSlot < 0 || dstSlot >= maxHostSlots {
+		return fmt.Errorf("invalid host slot")
+	}
+	if err := s.mountHostSlot(srcSlot); err != nil {
+		return err
+	}
+	if err := s.mountHostSlot(dstSlot); err != nil {
+		return err
+	}
+
+	// Read source bytes (local SD or TNFS).
+	var data []byte
+	srcHost := s.cfg.HostSlots[srcSlot]
+	if isLocalSDHost(srcHost) {
+		lp, err := s.safeLocalSDPath(srcPath)
+		if err != nil {
+			return err
+		}
+		b, err := os.ReadFile(lp)
+		if err != nil {
+			return err
+		}
+		data = b
+	} else {
+		cli := s.tnfsClients[srcSlot]
+		if cli == nil {
+			return fmt.Errorf("source tnfs client nil")
+		}
+		b, err := cli.ReadAllFile(srcPath)
+		if err != nil {
+			return err
+		}
+		data = b
+	}
+
+	// Write destination bytes (local SD or TNFS).
+	dstHost := s.cfg.HostSlots[dstSlot]
+	if isLocalSDHost(dstHost) {
+		lp, err := s.safeLocalSDPath(dstPath)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(lp), 0755); err != nil {
+			return err
+		}
+		return os.WriteFile(lp, data, 0644)
+	}
+	cli := s.tnfsClients[dstSlot]
+	if cli == nil {
+		return fmt.Errorf("dest tnfs client nil")
+	}
+	return cli.WriteAllFile(dstPath, data)
+}
+
 func (s *Server) mountDeviceSlot(ds int, mode byte) error {
 	if ds < 0 || ds >= maxDeviceSlots {
 		return fmt.Errorf("invalid device slot %d", ds)
@@ -338,7 +490,7 @@ func (s *Server) mountDeviceSlot(ds int, mode byte) error {
 		if err != nil {
 			return err
 		}
-		s.disks[ds] = &localDiskFile{f: f, writable: writable}
+		s.disks[ds] = newLocalDiskFile(f, writable)
 	} else {
 		cli := s.tnfsClients[hs]
 		if cli == nil {
@@ -349,6 +501,9 @@ func (s *Server) mountDeviceSlot(ds int, mode byte) error {
 			return err
 		}
 		s.disks[ds] = tf
+	}
+	if ds == 0 {
+		s.bootDiskActive = false
 	}
 	s.cfg.DeviceSlots[ds].Mode = mode & (diskModeRead | diskModeWrite)
 	s.saveConfig()
@@ -467,6 +622,9 @@ func formatCoCoDirEntry(item DirItem, maxlen int, addtl byte) []byte {
 }
 
 func (s *Server) handleFujiPacket(cmd byte) error {
+	if cmd != 0x00 && cmd != 0x01 && cmd != 0x02 {
+		s.logf("FUJI cmd=0x%02X", cmd)
+	}
 	switch cmd {
 	case 0x00: // FUJI_DEVICE_READY
 		return s.writeBytes([]byte{0x01})
@@ -479,6 +637,13 @@ func (s *Server) handleFujiPacket(cmd byte) error {
 
 	case 0xFF: // FUJI_RESET
 		s.logf("FUJI Reset")
+		s.dirOpen = false
+		s.dirItems = nil
+		s.dirPos = 0
+		s.akOpen = false
+		if s.bootConfig && (s.configDiskPath != "" || s.bootMode == 2) {
+			_ = s.insertBootDevice(s.bootMode)
+		}
 		s.fujiLastErr = ndevStatusSuccess
 		s.fujiLastResp = nil
 		return nil
@@ -588,7 +753,7 @@ func (s *Server) handleFujiPacket(cmd byte) error {
 			ds := s.cfg.DeviceSlots[i]
 			buf[off+0] = ds.HostSlot
 			mode := ds.Mode & (diskModeRead | diskModeWrite)
-			if s.disks[i] != nil {
+			if s.disks[i] != nil && !(i == 0 && s.bootDiskActive) {
 				mode |= diskModeMounted
 			}
 			buf[off+1] = mode
@@ -725,30 +890,339 @@ func (s *Server) handleFujiPacket(cmd byte) error {
 			s.disks[ds].Close()
 			s.disks[ds] = nil
 		}
+		if ds == 0 {
+			s.bootDiskActive = false
+		}
 		s.fujiLastErr = ndevStatusSuccess
 		return nil
 
+	case 0xD9: // FUJI_CONFIG_BOOT + enable:1
+		arg, err := s.readExact(1)
+		if err != nil {
+			return err
+		}
+		enable := arg[0] != 0
+		s.bootConfig = enable
+		if !enable && s.cfg.DeviceSlots[0].HostSlot == invalidHostSlot {
+			if s.disks[0] != nil {
+				s.disks[0].Close()
+				s.disks[0] = nil
+			}
+			s.bootDiskActive = false
+		}
+		s.logf("FUJI ConfigBoot enable=%v", enable)
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xD6: // FUJI_SET_BOOT_MODE + mode:1
+		arg, err := s.readExact(1)
+		if err != nil {
+			return err
+		}
+		s.bootMode = arg[0]
+		s.bootConfig = true
+		s.logf("FUJI SetBootMode mode=%d", s.bootMode)
+		if err := s.insertBootDevice(s.bootMode); err != nil {
+			s.logf("FUJI SetBootMode error: %v", err)
+			s.fujiLastErr = ndevStatusGeneralErr
+		} else {
+			s.fujiLastErr = ndevStatusSuccess
+		}
+		return nil
+
 	case 0xD7: // FUJI_MOUNT_ALL
+		mountedSlot0 := false
 		for ds := 0; ds < maxDeviceSlots; ds++ {
 			if s.cfg.DeviceSlots[ds].HostSlot < maxHostSlots && s.cfg.DeviceSlots[ds].Filename != "" {
 				if err := s.mountDeviceSlot(ds, s.cfg.DeviceSlots[ds].Mode); err != nil {
 					s.fujiLastErr = ndevStatusGeneralErr
 					return nil
 				}
+				if ds == 0 {
+					mountedSlot0 = true
+				}
 			}
+		}
+		if !mountedSlot0 && s.bootDiskActive {
+			if s.disks[0] != nil {
+				s.disks[0].Close()
+				s.disks[0] = nil
+			}
+			s.bootDiskActive = false
+		}
+		s.bootConfig = false
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xE7: // FUJI_NEW_DISK + numDisks:1 + hostSlot:1 + deviceSlot:1 + filename[256] (259B)
+		raw, err := s.readExact(259)
+		if err != nil {
+			return err
+		}
+		numDisks := int(raw[0])
+		if numDisks < 1 {
+			numDisks = 1
+		}
+		hs := int(raw[1])
+		ds := int(raw[2])
+		fname := strings.TrimSpace(trimZeroString(raw[3:259]))
+		if hs >= maxHostSlots || ds >= maxDeviceSlots || fname == "" {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		if err := s.mountHostSlot(hs); err != nil {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		hname := s.cfg.HostSlots[hs]
+		if !isLocalSDHost(hname) {
+			s.logf("FUJI NewDisk unsupported on remote host %q", hname)
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		localPath, err := s.safeLocalSDPath(fname)
+		if err != nil {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(localPath), 0755); err != nil {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		f, err := os.OpenFile(localPath, os.O_CREATE|os.O_TRUNC|os.O_RDWR, 0644)
+		if err != nil {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		// Match drivewireDisk::write_blank: numDisks * 315 * 512 bytes filled with 0xFF
+		blankBlock := make([]byte, 512)
+		for i := range blankBlock {
+			blankBlock[i] = 0xFF
+		}
+		writeOK := true
+		for i := 0; i < numDisks*315; i++ {
+			if _, werr := f.Write(blankBlock); werr != nil {
+				writeOK = false
+				break
+			}
+		}
+		_ = f.Close()
+		if !writeOK {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		s.cfg.DeviceSlots[ds] = deviceSlotState{
+			HostSlot: byte(hs),
+			Mode:     diskModeRead | diskModeWrite,
+			Filename: fname,
+		}
+		s.saveConfig()
+		if err := s.mountDeviceSlot(ds, diskModeRead|diskModeWrite); err != nil {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		s.logf("FUJI NewDisk created %q (%d*161280B) on slot %d", fname, numDisks, ds)
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xD8: // FUJI_COPY_FILE + src_slot:1 + dst_slot:1 + copy_spec[256] ("src|dst")
+		hdr, err := s.readExact(2)
+		if err != nil {
+			return err
+		}
+		rawSpec, err := s.readExact(256)
+		if err != nil {
+			return err
+		}
+		spec := trimZeroString(rawSpec)
+		bar := strings.IndexByte(spec, '|')
+		if bar <= 0 || bar >= len(spec)-1 {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		srcPath := spec[:bar]
+		dstPath := spec[bar+1:]
+		if err := s.copyFileBetweenHosts(int(hdr[0]), int(hdr[1]), srcPath, dstPath); err != nil {
+			s.logf("FUJI CopyFile %d:%q -> %d:%q failed: %v", hdr[0], srcPath, hdr[1], dstPath, err)
+			s.fujiLastErr = ndevStatusGeneralErr
+		} else {
+			s.logf("FUJI CopyFile %d:%q -> %d:%q OK", hdr[0], srcPath, hdr[1], dstPath)
+			s.fujiLastErr = ndevStatusSuccess
+		}
+		return nil
+
+	case 0xD1: // FUJI_GET_DEVICE_ENABLE_STATUS + dev_id:1 -> 1B (0/1)
+		arg, err := s.readExact(1)
+		if err != nil {
+			return err
+		}
+		if s.deviceEnabled[arg[0]] {
+			s.fujiLastResp = []byte{1}
+		} else {
+			s.fujiLastResp = []byte{0}
 		}
 		s.fujiLastErr = ndevStatusSuccess
 		return nil
 
-	case 0xE7: // FUJI_NEW_DISK + numSectors_be16:2 + sectorSize_be16:2 + hs:1 + ds:1 + filename[256]
-		// CoCo NewDiskRequest in disk.h: numDisks/numSectors (u16/u32? check: 1+1+1+256 or similar; let's support local SD blank .dsk creation via SetDeviceFullPath+MountImage too; see note below)
-		// Wait: let's read exact CoCo NewDiskRequest size if ever called: numSectors(u32be=4? no, let's check!)
-		raw, err := s.readExact(261)
+	case 0xD4: // FUJI_DISABLE_DEVICE + dev_id:1
+		arg, err := s.readExact(1)
 		if err != nil {
 			return err
 		}
-		_ = raw
-		s.fujiLastErr = ndevStatusGeneralErr
+		s.deviceEnabled[arg[0]] = false
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xD5: // FUJI_ENABLE_DEVICE + dev_id:1
+		arg, err := s.readExact(1)
+		if err != nil {
+			return err
+		}
+		s.deviceEnabled[arg[0]] = true
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xD0: // FUJI_BASE64_ENCODE_INPUT + len_be16:2 + data[len]
+		lb, err := s.readExact(2)
+		if err != nil {
+			return err
+		}
+		n := int(binary.BigEndian.Uint16(lb))
+		if n == 0 {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		data, err := s.readExact(n)
+		if err != nil {
+			return err
+		}
+		s.base64Buf = append(s.base64Buf, data...)
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xCF: // FUJI_BASE64_ENCODE_COMPUTE
+		enc := base64.StdEncoding.EncodeToString(s.base64Buf)
+		s.base64Buf = []byte(enc)
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xCE, 0xCA: // FUJI_BASE64_ENCODE_LENGTH / FUJI_BASE64_DECODE_LENGTH -> be32
+		var out [4]byte
+		binary.BigEndian.PutUint32(out[:], uint32(len(s.base64Buf)))
+		s.fujiLastResp = out[:]
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xCD, 0xC9: // FUJI_BASE64_ENCODE_OUTPUT / FUJI_BASE64_DECODE_OUTPUT -> data
+		s.fujiLastResp = append([]byte(nil), s.base64Buf...)
+		s.base64Buf = nil
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xCC: // FUJI_BASE64_DECODE_INPUT + len_be16:2 + data[len]
+		lb, err := s.readExact(2)
+		if err != nil {
+			return err
+		}
+		n := int(binary.BigEndian.Uint16(lb))
+		if n == 0 {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		data, err := s.readExact(n)
+		if err != nil {
+			return err
+		}
+		s.base64Buf = append(s.base64Buf, data...)
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xCB: // FUJI_BASE64_DECODE_COMPUTE
+		dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(s.base64Buf)))
+		if err != nil {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		s.base64Buf = dec
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xC8: // FUJI_HASH_INPUT + len_be16:2 + data[len]
+		lb, err := s.readExact(2)
+		if err != nil {
+			return err
+		}
+		n := int(binary.BigEndian.Uint16(lb))
+		if n == 0 {
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		data, err := s.readExact(n)
+		if err != nil {
+			return err
+		}
+		s.hashData = append(s.hashData, data...)
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xC7, 0xC3: // FUJI_HASH_COMPUTE (clear) / FUJI_HASH_COMPUTE_NO_CLEAR + algo:1
+		arg, err := s.readExact(1)
+		if err != nil {
+			return err
+		}
+		switch arg[0] {
+		case 0: // MD5
+			sum := md5.Sum(s.hashData)
+			s.hashOutput = sum[:]
+		case 1: // SHA1
+			sum := sha1.Sum(s.hashData)
+			s.hashOutput = sum[:]
+		case 2: // SHA256
+			sum := sha256.Sum256(s.hashData)
+			s.hashOutput = sum[:]
+		case 3: // SHA512
+			sum := sha512.Sum512(s.hashData)
+			s.hashOutput = sum[:]
+		default:
+			s.fujiLastErr = ndevStatusGeneralErr
+			return nil
+		}
+		if cmd == 0xC7 {
+			s.hashData = nil
+		}
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xC6: // FUJI_HASH_LENGTH + mode:1 (0=bin, 1=hex) -> 1B
+		arg, err := s.readExact(1)
+		if err != nil {
+			return err
+		}
+		n := len(s.hashOutput)
+		if arg[0] == 1 {
+			n *= 2
+		}
+		s.fujiLastResp = []byte{byte(n)}
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xC5: // FUJI_HASH_OUTPUT + mode:1 (0=bin, 1=hex) -> digest
+		arg, err := s.readExact(1)
+		if err != nil {
+			return err
+		}
+		if arg[0] == 1 {
+			s.fujiLastResp = []byte(hex.EncodeToString(s.hashOutput))
+		} else {
+			s.fujiLastResp = append([]byte(nil), s.hashOutput...)
+		}
+		s.fujiLastErr = ndevStatusSuccess
+		return nil
+
+	case 0xC2: // FUJI_HASH_CLEAR
+		s.hashData = nil
+		s.hashOutput = nil
+		s.fujiLastErr = ndevStatusSuccess
 		return nil
 
 	case 0xF7: // FUJI_OPEN_DIRECTORY + hs:1 + dirpath_and_opt_pattern[256]

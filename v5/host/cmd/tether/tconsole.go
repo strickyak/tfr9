@@ -106,6 +106,13 @@ var DRIVE2 = flag.String("drive2", "", "Override drive 2 disk image for a .pak (
 var DRIVE3 = flag.String("drive3", "", "Override drive 3 disk image for a .pak (also accepted as drive3=<path> or d3=<path> after the .pak)")
 var VHD0 = flag.String("vhd0", "", "Override CoCoSDC/VHD 0 image for a .pak (also accepted as vhd0=<path> after the .pak)")
 var VHD1 = flag.String("vhd1", "", "Override CoCoSDC/VHD 1 image for a .pak (also accepted as vhd1=<path> after the .pak)")
+var RUN_MODE = flag.String("run", "", "Pak autorun mode (auto, none, fuji, lobby, dos, ...; also accepted as run=<mode> after the .pak)")
+
+var (
+	foggynetBootConfig bool
+	foggynetBootMode   byte
+	foggynetConfigDisk string
+)
 
 var the_ram Rammer
 var person Personality
@@ -422,6 +429,18 @@ func main() {
 			os.Exit(0)
 		}
 	}
+	if pakPath, wantsHelp := detectPakHelpRequest(os.Args[1:]); wantsHelp {
+		text, err := ReadPakHelp(pakPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tether: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Print(text)
+		if len(text) > 0 && text[len(text)-1] != '\n' {
+			fmt.Println()
+		}
+		os.Exit(0)
+	}
 
 	log.SetFlags(0)
 	flag.Parse()
@@ -578,7 +597,34 @@ func main() {
 			}
 			pakArgv = append(pakArgv, "trace="+tm.String())
 		}
+		runMode, _, normArgv := extractPakRunMode(pakArgv, *RUN_MODE, explicitFlags["run"])
+		pakArgv = normArgv
+		hasHat := pakArgvHasToken(pakArgv, "hat")
 		ApplyPakManifestDefaults(pm.Manifest, explicitFlags)
+		if hasHat && !explicitFlags["foggynet"] {
+			*FOGGYNET = false
+		}
+		foggynetBootConfig = false
+		foggynetBootMode = 0
+		foggynetConfigDisk = ""
+		if *FOGGYNET {
+			switch strings.ToLower(runMode) {
+			case "fuji":
+				foggynetBootConfig = true
+				foggynetBootMode = 0
+				foggynetConfigDisk = ResolvePakDiskPath("autorun.dsk")
+				if !explicitFlags["dw0"] {
+					*DW_DRIVE0 = ""
+				}
+			case "lobby":
+				foggynetBootConfig = true
+				foggynetBootMode = 2
+				foggynetConfigDisk = ResolvePakDiskPath("autorun.dsk")
+				if !explicitFlags["dw0"] {
+					*DW_DRIVE0 = ""
+				}
+			}
+		}
 		hooks, err := pm.ParsePakHooks(pakArgv)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "tether: %v\n", err)
@@ -1750,8 +1796,11 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 			}
 		}
 		srv := foggynet.NewServer(rxR, txW, foggynet.Options{
-			StateDir: stateDir,
-			Logger:   logger,
+			StateDir:       stateDir,
+			Logger:         logger,
+			BootConfig:     foggynetBootConfig,
+			BootMode:       foggynetBootMode,
+			ConfigDiskPath: foggynetConfigDisk,
 			InitialDisks: [4]string{
 				*DW_DRIVE0,
 				*DW_DRIVE1,

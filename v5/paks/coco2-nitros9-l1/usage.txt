@@ -1,0 +1,15 @@
+coco2-nitros9-l1.pak -- NitrOS-9 Level 1 (CoCo 2) via Disk BASIC 1.1 floppy boot
+Boards: tfr911h, centipede32z (on CoCo 2)
+
+Usage:
+  ./tether.sh coco2-nitros9-l1.pak [options]
+
+Options:
+  run=auto | run=dos         Auto-type DOS to boot NitrOS-9 Level 1 (default)
+  run=none | run=            Stop at Disk BASIC OK prompt (do not type DOS)
+  drive0=<file> (or d0=...)  Override NitrOS-9 floppy Drive 0 image
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh coco2-nitros9-l1.pak
+  ./tether.sh coco2-nitros9-l1.pak run=none

@@ -289,3 +289,76 @@ func TestPakDriveOverrides(t *testing.T) {
 		t.Fatalf("expected error for missing override file")
 	}
 }
+
+func TestDetectPakHelpAndReadPakHelp(t *testing.T) {
+	tmp := t.TempDir()
+	pakZip := createTestPakZip(t, tmp, "demo.pak", map[string]string{
+		"manifest.txt": "name = demo\ndescription = Demo Pak\n",
+		"run.tcl":      "bye\n",
+		"usage.txt":    "demo.pak -- Usage text here\n",
+		"README.md":    "# Demo README\n",
+	})
+	fallbackZip := createTestPakZip(t, tmp, "fallback.pak", map[string]string{
+		"manifest.txt": "name = fallback\n",
+		"run.tcl":      "bye\n",
+		"README.md":    "# Fallback README\n",
+	})
+
+	cases := []struct {
+		args      []string
+		wantHelp  bool
+		wantPak   string
+	}{
+		{[]string{"--help"}, false, ""},
+		{[]string{"-h"}, false, ""},
+		{[]string{pakZip}, false, pakZip},
+		{[]string{pakZip, "help"}, true, pakZip},
+		{[]string{pakZip, "-help"}, true, pakZip},
+		{[]string{pakZip, "--help"}, true, pakZip},
+		{[]string{pakZip, "h"}, true, pakZip},
+		{[]string{pakZip, "-h"}, true, pakZip},
+		{[]string{pakZip, "--h"}, true, pakZip},
+		{[]string{pakZip, "run=help"}, true, pakZip},
+		{[]string{"-pak", pakZip, "-h"}, true, pakZip},
+		{[]string{"--pak=" + pakZip, "-run=help"}, true, pakZip},
+		{[]string{"-run", "help", pakZip}, true, pakZip},
+	}
+	for _, tc := range cases {
+		gotPak, gotHelp := detectPakHelpRequest(tc.args)
+		if gotHelp != tc.wantHelp || gotPak != tc.wantPak {
+			t.Errorf("detectPakHelpRequest(%v) = (%q, %v), want (%q, %v)",
+				tc.args, gotPak, gotHelp, tc.wantPak, tc.wantHelp)
+		}
+	}
+
+	txt, err := ReadPakHelp(pakZip)
+	if err != nil || !strings.Contains(txt, "Usage text here") {
+		t.Fatalf("ReadPakHelp(usage.txt) = %q, %v", txt, err)
+	}
+	fb, err := ReadPakHelp(fallbackZip)
+	if err != nil || !strings.Contains(fb, "Fallback README") {
+		t.Fatalf("ReadPakHelp(README fallback) = %q, %v", fb, err)
+	}
+}
+
+func TestExtractPakRunMode(t *testing.T) {
+	mode, exp, out := extractPakRunMode([]string{"512k"}, "", false)
+	if mode != "auto" || exp || strings.Join(out, " ") != "512k" {
+		t.Fatalf("default: got (%q, %v, %v)", mode, exp, out)
+	}
+
+	mode, exp, out = extractPakRunMode([]string{"coco3", "run="}, "", false)
+	if mode != "none" || !exp || strings.Join(out, " ") != "coco3 run=none" {
+		t.Fatalf("run=: got (%q, %v, %v)", mode, exp, out)
+	}
+
+	mode, exp, out = extractPakRunMode([]string{"hat"}, "fuji", true)
+	if mode != "fuji" || !exp || strings.Join(out, " ") != "hat run=fuji" {
+		t.Fatalf("-run=fuji: got (%q, %v, %v)", mode, exp, out)
+	}
+
+	mode, exp, out = extractPakRunMode([]string{"run=lobby", "512k"}, "fuji", true)
+	if mode != "lobby" || !exp || strings.Join(out, " ") != "512k run=lobby" {
+		t.Fatalf("argv overrides flag: got (%q, %v, %v)", mode, exp, out)
+	}
+}

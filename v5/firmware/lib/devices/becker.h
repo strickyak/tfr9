@@ -1065,6 +1065,19 @@ struct BeckerPort {
 
       becker::EnsureInit(baud, tx_pin, rx_pin, tx_inv, rx_inv);
       becker::Flush();
+      if (!strcmp(g_config.becker_init, "fuji")) {
+        // Send DriveWire OP_RESET (0xFF) so the physical FujiNet Hat mounts /autorun.dsk on Drive 0.
+        const byte rst = 0xFF;
+        becker::Transact(&rst, 1, nullptr, 0, 80);
+        becker::Flush();
+        cobs_printf("[becker: sent OP_RESET (run=fuji) to FujiNet Hat]\n");
+      } else if (!strcmp(g_config.becker_init, "lobby")) {
+        // Send FUJI_SET_BOOT_MODE(2) so the physical FujiNet Hat mounts Lobby on Drive 0.
+        const byte lobby_req[3] = {becker::kOpFuji, 0xD6, 0x02};
+        bool ok = becker::FujiCmd(lobby_req, sizeof lobby_req, 5000);
+        becker::Flush();
+        cobs_printf("[becker: sent FUJI_SET_BOOT_MODE(lobby) to FujiNet Hat (%s)]\n", ok ? "OK" : "timeout/err");
+      }
     }
     becker::port_base = base;
     becker::active = true;

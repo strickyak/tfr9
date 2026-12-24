@@ -52,6 +52,7 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
     }
   }
   sync_bool("centiscope_halt", g_config.centiscope_halt);
+  sync_bool("sdc_skip_startup", g_config.sdc_skip_startup);
   if (const char* v = Tcl_GetVar2(interp, (char*)"Config", (char*)"cold_boot", TCL_GLOBAL_ONLY)) {
     int cb = atoi(v);
     g_config.cold_boot = (cb <= 0) ? 0 : (cb >= 2 ? 2 : 1);
@@ -68,6 +69,7 @@ static void sync_tcl_config_paths(Tcl_Interp* interp) {
   sync_str("task2",         g_config.task2,        sizeof(g_config.task2));
   sync_str("preload_decb",  g_config.preload_decb, sizeof(g_config.preload_decb));
   sync_str("disk_rom",      g_config.disk_rom,     sizeof(g_config.disk_rom));
+  sync_str("becker_init",   g_config.becker_init,  sizeof(g_config.becker_init));
   apply_pak_drive_overrides(interp);
 }
 

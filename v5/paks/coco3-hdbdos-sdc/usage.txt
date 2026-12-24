@@ -1,0 +1,23 @@
+coco3-hdbdos-sdc.pak -- CoCo 3 HDB-DOS 1.5 with CoCoSDC Virtual Hard Disks + Floppies
+Boards: tfr911h, centipede32z (on real CoCo 3 or "Become CoCo 3" on CoCo 2)
+
+Usage:
+  ./tether.sh [-sdc <dir>] coco3-hdbdos-sdc.pak [options]
+
+Options:
+  -sdc <dir>                 Mount a host directory as CoCoSDC SD card root
+                             (runs startup.cfg / SDCEXP unless run=none)
+  coco2 | coco3              Override detected host machine
+  128k | 256k | 512k | 2m    Emulated GIME RAM size (TFR/911H & CoCo 2 host)
+  run=auto|sdcx              Default: run startup.cfg when -sdc is given
+  run=none | run=            Drop to BASIC OK and skip startup.cfg auto-mount
+  run=dos                    Auto-type DOS at BASIC prompt
+  vhd0=<file> vhd1=<file>    Override CoCoSDC VHD 0 / 1 images
+  drive0=<file> drive1=...   Override emulated WD1773 floppy images
+  cold | warm                Force cold boot or preserve CoCo 3 RAM
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh coco3-hdbdos-sdc.pak
+  ./tether.sh -sdc ~/CoCoSDC coco3-hdbdos-sdc.pak cold
+  ./tether.sh -sdc ~/CoCoSDC coco3-hdbdos-sdc.pak run=none

@@ -1,0 +1,20 @@
+coco2-hdbdos-sdc.pak -- CoCo 2 HDB-DOS 1.5 with CoCoSDC Virtual Hard Disks + Floppies
+Boards: tfr911h, centipede32z (on CoCo 2)
+
+Usage:
+  ./tether.sh [-sdc <dir>] coco2-hdbdos-sdc.pak [options]
+
+Options:
+  -sdc <dir>                 Mount a host directory as CoCoSDC SD card root
+                             (runs startup.cfg / SDCEXP unless run=none)
+  run=auto|sdcx              Default: run startup.cfg when -sdc is given
+  run=none | run=            Drop to BASIC OK and skip startup.cfg auto-mount
+  run=dos                    Auto-type DOS at BASIC prompt
+  vhd0=<file> vhd1=<file>    Override CoCoSDC VHD 0 / 1 images
+  drive0=<file> drive1=...   Override emulated WD1773 floppy images
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh coco2-hdbdos-sdc.pak
+  ./tether.sh -sdc ~/CoCoSDC coco2-hdbdos-sdc.pak
+  ./tether.sh -sdc ~/CoCoSDC coco2-hdbdos-sdc.pak run=none

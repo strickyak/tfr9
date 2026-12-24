@@ -1,0 +1,15 @@
+on9-fuzix-multicomp09.pak -- FUZIX 6809 (multicomp09)
+Boards: tfr911h
+
+Usage:
+  ./tether.sh on9-fuzix-multicomp09.pak [options]
+
+Options:
+  drive0=<file> (or d0=...)  Override FUZIX root disk image
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Notes:
+  Quit tether with ^] (Ctrl-C is passed through to FUZIX).
+
+Examples:
+  ./tether.sh on9-fuzix-multicomp09.pak

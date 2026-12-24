@@ -1,0 +1,31 @@
+coco3-hdbdos-becker.pak -- CoCo 3 HDB-DOS 1.5 (Becker DriveWire + FujiNet + 2 Floppies)
+Boards: tfr911h, centipede32z (on real CoCo 3 or "Become CoCo 3" on CoCo 2)
+
+Usage:
+  ./tether.sh coco3-hdbdos-becker.pak [options]
+
+Options:
+  coco2 | coco3              Override detected host machine
+  128k | 256k | 512k | 2m    Emulated GIME RAM size (TFR/911H & CoCo 2 host)
+  run=auto|none              HDB-DOS BASIC OK prompt with hdb_dw0.dsk (default)
+  run=fuji                   Boot FujiNet CONFIG disk selector (autorun.dsk)
+  run=lobby                  Boot FujiNet Game Lobby over TNFS
+  run=dos                    Auto-type DOS at BASIC prompt
+  hat                        Use physical ESP32 FujiNet Hat on UART0 instead
+                             of USB FoggyNet (suppresses FoggyNet server)
+  dw0=<file> .. dw3=<file>   Override FoggyNet DriveWire slot 0..3 images
+  drive0=<file> drive1=...   Override emulated WD1773 floppy images
+  cold | warm                Force cold boot or preserve CoCo 3 RAM
+  -foggynet-log              Print FoggyNet DriveWire/FujiNet wire log
+  -pak-state <dir>           Persist disks and FoggyNet SD/config across runs
+
+Note:
+  On a real CoCo 2, use coco2-hdbdos-becker.pak for run=fuji / run=lobby
+  (CoCo 3 CONFIG's MAIN3.BIN pokes $FFD9 double-speed, which locks a real
+  CoCo 2 SAM chip at 1.79 MHz until power-cycled).
+
+Examples:
+  ./tether.sh coco3-hdbdos-becker.pak
+  ./tether.sh coco3-hdbdos-becker.pak run=fuji
+  ./tether.sh coco3-hdbdos-becker.pak run=lobby
+  ./tether.sh coco3-hdbdos-becker.pak hat run=fuji cold

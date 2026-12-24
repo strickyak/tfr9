@@ -46,13 +46,16 @@ const (
 
 // Options configures a foggynet Server instance.
 type Options struct {
-	StateDir     string
-	Logger       func(format string, args ...any)
-	HTTP         *http.Client
-	InitialDisks [maxDeviceSlots]string // Optional pre-mounted DriveWire disk image host paths (slots 0..3).
+	StateDir       string
+	Logger         func(format string, args ...any)
+	HTTP           *http.Client
+	InitialDisks   [maxDeviceSlots]string // Optional pre-mounted DriveWire disk image host paths (slots 0..3).
+	BootConfig     bool                   // If true, mount boot disk (autorun.dsk or lobby.dsk) into slot 0 on start and OP_RESET.
+	BootMode       byte                   // 0 = CONFIG (autorun.dsk), 1 = mount-and-boot, 2 = Lobby (tnfs://tnfs.fujinet.online/COCO/lobby.dsk).
+	ConfigDiskPath string                 // Host path to read-only autorun.dsk for BootMode 0.
 }
 
-// Server processes a DriveWire + FujiNet byte stream (from Becker port $FF45-$FF46).
+// Server processes a DriveWire + FujiNet byte stream (from Becker port $FF41-$FF42 / $FF45-$FF46).
 type Server struct {
 	r          io.Reader
 	w          io.Writer
@@ -61,11 +64,16 @@ type Server struct {
 	logger     func(format string, args ...any)
 	httpClient *http.Client
 
-	cfg         persistedConfig
-	hostMounted [maxHostSlots]bool
-	hostPrefix  [maxHostSlots]string
-	tnfsClients [maxHostSlots]*TNFSClient
-	disks       [maxDeviceSlots]mountedDisk
+	cfg            persistedConfig
+	hostMounted    [maxHostSlots]bool
+	hostPrefix     [maxHostSlots]string
+	tnfsClients    [maxHostSlots]*TNFSClient
+	disks          [maxDeviceSlots]mountedDisk
+	bootConfig     bool
+	bootMode       byte
+	configDiskPath string
+	bootDiskActive bool // true when disks[0] currently holds autorun.dsk / lobby.dsk rather than DeviceSlots[0]
+	deviceEnabled  [256]bool
 
 	dirOpen  bool
 	dirItems []DirItem
@@ -77,13 +85,17 @@ type Server struct {
 	akKey     byte
 	akMode    byte
 
+	hashData   []byte
+	hashOutput []byte
+	base64Buf  []byte
+
 	fujiLastErr  byte
 	fujiLastResp []byte
 
 	netUnits map[byte]*netUnit
 }
 
-// NewServer creates and initializes a foggynet Server over rx (6309 -> foggynet) and tx (foggynet -> 6309).
+// NewServer creates and initializes a foggynet Server over rx (6309/6809 -> foggynet) and tx (foggynet -> 6309/6809).
 func NewServer(rx io.Reader, tx io.Writer, opts Options) *Server {
 	hc := opts.HTTP
 	if hc == nil {
@@ -92,16 +104,27 @@ func NewServer(rx io.Reader, tx io.Writer, opts Options) *Server {
 		}
 	}
 	s := &Server{
-		r:           rx,
-		w:           tx,
-		stateDir:    opts.StateDir,
-		logger:      opts.Logger,
-		httpClient:  hc,
-		fujiLastErr: ndevStatusSuccess,
-		netUnits:    make(map[byte]*netUnit),
+		r:              rx,
+		w:              tx,
+		stateDir:       opts.StateDir,
+		logger:         opts.Logger,
+		httpClient:     hc,
+		bootConfig:     opts.BootConfig,
+		bootMode:       opts.BootMode,
+		configDiskPath: opts.ConfigDiskPath,
+		fujiLastErr:    ndevStatusSuccess,
+		netUnits:       make(map[byte]*netUnit),
+	}
+	for i := range s.deviceEnabled {
+		s.deviceEnabled[i] = true
 	}
 	s.loadOrInitConfig()
 	s.mountInitialDisks(opts.InitialDisks)
+	if s.bootConfig && opts.InitialDisks[0] == "" {
+		if err := s.insertBootDevice(s.bootMode); err != nil {
+			s.logf("boot device (mode=%d) mount warning: %v", s.bootMode, err)
+		}
+	}
 	return s
 }
 
@@ -205,8 +228,16 @@ func (s *Server) Serve() error {
 		}
 
 		switch op {
-		case opNOP, opInit, opTerm, opPrintFlush, opReset1, opReset2, opReset3:
+		case opNOP, opInit, opTerm, opPrintFlush:
 			// No-op commands with zero trailing bytes.
+
+		case opReset1, opReset2, opReset3:
+			// DriveWire OP_RESET: restore boot disk if boot_config is enabled.
+			if s.bootConfig && (s.configDiskPath != "" || s.bootMode == 2) {
+				if err := s.insertBootDevice(s.bootMode); err != nil {
+					s.logf("DW OP_RESET insertBootDevice(%d): %v", s.bootMode, err)
+				}
+			}
 
 		case opDWInit: // 'Z' + 1B client version -> 0x04
 			if _, err := s.readExact(1); err != nil {
@@ -352,6 +383,9 @@ func (s *Server) handleReadEx() error {
 		if gotSum != wantSum {
 			rc = 243 // Checksum error
 		}
+	}
+	if rc != 0x00 || lsn == 0 || lsn == 306 {
+		s.logf("DW READEX drv=%d lsn=%d rc=0x%02X", drv, lsn, rc)
 	}
 	return s.writeBytes([]byte{rc})
 }

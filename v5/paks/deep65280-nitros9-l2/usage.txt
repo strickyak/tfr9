@@ -1,0 +1,15 @@
+deep65280-nitros9-l2.pak -- NitrOS-9 Level 2 (deep65280) direct boot
+Boards: tfr911h, centipede32z (on CoCo 2 or real CoCo 3)
+
+Usage:
+  ./tether.sh deep65280-nitros9-l2.pak [options]
+
+Options:
+  coco2 | coco3              Override detected host machine (Centipede 32z)
+  128k | 256k | 512k | 2m    Emulated GIME RAM size (TFR/911H & CoCo 2 host)
+  drive0=<file> (or d0=...)  Override OS-9 RBF drive 0 image
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh deep65280-nitros9-l2.pak
+  ./tether.sh deep65280-nitros9-l2.pak 512k

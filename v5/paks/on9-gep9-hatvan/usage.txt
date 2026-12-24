@@ -1,0 +1,15 @@
+on9-gep9-hatvan.pak -- Hatvan OS on TFR/911H (gep9 engine)
+Boards: tfr911h
+
+Usage:
+  ./tether.sh on9-gep9-hatvan.pak [options]
+
+Options:
+  drive0=<file> (or d0=...)  Override Hatvan disk 0 image
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Notes:
+  Quit tether with ^] (Ctrl-C is passed through to Hatvan).
+
+Examples:
+  ./tether.sh on9-gep9-hatvan.pak

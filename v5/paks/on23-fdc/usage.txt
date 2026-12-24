@@ -1,0 +1,16 @@
+on23-fdc.pak -- Minimal Passive-Boot FDC + Disk 1.1 ROM Cartridge
+Boards: centipede32z (on real CoCo 3, CoCo 2, or CoCo 1)
+
+Usage:
+  ./tether.sh on23-fdc.pak [options]
+
+Options:
+  coco1 | coco2 | coco3      Override detected host machine
+  drive0=<file> (or d0=...)  Override floppy Drive 0 image (also drive1..3)
+  trace | notrace            Enable write tracing or disable tracing (default)
+  cold | warm                Force cold boot or preserve CoCo 3 RAM
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh on23-fdc.pak
+  ./tether.sh on23-fdc.pak drive0=~/my.dsk cold

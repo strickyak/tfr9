@@ -299,12 +299,161 @@ func (pm *PakMount) extractMemberTo(memberName, dstPath string) error {
 // CoCo 3 motherboard host ("coco3"), which requires BOOT_REQ_FLAG_PASSIVE on Centipede 32z
 // so gspoon does not actively drive the CoCo 3 bus before run.tcl launches gerbil_io / gerbil_fdc.
 func pakArgvRequestsCoco3Host(argv []string) bool {
+	return pakArgvHasToken(argv, "coco3")
+}
+
+func pakArgvHasToken(argv []string, tok string) bool {
 	for _, a := range argv {
-		if strings.EqualFold(strings.TrimSpace(a), "coco3") {
+		if strings.EqualFold(strings.TrimSpace(a), tok) {
 			return true
 		}
 	}
 	return false
+}
+
+func isPakHelpToken(arg string) bool {
+	switch strings.ToLower(strings.TrimSpace(arg)) {
+	case "help", "-help", "--help", "h", "-h", "--h", "run=help", "-run=help", "--run=help":
+		return true
+	}
+	return false
+}
+
+func looksLikePakPath(arg string) bool {
+	if arg == "" || strings.HasPrefix(arg, "-") {
+		return false
+	}
+	if strings.HasSuffix(strings.ToLower(arg), ".pak") {
+		return true
+	}
+	fi, err := os.Stat(arg)
+	if err == nil && fi.IsDir() {
+		if _, err1 := os.Stat(filepath.Join(arg, "run.tcl")); err1 == nil {
+			if _, err2 := os.Stat(filepath.Join(arg, "manifest.txt")); err2 == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// detectPakHelpRequest pre-scans CLI args (before flag.Parse) so both
+// `./tether.sh foo.pak -h` and `./tether.sh -pak foo.pak --help` print the
+// .pak's usage.txt without touching any serial port or hardware.
+func detectPakHelpRequest(args []string) (pakPath string, wantsHelp bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		lower := strings.ToLower(a)
+		if isPakHelpToken(a) {
+			wantsHelp = true
+			continue
+		}
+		if lower == "-run" || lower == "--run" {
+			if i+1 < len(args) {
+				i++
+				if strings.EqualFold(strings.TrimSpace(args[i]), "help") {
+					wantsHelp = true
+				}
+			}
+			continue
+		}
+		if lower == "-pak" || lower == "--pak" {
+			if i+1 < len(args) {
+				i++
+				pakPath = args[i]
+			}
+			continue
+		}
+		if strings.HasPrefix(lower, "-pak=") {
+			pakPath = a[len("-pak="):]
+			continue
+		}
+		if strings.HasPrefix(lower, "--pak=") {
+			pakPath = a[len("--pak="):]
+			continue
+		}
+		if pakPath == "" && looksLikePakPath(a) {
+			pakPath = a
+		}
+	}
+	return pakPath, pakPath != "" && wantsHelp
+}
+
+// ReadPakHelp reads usage.txt from a .pak ZIP archive or unpacked directory,
+// falling back to README.md, and finally to a brief summary of manifest.txt.
+func ReadPakHelp(pakPath string) (string, error) {
+	absPath, err := filepath.Abs(pakPath)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(absPath)
+	if err != nil {
+		return "", fmt.Errorf("pak %q: %w", pakPath, err)
+	}
+	pm := &PakMount{
+		HostPath: absPath,
+		IsDir:    fi.IsDir(),
+		BaseName: filepath.Base(absPath),
+	}
+	if b, ok := pm.readMemberBytes("usage.txt"); ok {
+		return string(b), nil
+	}
+	if b, ok := pm.readMemberBytes("README.md"); ok {
+		return string(b), nil
+	}
+	if b, ok := pm.readMemberBytes("manifest.txt"); ok {
+		m := parseManifestReader(strings.NewReader(string(b)))
+		var sb strings.Builder
+		name := m.Name
+		if name == "" {
+			name = pm.BaseName
+		}
+		fmt.Fprintf(&sb, "%s", name)
+		if m.Description != "" {
+			fmt.Fprintf(&sb, " -- %s", m.Description)
+		}
+		sb.WriteString("\n")
+		if len(m.Boards) > 0 {
+			fmt.Fprintf(&sb, "Boards: %s\n", strings.Join(m.Boards, ", "))
+		}
+		fmt.Fprintf(&sb, "Usage: ./tether.sh %s [options]\n", pm.BaseName)
+		return sb.String(), nil
+	}
+	return fmt.Sprintf("%s: no usage.txt or README.md found in pak\n", pm.BaseName), nil
+}
+
+// extractPakRunMode resolves the universal run=<X> parameter from positional pak argv
+// and/or the -run=<X> CLI flag. Default is "auto"; empty value ("run=") normalizes to "none".
+// When an explicit run mode is given, normalizedArgv contains a single canonical "run=<mode>".
+func extractPakRunMode(argv []string, flagRun string, hasFlagRun bool) (runMode string, hasExplicit bool, normalizedArgv []string) {
+	runMode = "auto"
+	if hasFlagRun {
+		hasExplicit = true
+		v := strings.TrimSpace(flagRun)
+		if v == "" || strings.EqualFold(v, "none") {
+			runMode = "none"
+		} else {
+			runMode = v
+		}
+	}
+	out := make([]string, 0, len(argv)+1)
+	for _, a := range argv {
+		if eq := strings.IndexByte(a, '='); eq > 0 && strings.EqualFold(strings.TrimSpace(a[:eq]), "run") {
+			hasExplicit = true
+			v := strings.TrimSpace(a[eq+1:])
+			if v == "" || strings.EqualFold(v, "none") {
+				runMode = "none"
+			} else {
+				runMode = v
+			}
+			continue
+		}
+		out = append(out, a)
+	}
+	if hasExplicit {
+		out = append(out, "run="+runMode)
+	}
+	return runMode, hasExplicit, out
 }
 
 // CleanupPak removes temporary writable staging directories on exit.
@@ -336,12 +485,17 @@ func ResolvePakDiskPath(name string) string {
 			if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
 				return cand
 			}
-		} else if activePak.RwDir != "" {
-			// Extract a copy from the .pak archive so foggynet can open it as an os.File.
-			dst := filepath.Join(activePak.RwDir, name)
-			if err := os.MkdirAll(filepath.Dir(dst), 0755); err == nil {
-				if err := activePak.extractMemberTo(name, dst); err == nil {
-					return dst
+		} else {
+			if activePak.RwDir == "" {
+				_ = activePak.ensureRwDir(*PAK_STATE_DIR)
+			}
+			if activePak.RwDir != "" {
+				// Extract a copy from the .pak archive so foggynet can open it as an os.File.
+				dst := filepath.Join(activePak.RwDir, name)
+				if err := os.MkdirAll(filepath.Dir(dst), 0755); err == nil {
+					if err := activePak.extractMemberTo(name, dst); err == nil {
+						return dst
+					}
 				}
 			}
 		}
@@ -782,6 +936,11 @@ func (pm *PakMount) ParsePakHooks(argv []string) (*PakHooks, error) {
 		switch k {
 		case "nostartup":
 			h.NoStartup = (v == "1" || strings.EqualFold(v, "true"))
+		case "run":
+			rv := strings.TrimSpace(v)
+			if rv == "" || strings.EqualFold(rv, "none") {
+				h.NoStartup = true
+			}
 		case "startup":
 			argStartupPath = v
 		case "startup_cmd":

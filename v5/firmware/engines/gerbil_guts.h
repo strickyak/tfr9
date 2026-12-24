@@ -756,6 +756,7 @@ FORCE_INLINE void GerbilForegroundLoop() {
   // next read cycle's post-put idle window (~700 ns slack) to eliminate atomic barriers
   // and Core-0 SRAM contention on the critical write->read path.
   uint32_t pending_write_chore = 0;
+  bool saw_reset_high = false;
 
   while (true) {
     const uint signals = gerbil_program_get_word(pio, sm);
@@ -905,7 +906,11 @@ gerbil_drum_post_cycle:
     GerbilFlowControlCheck(true);
 
     // CoCo physical RESET button pressed -> notify Core 0 to reboot cleanly!
-    if (unlikely((signals & (1u << G_RESET)) == 0)) {
+    // Wait until G_RESET has been observed high at least once so releasing G_RESET
+    // after passive_wait never false-triggers while the CoCo RC reset cap charges up.
+    if (likely((signals & (1u << G_RESET)) != 0)) {
+      saw_reset_high = true;
+    } else if (unlikely(saw_reset_high)) {
       coco_running = false;
       (void)fg2bg.push((uint)FG2BG_HOST_RESET << 24);
       while (true) {

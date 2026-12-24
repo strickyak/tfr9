@@ -175,8 +175,13 @@ This directory contains unmodified third-party binaries for flashing a
 FujiNet CoCo ESP32-DevKitC hat (Linux x86_64/amd64):
 
   - bootloader.bin, partitions.bin, firmware.bin, littlefs.bin
-    Built from fujinet-firmware (GNU General Public License v3; see COPYING).
-    Source: https://github.com/FujiNetWIFI/fujinet-firmware
+    (littlefs.bin includes FujiNet CoCo CONFIG autorun.dsk)
+    Built from fujinet-firmware / fujinet-config / fujinet-lib
+    (GNU General Public License v3; see COPYING).
+    Source:
+      https://github.com/FujiNetWIFI/fujinet-firmware (commit 6779002aa00d23ea182c124b096585a4b7c68e97)
+      https://github.com/FujiNetWIFI/fujinet-config   (commit 2cb4ba00c2941b41f0fab6fa310d6d0591a46f7e)
+      https://github.com/FujiNetWIFI/fujinet-lib      (commit 52f55b24ac7a160e6a0b3249333251d2f6ca11e4)
 
   - esptool
     Espressif esptool standalone Linux x86_64 binary (GNU General Public

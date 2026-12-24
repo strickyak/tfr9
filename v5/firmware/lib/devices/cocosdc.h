@@ -243,6 +243,7 @@ inline void SetDrivePath(int drv, const char* vfs_path, bool sync_floppy) {
 inline void LoadStartupCfg(Coro* self_coro) {
   if (sdc_startup_loaded || sdc_root_path.empty()) return;
   sdc_startup_loaded = true;
+  if (g_config.sdc_skip_startup) return;
   std::string cfg_path = sdc_root_path + "/startup.cfg";
   vfs_file_t f;
   if (vfs_file_open(&f, cfg_path, LFS_O_RDONLY) < 0) return;

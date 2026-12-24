@@ -1,0 +1,8 @@
+on9-turbo9os.pak -- Turbo9OS on TFR/911H (built-in ROM)
+Boards: tfr911h
+
+Usage:
+  ./tether.sh on9-turbo9os.pak
+
+Examples:
+  ./tether.sh on9-turbo9os.pak

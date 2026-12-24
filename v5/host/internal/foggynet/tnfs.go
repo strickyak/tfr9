@@ -515,11 +515,12 @@ func (c *TNFSClient) statLocked(fullPath string) (isDir bool, size uint32, mtime
 
 // TNFSFile wraps an open remote disk image over TNFS with a small sector cache.
 type TNFSFile struct {
-	client   *TNFSClient
-	fd       byte
-	writable bool
-	size     uint32
-	cache    map[uint32][256]byte
+	client     *TNFSClient
+	fd         byte
+	writable   bool
+	size       uint32
+	dataOffset uint64
+	cache      map[uint32][256]byte
 }
 
 func (c *TNFSClient) OpenFile(filePath string, writable bool) (*TNFSFile, error) {
@@ -553,13 +554,121 @@ func (c *TNFSClient) OpenFile(filePath string, writable bool) (*TNFSFile, error)
 	if statErr != nil {
 		sz = 0xFFFFFFFF
 	}
+	fd := resp[5]
+	var dataOffset uint64
+	lower := strings.ToLower(clean)
+	if sz != 0xFFFFFFFF && (strings.HasSuffix(lower, ".jvc") || strings.HasSuffix(lower, ".vdk")) {
+		var hdr []byte
+		if strings.HasSuffix(lower, ".vdk") {
+			var readReq [3]byte
+			readReq[0] = fd
+			binary.LittleEndian.PutUint16(readReq[1:3], 16)
+			if rresp, rerr := c.rpcLocked(tnfsCmdRead, readReq[:]); rerr == nil && len(rresp) >= 7 && rresp[4] == 0x00 {
+				got := int(binary.LittleEndian.Uint16(rresp[5:7]))
+				if 7+got <= len(rresp) {
+					hdr = rresp[7 : 7+got]
+				}
+			}
+		}
+		dataOffset = uint64(detectDiskDataOffset(clean, int64(sz), hdr))
+	}
 	return &TNFSFile{
-		client:   c,
-		fd:       resp[5],
-		writable: writable,
-		size:     sz,
-		cache:    make(map[uint32][256]byte),
+		client:     c,
+		fd:         fd,
+		writable:   writable,
+		size:       sz,
+		dataOffset: dataOffset,
+		cache:      make(map[uint32][256]byte),
 	}, nil
+}
+
+// ReadAllFile downloads a complete file from the TNFS server (up to 4 MiB).
+func (c *TNFSClient) ReadAllFile(filePath string) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	clean := cleanTNFSPath(filePath)
+	req := make([]byte, 4+len(clean)+1)
+	binary.LittleEndian.PutUint16(req[0:2], 0x0001) // O_RDONLY
+	copy(req[4:], clean)
+	resp, err := c.rpcLocked(tnfsCmdOpen, req)
+	if err != nil {
+		return nil, err
+	}
+	if len(resp) < 6 || resp[4] != 0x00 {
+		return nil, fmt.Errorf("tnfs open %q failed", clean)
+	}
+	fd := resp[5]
+	defer func() { _, _ = c.rpcLocked(tnfsCmdClose, []byte{fd}) }()
+
+	var out []byte
+	const maxCopyBytes = 4 * 1024 * 1024
+	for len(out) < maxCopyBytes {
+		var readReq [3]byte
+		readReq[0] = fd
+		binary.LittleEndian.PutUint16(readReq[1:3], 512)
+		rresp, rerr := c.rpcLocked(tnfsCmdRead, readReq[:])
+		if rerr != nil {
+			return nil, rerr
+		}
+		if len(rresp) < 5 {
+			break
+		}
+		if rresp[4] == tnfsErrEOF {
+			break
+		}
+		if rresp[4] != 0x00 || len(rresp) < 7 {
+			return nil, fmt.Errorf("tnfs read %q failed (status 0x%02X)", clean, rresp[4])
+		}
+		got := int(binary.LittleEndian.Uint16(rresp[5:7]))
+		if got == 0 {
+			break
+		}
+		if 7+got > len(rresp) {
+			got = len(rresp) - 7
+		}
+		out = append(out, rresp[7:7+got]...)
+	}
+	return out, nil
+}
+
+// WriteAllFile uploads a complete file to the TNFS server (creating/truncating it).
+func (c *TNFSClient) WriteAllFile(filePath string, data []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	clean := cleanTNFSPath(filePath)
+	req := make([]byte, 4+len(clean)+1)
+	// O_WRONLY (0x0002) | O_CREAT (0x0100) | O_TRUNC (0x0200)
+	binary.LittleEndian.PutUint16(req[0:2], 0x0302)
+	binary.LittleEndian.PutUint16(req[2:4], 0644)
+	copy(req[4:], clean)
+	resp, err := c.rpcLocked(tnfsCmdOpen, req)
+	if err != nil {
+		return err
+	}
+	if len(resp) < 6 || resp[4] != 0x00 {
+		return fmt.Errorf("tnfs create %q failed", clean)
+	}
+	fd := resp[5]
+	defer func() { _, _ = c.rpcLocked(tnfsCmdClose, []byte{fd}) }()
+
+	for off := 0; off < len(data); off += 512 {
+		end := off + 512
+		if end > len(data) {
+			end = len(data)
+		}
+		chunk := data[off:end]
+		wreq := make([]byte, 3+len(chunk))
+		wreq[0] = fd
+		binary.LittleEndian.PutUint16(wreq[1:3], uint16(len(chunk)))
+		copy(wreq[3:], chunk)
+		wresp, werr := c.rpcLocked(tnfsCmdWrite, wreq)
+		if werr != nil || len(wresp) < 5 || wresp[4] != 0x00 {
+			return fmt.Errorf("tnfs write %q failed", clean)
+		}
+	}
+	return nil
 }
 
 func (f *TNFSFile) ReadSector(lsn uint32) ([256]byte, byte) {
@@ -570,7 +679,7 @@ func (f *TNFSFile) ReadSector(lsn uint32) ([256]byte, byte) {
 	if sec, ok := f.cache[lsn]; ok {
 		return sec, 0x00
 	}
-	off := uint64(lsn) * 256
+	off := f.dataOffset + uint64(lsn)*256
 	if f.size != 0xFFFFFFFF && off >= uint64(f.size) {
 		return zero, 211 // DriveWire EOF
 	}
@@ -617,7 +726,7 @@ func (f *TNFSFile) WriteSector(lsn uint32, sec [256]byte) byte {
 	f.client.mu.Lock()
 	defer f.client.mu.Unlock()
 
-	off := uint64(lsn) * 256
+	off := f.dataOffset + uint64(lsn)*256
 	var seekReq [6]byte
 	seekReq[0] = f.fd
 	seekReq[1] = 0 // SEEK_SET

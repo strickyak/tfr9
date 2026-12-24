@@ -437,3 +437,243 @@ func TestInitialDisksDriveWire(t *testing.T) {
 		t.Fatalf("LSN 1261 verify failed: rc=0x%02x got=%q", rc[0], string(sec[:18]))
 	}
 }
+
+func TestFujiBootConfigNewDiskCopyHashBase64AndUDP(t *testing.T) {
+	tmp := t.TempDir()
+	autorunPath := filepath.Join(tmp, "autorun.dsk")
+	autorunData := make([]byte, 161280)
+	copy(autorunData[0:], "AUTORUN-CONFIG-SECTOR-0")
+	if err := os.WriteFile(autorunPath, autorunData, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	srv := NewServer(c2sR, s2cW, Options{
+		StateDir:       filepath.Join(tmp, "state"),
+		BootConfig:     true,
+		BootMode:       0,
+		ConfigDiskPath: autorunPath,
+	})
+	defer srv.Close()
+	go func() { _ = srv.Serve() }()
+	defer c2sW.Close()
+
+	fujiErr := func() byte {
+		_, _ = c2sW.Write([]byte{0xE2, 0x02})
+		var b [1]byte
+		if _, err := io.ReadFull(s2cR, b[:]); err != nil {
+			t.Fatal(err)
+		}
+		return b[0]
+	}
+	fujiResp := func(n int) []byte {
+		_, _ = c2sW.Write([]byte{0xE2, 0x01})
+		b := make([]byte, n)
+		if _, err := io.ReadFull(s2cR, b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	readSec0 := func() ([]byte, byte) {
+		_, _ = c2sW.Write([]byte{0xD2, 0, 0, 0, 0})
+		sec := make([]byte, 256)
+		if _, err := io.ReadFull(s2cR, sec); err != nil {
+			t.Fatal(err)
+		}
+		var csum [2]byte
+		binary.BigEndian.PutUint16(csum[:], drivewireChecksum(sec))
+		_, _ = c2sW.Write(csum[:])
+		var rc [1]byte
+		if _, err := io.ReadFull(s2cR, rc[:]); err != nil {
+			t.Fatal(err)
+		}
+		return sec, rc[0]
+	}
+
+	// 1. autorun.dsk is mounted on Drive 0 at boot, while DeviceSlots[0] stays empty/unmounted.
+	sec, rc := readSec0()
+	if rc != 0x00 || string(sec[:23]) != "AUTORUN-CONFIG-SECTOR-0" {
+		t.Fatalf("boot autorun sector 0 mismatch: rc=0x%02X got=%q", rc, string(sec[:23]))
+	}
+	_, _ = c2sW.Write([]byte{0xE2, 0xF2}) // READ_DEVICE_SLOTS
+	if err := fujiErr(); err != ndevStatusSuccess {
+		t.Fatalf("READ_DEVICE_SLOTS err=0x%02X", err)
+	}
+	slots := fujiResp(4 * 38)
+	if slots[0] != 0xFF || (slots[1]&diskModeMounted) != 0 {
+		t.Fatalf("expected DeviceSlot[0] empty/unmounted during bootConfig, got hs=0x%02X mode=0x%02X", slots[0], slots[1])
+	}
+
+	// 2. Host slots default to SD, tnfs.fujinet.online, apps.irata.online.
+	_, _ = c2sW.Write([]byte{0xE2, 0xF4})
+	if err := fujiErr(); err != ndevStatusSuccess {
+		t.Fatalf("READ_HOST_SLOTS err=0x%02X", err)
+	}
+	hslots := fujiResp(8 * 32)
+	if trimZeroString(hslots[0:32]) != "SD" || trimZeroString(hslots[32:64]) != "tnfs.fujinet.online" || trimZeroString(hslots[64:96]) != "apps.irata.online" {
+		t.Fatalf("unexpected default host slots: %q, %q, %q",
+			trimZeroString(hslots[0:32]), trimZeroString(hslots[32:64]), trimZeroString(hslots[64:96]))
+	}
+
+	// 3. FUJI_NEW_DISK (0xE7, 259B): create 1-disk blank .dsk on SD slot 0, device slot 1.
+	newReq := make([]byte, 2+259)
+	newReq[0] = 0xE2
+	newReq[1] = 0xE7
+	newReq[2] = 1 // numDisks
+	newReq[3] = 0 // hostSlot = SD
+	newReq[4] = 1 // deviceSlot = 1
+	copy(newReq[5:], "blank.dsk")
+	_, _ = c2sW.Write(newReq)
+	if err := fujiErr(); err != ndevStatusSuccess {
+		t.Fatalf("FUJI_NEW_DISK failed: 0x%02X", err)
+	}
+	fi, err := os.Stat(filepath.Join(tmp, "state", "sd", "blank.dsk"))
+	if err != nil || fi.Size() != 161280 {
+		t.Fatalf("blank.dsk stat: err=%v size=%d", err, fi.Size())
+	}
+
+	// 4. FUJI_COPY_FILE (0xD8): copy blank.dsk -> copy.dsk on SD host 0.
+	copyReq := make([]byte, 2+2+256)
+	copyReq[0] = 0xE2
+	copyReq[1] = 0xD8
+	copyReq[2] = 0 // src hostSlot
+	copyReq[3] = 0 // dst hostSlot
+	copy(copyReq[4:], "blank.dsk|sub/copy.dsk")
+	_, _ = c2sW.Write(copyReq)
+	if err := fujiErr(); err != ndevStatusSuccess {
+		t.Fatalf("FUJI_COPY_FILE failed: 0x%02X", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "state", "sd", "sub", "copy.dsk")); err != nil {
+		t.Fatalf("copied file missing: %v", err)
+	}
+
+	// 5. FUJI_CONFIG_BOOT (0xD9) = 0 unmounts autorun.dsk when DeviceSlot[0] is empty.
+	_, _ = c2sW.Write([]byte{0xE2, 0xD9, 0x00})
+	if err := fujiErr(); err != ndevStatusSuccess {
+		t.Fatalf("CONFIG_BOOT(0) failed: 0x%02X", err)
+	}
+	_, rc = readSec0()
+	if rc != 0xF6 {
+		t.Fatalf("expected Drive 0 not ready (0xF6) after CONFIG_BOOT(0), got 0x%02X", rc)
+	}
+
+	// 6. FUJI_SET_BOOT_MODE (0xD6) = 0 + OP_RESET restores autorun.dsk.
+	_, _ = c2sW.Write([]byte{0xE2, 0xD6, 0x00})
+	if err := fujiErr(); err != ndevStatusSuccess {
+		t.Fatalf("SET_BOOT_MODE(0) failed: 0x%02X", err)
+	}
+	_, _ = c2sW.Write([]byte{0xFF}) // OP_RESET
+	sec, rc = readSec0()
+	if rc != 0x00 || string(sec[:23]) != "AUTORUN-CONFIG-SECTOR-0" {
+		t.Fatalf("OP_RESET autorun restore failed: rc=0x%02X", rc)
+	}
+
+	// 7. Device enable/disable (0xD1 / 0xD4 / 0xD5)
+	_, _ = c2sW.Write([]byte{0xE2, 0xD4, 0x31})
+	if err := fujiErr(); err != ndevStatusSuccess {
+		t.Fatalf("DISABLE_DEVICE failed")
+	}
+	_, _ = c2sW.Write([]byte{0xE2, 0xD1, 0x31})
+	_ = fujiErr()
+	if got := fujiResp(1)[0]; got != 0 {
+		t.Fatalf("expected device 0x31 disabled (0), got %d", got)
+	}
+	_, _ = c2sW.Write([]byte{0xE2, 0xD5, 0x31})
+	_ = fujiErr()
+	_, _ = c2sW.Write([]byte{0xE2, 0xD1, 0x31})
+	_ = fujiErr()
+	if got := fujiResp(1)[0]; got != 1 {
+		t.Fatalf("expected device 0x31 enabled (1), got %d", got)
+	}
+
+	// 8. Base64 encode + decode round-trip & SHA256 hex digest
+	msg := []byte("hello coco")
+	b64In := append([]byte{0xE2, 0xD0, 0x00, byte(len(msg))}, msg...)
+	_, _ = c2sW.Write(b64In)
+	_ = fujiErr()
+	_, _ = c2sW.Write([]byte{0xE2, 0xCF}) // ENCODE_COMPUTE
+	_ = fujiErr()
+	_, _ = c2sW.Write([]byte{0xE2, 0xCE}) // ENCODE_LENGTH
+	_ = fujiErr()
+	encLen := binary.BigEndian.Uint32(fujiResp(4))
+	_, _ = c2sW.Write([]byte{0xE2, 0xCD}) // ENCODE_OUTPUT
+	_ = fujiErr()
+	encOut := string(fujiResp(int(encLen)))
+	if encOut != "aGVsbG8gY29jbw==" {
+		t.Fatalf("base64 encode = %q, want aGVsbG8gY29jbw==", encOut)
+	}
+
+	hashIn := append([]byte{0xE2, 0xC8, 0x00, byte(len(msg))}, msg...)
+	_, _ = c2sW.Write(hashIn)
+	_ = fujiErr()
+	_, _ = c2sW.Write([]byte{0xE2, 0xC7, 0x02}) // SHA256
+	_ = fujiErr()
+	_, _ = c2sW.Write([]byte{0xE2, 0xC6, 0x01}) // hex length
+	_ = fujiErr()
+	hlen := int(fujiResp(1)[0])
+	if hlen != 64 {
+		t.Fatalf("sha256 hex len = %d, want 64", hlen)
+	}
+	_, _ = c2sW.Write([]byte{0xE2, 0xC5, 0x01}) // hex output
+	_ = fujiErr()
+	digest := string(fujiResp(hlen))
+	if len(digest) != 64 {
+		t.Fatalf("unexpected sha256 digest %q", digest)
+	}
+
+	// 9. .jvc and .vdk header offset detection
+	if off := detectDiskDataOffset("game.jvc", 161281, []byte{18}); off != 1 {
+		t.Fatalf("jvc offset = %d, want 1", off)
+	}
+	vdkHdr := []byte{'d', 'k', 12, 0, 0x10, 0x10, 0, 0, 40, 1, 0, 0}
+	if off := detectDiskDataOffset("dragon.vdk", 184332, vdkHdr); off != 12 {
+		t.Fatalf("vdk offset = %d, want 12", off)
+	}
+
+	// 10. UDP N: echo round-trip
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 128)
+		n, addr, rerr := pc.ReadFrom(buf)
+		if rerr == nil && n > 0 {
+			_, _ = pc.WriteTo(append([]byte("ECHO:"), buf[:n]...), addr)
+		}
+	}()
+	spec := make([]byte, 256)
+	copy(spec, "N:UDP://"+pc.LocalAddr().String())
+	_, _ = c2sW.Write([]byte{0xE3, 1, 'O', 0x0C, 0x00})
+	_, _ = c2sW.Write(spec)
+	_, _ = c2sW.Write([]byte{0xE3, 1, 0x02, 0, 0})
+	var nerr [1]byte
+	_, _ = io.ReadFull(s2cR, nerr[:])
+	if nerr[0] != ndevStatusSuccess {
+		t.Fatalf("UDP OPEN failed: 0x%02X", nerr[0])
+	}
+	_, _ = c2sW.Write([]byte{0xE3, 1, 'W', 0, 4})
+	_, _ = c2sW.Write([]byte("PING"))
+	_, _ = c2sW.Write([]byte{0xE3, 1, 0x02, 0, 0})
+	_, _ = io.ReadFull(s2cR, nerr[:])
+	if nerr[0] != ndevStatusSuccess {
+		t.Fatalf("UDP WRITE failed: 0x%02X", nerr[0])
+	}
+	_, _ = c2sW.Write([]byte{0xE3, 1, 'R', 0, 9})
+	_, _ = c2sW.Write([]byte{0xE3, 1, 0x02, 0, 0})
+	_, _ = io.ReadFull(s2cR, nerr[:])
+	if nerr[0] != ndevStatusSuccess {
+		t.Fatalf("UDP READ failed: 0x%02X", nerr[0])
+	}
+	_, _ = c2sW.Write([]byte{0xE3, 1, 0x01, 0, 9})
+	echo := make([]byte, 9)
+	_, _ = io.ReadFull(s2cR, echo)
+	if string(echo) != "ECHO:PING" {
+		t.Fatalf("UDP echo = %q, want ECHO:PING", string(echo))
+	}
+	_, _ = c2sW.Write([]byte{0xE3, 1, 'C', 0, 0})
+	_, _ = c2sW.Write([]byte{0xE3, 1, 0x02, 0, 0})
+	_, _ = io.ReadFull(s2cR, nerr[:])
+}

@@ -1,0 +1,20 @@
+coco3-basic.pak -- CoCo 3 Super Extended Color BASIC 2.1
+Boards: tfr911h, centipede32z (on real CoCo 3 or "Become CoCo 3" on CoCo 2)
+
+Usage:
+  ./tether.sh coco3-basic.pak [options]
+
+Options:
+  coco2 | coco3              Override detected host machine
+  128k | 256k | 512k | 2m    Emulated GIME RAM size (TFR/911H & CoCo 2 host)
+  run=auto|none|dos|<PROG>   Autorun mode (default: auto = BASIC OK prompt;
+                             run=dos types DOS; run=<PROG> types RUN "<PROG>")
+  drive0=<file> (or d0=...)  Override floppy Drive 0 image (also drive1..3)
+  cold | warm                Force cold boot or preserve CoCo 3 RAM
+  trace=none|mirror|writes|all|allplus   Bus cycle tracing mode
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh coco3-basic.pak
+  ./tether.sh coco3-basic.pak 512k drive0=~/game.dsk run=GAME
+  ./tether.sh coco3-basic.pak cold

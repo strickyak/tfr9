@@ -231,6 +231,39 @@ if command -v decb >/dev/null 2>&1 && { [ -n "$HDB_BCK2" ] || [ -n "$HDB_BCK3" ]
   make_rsdos_vol "$HDB_WORK/s1v1.dsk" "SDC1V1.BAS" '10 PRINT "HELLO FROM COCOSDC #1 VOL 1!"'
   cat "$HDB_WORK/s1v0.dsk" "$HDB_WORK/s1v1.dsk" > "$HDB_WORK/hdb_multi1.dsk"
 
+  FN_AUTORUN=$(find_first \
+    "${V5_IMG_FUJINET_AUTORUN:-}" \
+    "$V5_ROOT/images/fujinet/autorun.dsk" \
+    "$SHELF/fujinet-firmware/data/BUILD_COCO/autorun.dsk" || true)
+  FN_COPYING=$(find_first \
+    "$V5_ROOT/images/fujinet/COPYING" \
+    "$SHELF/fujinet-firmware/LICENSE" || true)
+
+  stage_fujinet_autorun() {
+    dst=$1
+    if [ -n "$FN_AUTORUN" ]; then
+      cp "$FN_AUTORUN" "$dst/autorun.dsk"
+      if [ -n "$FN_COPYING" ]; then
+        cp "$FN_COPYING" "$dst/COPYING"
+      fi
+      cat > "$dst/NOTICE.txt" <<'EOF'
+This .pak bundles unmodified third-party FujiNet CoCo CONFIG software
+(autorun.dsk) for `run=fuji` and `run=lobby` modes.
+
+  - autorun.dsk (AUTOEXEC.BAS, LOGO.BIN, CFGLOAD.BIN, WIFI/MAIN/FILES.BIN,
+    WIFI3/MAIN3/FILES3.BIN)
+    Licensed under the GNU General Public License v3 (see COPYING).
+    Upstream source repositories:
+      https://github.com/FujiNetWIFI/fujinet-firmware
+        (data/BUILD_COCO/autorun.dsk, commit 6779002aa00d23ea182c124b096585a4b7c68e97)
+      https://github.com/FujiNetWIFI/fujinet-config
+        (CoCo CONFIG client, commit 2cb4ba00c2941b41f0fab6fa310d6d0591a46f7e)
+      https://github.com/FujiNetWIFI/fujinet-lib
+        (CoCo DriveWire/FujiNet C library, commit 52f55b24ac7a160e6a0b3249333251d2f6ca11e4)
+EOF
+    fi
+  }
+
   if [ -n "$HDB_BCK2" ]; then
     d="$STAGE_ROOT/coco2-hdbdos-becker"
     stage_pak_src coco2-hdbdos-becker "$d"
@@ -238,6 +271,7 @@ if command -v decb >/dev/null 2>&1 && { [ -n "$HDB_BCK2" ] || [ -n "$HDB_BCK3" ]
     cp "$HDB_WORK/hdb_multi0.dsk" "$d/hdb_dw0.dsk"
     cp "$HDB_WORK/floppy0.dsk"    "$d/floppy0.dsk"
     cp "$HDB_WORK/floppy1.dsk"    "$d/floppy1.dsk"
+    stage_fujinet_autorun "$d"
     pack_dir coco2-hdbdos-becker "$d"
   fi
   if [ -n "$HDB_BCK3" ]; then
@@ -260,6 +294,7 @@ PY
     cp "$HDB_WORK/hdb_multi0.dsk" "$d/hdb_dw0.dsk"
     cp "$HDB_WORK/floppy0.dsk"    "$d/floppy0.dsk"
     cp "$HDB_WORK/floppy1.dsk"    "$d/floppy1.dsk"
+    stage_fujinet_autorun "$d"
     pack_dir coco3-hdbdos-becker "$d"
   fi
   if [ -n "$HDB_SDC" ]; then

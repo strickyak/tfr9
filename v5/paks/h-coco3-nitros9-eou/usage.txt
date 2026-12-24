@@ -1,0 +1,18 @@
+h-coco3-nitros9-eou.pak -- NitrOS-9 Level 2 Ease of Use (EOU 1.0.1, H6309)
+Boards: tfr911h, centipede32z (with 6309 CPU)
+
+Usage:
+  ./tether.sh h-coco3-nitros9-eou.pak [options]
+
+Options:
+  coco2 | coco3              Override detected host machine
+  128k | 256k | 512k | 2m    Emulated GIME RAM size (default: 512k on non-coco3)
+  run=auto | run=dos         Auto-type DOS to boot NitrOS-9 EOU 6309 (default)
+  run=none | run=            Stop at BASIC OK prompt (do not type DOS)
+  drive0=<file> vhd0=<file>  Override boot floppy or EmuDsk VHD image
+  cold | warm                Force cold boot or preserve CoCo 3 RAM
+  -pak-state <dir>           Persist writable disk changes across sessions
+
+Examples:
+  ./tether.sh h-coco3-nitros9-eou.pak
+  ./tether.sh h-coco3-nitros9-eou.pak run=none

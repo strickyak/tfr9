@@ -1,0 +1,14 @@
+on23-centiscope.pak -- Passive 6809/6309 Bus Cycle Logic Analyzer
+Boards: centipede32z (on real CoCo 1, CoCo 2, or CoCo 3)
+
+Usage:
+  ./tether.sh on23-centiscope.pak [options]
+
+Options:
+  coco1 | coco2 | coco3      Override detected host machine
+  none | mirror | writes | all | allplus   Bus cycle trace mode (default: all)
+  halt | nohalt              Allow HALT# flow control (default: halt)
+
+Examples:
+  ./tether.sh on23-centiscope.pak
+  ./tether.sh on23-centiscope.pak writes nohalt

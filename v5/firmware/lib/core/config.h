@@ -72,6 +72,7 @@ struct Config {
     volatile TraceMode trace;
     volatile bool      centiscope_halt;
     volatile uint8_t   cold_boot;   // 0=warm (preserve RAM), 1=cold on launch ($FEED+$0071->0), 2=cold on launch + every RESET#
+    volatile bool      sdc_skip_startup;
 
     char             flat_img[128];
     char             drive0[128];
@@ -85,6 +86,7 @@ struct Config {
     char             task2[128];
     char             preload_decb[128];
     char             disk_rom[128];
+    char             becker_init[16];
 
     void SetAll(bool b) {
         this->become_coco3 = false;
@@ -96,6 +98,7 @@ struct Config {
         this->trace = b ? TRACE_READS_WRITES : TRACE_NONE;
         this->centiscope_halt = true;
         this->cold_boot = 1;
+        this->sdc_skip_startup = false;
         this->flat_img[0] = 0;
         this->drive0[0] = 0;
         this->drive1[0] = 0;
@@ -108,6 +111,7 @@ struct Config {
         this->task2[0] = 0;
         this->preload_decb[0] = 0;
         this->disk_rom[0] = 0;
+        this->becker_init[0] = 0;
     }
 
     void SetStandard() {

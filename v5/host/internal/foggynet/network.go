@@ -158,12 +158,12 @@ func normalizeDeviceSpec(spec string, prefix string) (scheme string, cleanURL st
 		}
 		return scheme, full, nil
 
-	case "tcp":
+	case "tcp", "udp":
 		hostPort := strings.TrimRight(rest, "/")
 		if !strings.Contains(hostPort, ":") {
-			return "", "", fmt.Errorf("tcp spec missing :port in %q", spec)
+			return "", "", fmt.Errorf("%s spec missing :port in %q", scheme, spec)
 		}
-		return "tcp", hostPort, nil
+		return scheme, hostPort, nil
 
 	default:
 		return "", "", fmt.Errorf("unsupported scheme %q", scheme)
@@ -312,15 +312,15 @@ func (s *Server) handleNetPacket(unitID byte, cmd byte, aux1 byte, aux2 byte) er
 			u.lastErr = ndevStatusSuccess
 			s.logf("NET[%d] OPEN %s %s (mode=0x%02X trans=0x%02X)", unitID, u.httpMethod, u.httpURL, aux1, aux2)
 
-		case "tcp":
-			s.logf("NET[%d] OPEN TCP %s", unitID, target)
-			conn, dialErr := net.DialTimeout("tcp", target, 10*time.Second)
+		case "tcp", "udp":
+			s.logf("NET[%d] OPEN %s %s", unitID, strings.ToUpper(scheme), target)
+			conn, dialErr := net.DialTimeout(scheme, target, 10*time.Second)
 			if dialErr != nil {
-				s.logf("NET[%d] TCP dial error %s: %v", unitID, target, dialErr)
+				s.logf("NET[%d] %s dial error %s: %v", unitID, strings.ToUpper(scheme), target, dialErr)
 				u.lastErr = ndevStatusGeneralErr
 				return nil
 			}
-			u.kind = "tcp"
+			u.kind = scheme
 			u.tcpMu.Lock()
 			u.tcpConn = conn
 			u.tcpBuf = nil
@@ -459,7 +459,7 @@ func (s *Server) handleNetPacket(unitID byte, cmd byte, aux1 byte, aux2 byte) er
 				}
 			}
 
-		case "tcp":
+		case "tcp", "udp":
 			u.tcpMu.Lock()
 			rem := len(u.tcpBuf)
 			closed := u.tcpClosed
@@ -541,7 +541,7 @@ func (s *Server) handleNetPacket(unitID byte, cmd byte, aux1 byte, aux2 byte) er
 			u.lastErr = ndevStatusSuccess
 			return nil
 
-		case "tcp":
+		case "tcp", "udp":
 			// Wait briefly if buffer is empty and connection is still open (matches network_read).
 			deadline := time.Now().Add(2 * time.Second)
 			for {
@@ -603,7 +603,7 @@ func (s *Server) handleNetPacket(unitID byte, cmd byte, aux1 byte, aux2 byte) er
 			u.lastErr = ndevStatusSuccess
 			return nil
 
-		case "tcp":
+		case "tcp", "udp":
 			u.tcpMu.Lock()
 			conn := u.tcpConn
 			u.tcpMu.Unlock()

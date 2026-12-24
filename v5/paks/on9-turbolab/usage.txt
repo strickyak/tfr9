@@ -1,0 +1,13 @@
+on9-turbolab.pak -- TurboLab Interactive 6309 Workbench
+Boards: tfr911h
+
+Usage:
+  ./tether.sh on9-turbolab.pak [WITH clauses...]
+
+Options:
+  Any extra arguments are forwarded directly to:
+    on tfr911h run turbolab <args...>
+
+Examples:
+  ./tether.sh on9-turbolab.pak
+  ./tether.sh on9-turbolab.pak with ram = 512k

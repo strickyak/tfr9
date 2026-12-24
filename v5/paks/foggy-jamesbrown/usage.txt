@@ -1,0 +1,21 @@
+foggy-jamesbrown.pak -- NitrOS-9 Level 2 + FoggyNet (USB Simulated FujiNet) + Basic09
+Boards: tfr911h, centipede32z (on CoCo 2 or real CoCo 3)
+
+Usage:
+  ./tether.sh foggy-jamesbrown.pak [options]
+
+Options:
+  coco2 | coco3              Override detected host machine (Centipede 32z)
+  128k | 256k | 512k | 2m    Emulated GIME RAM size (TFR/911H & CoCo 2 host)
+  drive0=<file> (or d0=...)  Override NitrOS-9 boot disk image
+  -foggynet-log              Print FoggyNet DriveWire/FujiNet wire log
+  -pak-state <dir>           Persist disk and FoggyNet SD/config across runs
+
+Notes:
+  No physical FujiNet Hat required -- internet/TNFS/HTTP/JSON traffic is
+  tunneled over USB via tether's built-in FoggyNet server.
+  Quit tether with ^] (Ctrl-C is passed through to NitrOS-9).
+
+Examples:
+  ./tether.sh foggy-jamesbrown.pak
+  ./tether.sh -foggynet-log foggy-jamesbrown.pak

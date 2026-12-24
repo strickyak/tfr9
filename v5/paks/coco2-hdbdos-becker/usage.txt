@@ -1,0 +1,23 @@
+coco2-hdbdos-becker.pak -- CoCo 2 HDB-DOS 1.5 (Becker DriveWire + FujiNet + 2 Floppies)
+Boards: tfr911h, centipede32z (on CoCo 2)
+
+Usage:
+  ./tether.sh coco2-hdbdos-becker.pak [options]
+
+Options:
+  run=auto|none              HDB-DOS BASIC OK prompt with hdb_dw0.dsk (default)
+  run=fuji                   Boot FujiNet CONFIG disk selector (autorun.dsk)
+  run=lobby                  Boot FujiNet Game Lobby over TNFS
+  run=dos                    Auto-type DOS at BASIC prompt
+  hat                        Use physical ESP32 FujiNet Hat on UART0 instead
+                             of USB FoggyNet (suppresses FoggyNet server)
+  dw0=<file> .. dw3=<file>   Override FoggyNet DriveWire slot 0..3 images
+  drive0=<file> drive1=...   Override emulated WD1773 floppy images
+  -foggynet-log              Print FoggyNet DriveWire/FujiNet wire log
+  -pak-state <dir>           Persist disks and FoggyNet SD/config across runs
+
+Examples:
+  ./tether.sh coco2-hdbdos-becker.pak
+  ./tether.sh coco2-hdbdos-becker.pak run=fuji
+  ./tether.sh coco2-hdbdos-becker.pak run=lobby
+  ./tether.sh coco2-hdbdos-becker.pak hat run=fuji
