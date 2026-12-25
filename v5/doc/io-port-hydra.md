@@ -1,6 +1,9 @@
 # Proposal: HydraPort Multi-Headed I/O Specification (`$FF8A–$FF8F`)
 
-**Status:** Draft Proposal  
+> [!WARNING]
+> **Address Range Under Reconsideration (2026-12-25):** Real CoCo 3 hardware testing (`957b7bd` vs. `8fcb0e9`, documented in [seated-but-unpowered-hat-problem.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/seated-but-unpowered-hat-problem.md) and [io-port-summary.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-summary.md)) showed that **`$FF80–$FF8F` suffers from `D4` (`0x10`) bus contention on real CoCo 3** (even with `SLENB#` asserted). `$FF8A–$FF8F` is therefore a **bad choice for real CoCo 3**; consider relocating HydraPort to **`$FF5A–$FF5F`** (inside `SCS#`) or **`$FF60–$FF67`** (external gap) pending MPI/Mini-MPI trade-off evaluation.
+
+**Status:** Draft Proposal (base address under revision)  
 **Address Window:** `$FF8A–$FF8F` (6-byte HydraPort window) + `$FF7E` (recommended 1-byte `InterruptFlagBits`, optional/relocatable)  
 **Target Platforms:** TFR/911H, Centipede 32z (CoCo 1/2/3), and 6809/6309 emulators
 

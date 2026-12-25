@@ -88,3 +88,41 @@ With the Hat seated on the host board, **USB-C plugged into the host board only*
    - If `D1` is correctly oriented and the ESP32 browns out during WiFi TX on a long/thin USB cable into Centipede/TFR911H, use a shorter/heavier USB-C cable on a direct PC port — or keep a dedicated USB power cable on the ESP32-DevKitC.
 4. **Future firmware improvement (`becker.h` / `just_diagnose_fujinet.go`):**
    - Distinguish `GP10=PULLDN` (`SEATED BUT UNPOWERED HAT — check ESP32 USB power or Hat D1`) from `GP10=PULLUP` (`POWERED HAT`) so diagnostics immediately point users to the power chain rather than the `IO13 <-> IO21` bodge.
+
+---
+
+## 5. Controlled 4-State CoCo 3 Experiment (`z444444`) — `D1` Proof & `$FF80–$FF8F` `D4` Bus Contention
+
+Follow-up testing on **2026-12-25** moved the exact same FujiNet Hat (`hat-fuji`, FW `v1.6.2-dev`, MAC `C8:F0:9E:36:EB:34`, 30.95 GB microSD) onto a real **CoCo 3** with Centipede 32z (`--id=z444444`, Pico ID `0563561B980D6058`) and ran a controlled 4-state experiment comparing two commits:
+
+- **Commit `957b7bd`** — CoCo `jamesbrown` `EmuDsk` at **`$FF80–$FF86`** (outside `SCS#`) and `TermAcia` at **`$FF88–$FF89`**.
+- **Commit `8fcb0e9`** — CoCo `jamesbrown` `EmuDsk` moved to **`$FF50–$FF56`** and `TermAcia` moved to **`$FF58–$FF59`** (both inside `SCS#` `$FF40–$FF5F`).
+
+### Experimental Results (`OS9Boot` first 8,192 bytes dumped via `trace=writes` `/ram.bin`)
+
+| Condition | Firmware / Disk Commit | Hat Seating & Power | `D4` (`0x10`) Flips / 8 KB | Clean Boots | Notes |
+|---|---|---|---|---|---|
+| **State (2)** | `957b7bd` (`$FF84`) | Hat seated, Hat USB-C **unplugged** (`z444444` USB-C `VBUS` ON) | **946** (100% `0x10`) | **0/4** | `rp2350b` reported **`FujiNet Hat: DETECTED`** (`GP10=PULLUP`, `GP12=PULLUP`, `GP13=DRV_HIGH`) — ESP32 powered over `J3-2 → D1 → EXT_5V`! |
+| **State (1)** | `957b7bd` (`$FF84`) | Hat seated, Hat USB-C on **3rd power supply** (separate ground) | **191** (100% `0x10`) | ~1/5 | Symptoms: `NITROS9 6809 / FAILED`, hangs at `i2x`, or `WHAT?` in `startup` (`Init → Ynit`, `/Term → ?Term`). |
+| **State (1) + `SLENB#`** | `957b7bd` + `0x300` `SLENB#` on `$FF80+` | Hat seated, 3rd power supply | **295** (100% `0x10`) | **0/3** | Asserting `SLENB#` in Phase 2 did **not** stop `$FF84` `D4` contention. |
+| **State (1) + `4 mA`** | `957b7bd` + `4 mA` slow slew | Hat seated, 3rd power supply | Worse (`OS9Boot[:16]` failed) | **0/3** | Weaker RP2350 drive lost the `D4` tug-of-war even more often, while `coco3-nitros9-l2.pak` (`$FF4B` inside `SCS#`) still passed **51 KB @ 1.79 MHz with 0 errors** on the exact same `4 mA` UF2. |
+| **State (3)** | `957b7bd` (`$FF84`) | Hat seated, Hat USB-C plugged into **same laptop** (shared ground) | **6** (100% `0x10`) | **0/4** | **32× fewer flips** than State (1) and **158× fewer** than State (2), but ~15 flips across 20 KB `OS9Boot` still failed CRC. |
+| **State (4)** | `957b7bd` (`$FF84`) | **Hat physically removed** (`GPIO 10/12/13 HI_Z`) | **0** (`[]`) | **4/4 PASS** | `12 mA` RP2350 drive *barely* wins at `$FF84` with zero Hat load — zero margin. |
+| **Inside `SCS#`** | **`8fcb0e9`** (`$FF50–$FF59`) | Hat seated, even in **State (1)** (3rd power supply!) | **0** | **5/5 PASS** | 4/4 `jamesbrown.pak` (`date`, `info`, `fnstatus`, `fnlisthosts`, `fnlistdevs`, `fnmount 0` all OK) + 1/1 `foggy-jamesbrown.pak`. |
+
+### Additional Forensic Statistics from State (1) (`957b7bd`, `$FF84`, `12 mA`)
+- **Single-bit signature:** 191/191 corrupted bytes in the first 8 KB had `XOR = 0x10` (`D4` flipped `0 → 1`); zero flips on any other data bit.
+- **Exact FIFO cycle count:** An `emudsk_fifo_reads` counter confirmed every sector had exactly `256` `$FF84` reads (no missed or double-clocked cycles).
+- **Strong data-pattern dependence:** `D4` flipped `0 → 1` primarily when `D3=1` and `D0/D1=1` (`0x89`: 90.9%, `0x8b`: 86.4%, `0x2b`/`0x4b`: 83.3%, `0x0b`: 73.1%, `0x0a`: 53.1%, `0x09`: 46.7%), and **0.0%** on `0x00` (0/496), `0x04` (0/598), `0x06` (0/792), `0x0c`, `0x0e`.
+- **Clean elsewhere on the same bus:** CoCo 3 internal writes (`coco3-basic.pak` `$0400`, `KRN` `$0090–$009F`), `SCS#` reads (`$FF41–$FF42` Becker, `$FF4B` FDC, `$FF54` EmuDsk), and even `$FF7x` reads (`RtcPort` `$FF72–$FF79`, `InfoPort` `$FF7C–$FF7D` streaming `ID`/`512K`/`Kernel`/`Disks` containing `0x49`/`0x4b`/`0x6b`) had **zero** `D4` flips in State (1).
+
+### Key Conclusions
+
+1. **Hat diode `D1` is oriented correctly and working as intended:**
+   - In **State (2)** on `z444444`, the exact same Hat powered up and ran cleanly with its own USB-C unplugged (`FujiNet Hat: DETECTED`), proving `D1` conducts forward from `J1 pin 2` (`/COCO_5V`) to `J2 pin 19` (`EXT_5V`).
+   - Moving from **State (2)** → **State (3)** (plugging Hat USB-C into the laptop) dropped `$FF84` flips **158×** (`946 → 6`), proving `D1` cleanly handed the ESP32 load off from Centipede's `J3-2`/`GND` to the Hat's own USB-C rail.
+   - The earlier "seated but unpowered" symptom on `z201` (`GP10=PULLDN, GP12=PULLDN, GP13=HI_Z`) was therefore **missing `VBUS` on `z201` `J3 pin 2`** (e.g., USB hub port power switched off while the CoCo 2 powered `z201` via `Coco5V` → `VSYS`, or an open joint on `z201` `J3-2`) — **not** a backwards `D1` on the Hat.
+2. **Powering the Hat from the same laptop/hub as Centipede (State 3) is electrically cleanest:**
+   - Even with `SCS#` giving full bus margin, a shared-ground laptop USB cable avoids pulling 200–350 mA WiFi TX spikes across Centipede's `J3/J1` pins, avoids the extra `D1` Schottky drop before the ESP32's `AMS1117-3.3` LDO, and avoids ground offset from a separate third power supply.
+3. **Never place high-traffic real-CoCo-3 cartridge I/O in `$FF80–$FF8F`:**
+   - `$FF80–$FF8F` sits in the GIME's reserved/ghosted decode window right below `$FF90–$FFBF` (fenced off by Tandy's CoCo 3 MPI PAL upgrade). Moving CoCo `jamesbrown` `EmuDsk`/`TermAcia` into `SCS#` (`$FF50–$FF59`, commit `8fcb0e9`) completely eliminated the `D4` contention.
