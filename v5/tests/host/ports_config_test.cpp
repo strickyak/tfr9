@@ -143,7 +143,8 @@ int main() {
     CHECK(jbm2.OwnerOf(0xFF70) && !strcmp(jbm2.OwnerOf(0xFF70), "audio"), "coco2 jamesbrown audio 0xff70");
     CHECK(jbm2.OwnerOf(0xFF72) && !strcmp(jbm2.OwnerOf(0xFF72), "rtc"), "coco2 jamesbrown rtc 0xff72");
     CHECK(jbm2.OwnerOf(0xFF7C) && !strcmp(jbm2.OwnerOf(0xFF7C), "info"), "coco2 jamesbrown info 0xff7c");
-    CHECK(jbm2.OwnerOf(0xFF88) && !strcmp(jbm2.OwnerOf(0xFF88), "acia"), "coco2 jamesbrown acia 0xff88");
+    CHECK(jbm2.OwnerOf(0xFF50) && !strcmp(jbm2.OwnerOf(0xFF50), "emudsk"), "coco2 jamesbrown emudsk 0xff50");
+    CHECK(jbm2.OwnerOf(0xFF58) && !strcmp(jbm2.OwnerOf(0xFF58), "acia"), "coco2 jamesbrown acia 0xff58");
     CHECK(ParseLine("on coco3 run nitros9l2 for jamesbrown", jb3).ok && PortsValidate(jb3, jbm3).ok,
           "jamesbrown validates on coco3");
     CHECK(!strcmp(jb3.Get("engine"), "gerbil_io"), "coco3 jamesbrown implies gerbil_io");

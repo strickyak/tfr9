@@ -153,8 +153,8 @@ port	coco2	nitros9l2	jamesbrown	becker	0xff41	0xff42
 port	coco2	nitros9l2	jamesbrown	audio	0xff70	0xff71
 port	coco2	nitros9l2	jamesbrown	rtc	0xff72	0xff79
 port	coco2	nitros9l2	jamesbrown	info	0xff7c	0xff7d
-port	coco2	nitros9l2	jamesbrown	emudsk	0xff80	0xff86
-port	coco2	nitros9l2	jamesbrown	acia	0xff88	0xff89
+port	coco2	nitros9l2	jamesbrown	emudsk	0xff50	0xff56
+port	coco2	nitros9l2	jamesbrown	acia	0xff58	0xff59
 port	coco2	nitros9l2	jamesbrown	gime	0xff90	0xff9f
 port	coco2	nitros9l2	jamesbrown	mmu	0xffa0	0xffaf
 port	coco2	nitros9l2	jamesbrown	palette	0xffb0	0xffbf
@@ -197,8 +197,8 @@ port	coco3	nitros9l2	jamesbrown	becker	0xff41	0xff42
 port	coco3	nitros9l2	jamesbrown	audio	0xff70	0xff71
 port	coco3	nitros9l2	jamesbrown	rtc	0xff72	0xff79
 port	coco3	nitros9l2	jamesbrown	info	0xff7c	0xff7d
-port	coco3	nitros9l2	jamesbrown	emudsk	0xff80	0xff86
-port	coco3	nitros9l2	jamesbrown	acia	0xff88	0xff89
+port	coco3	nitros9l2	jamesbrown	emudsk	0xff50	0xff56
+port	coco3	nitros9l2	jamesbrown	acia	0xff58	0xff59
 port	coco3	nitros9l2	coco3	emudsk	0xff80	0xff86
 port	coco3	nitros9l2	coco3	acia	0xff88	0xff89
 port	coco3	hatvan	coco2	disk	0xff50	0xff5b

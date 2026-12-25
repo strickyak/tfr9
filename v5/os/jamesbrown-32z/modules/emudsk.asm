@@ -1,15 +1,17 @@
 ********************************************************************
-* EmuDsk - Non-blocking Byte-FIFO Virtual Disk Driver ($FF80-$FF86)
+* EmuDsk - Non-blocking Byte-FIFO Virtual Disk Driver ($FF50-$FF56)
 *
+* Placed inside CoCo SCS# ($FF40-$FF5F) so real CoCo 3 GIME tri-states the
+* motherboard data bus during reads (avoiding D4 contention at $FF80-$FF8F).
 * Uses EmuDsk FIFO commands ($10 = Read, $11 = Write Reset, $12 = Write Commit)
-* while polling bit 7 of $FF83 so Centipede 32z Core 1 never stalls the 6809E
+* while polling bit 7 of $FF53 so Centipede 32z Core 1 never stalls the 6809E
 * E/Q bus during USB VFS sector I/O, and works identically on both CoCo 2
 * (`gerbil_gime`) and real CoCo 3 motherboard RAM (`gerbil_io`).
 
-LSN                 equ       $FF80               24-bit logical sector number
-command             equ       $FF83               command (W) / status (R, bit 7 = busy)
-buffer              equ       $FF84               FIFO read ($FF84) / FIFO write ($FF85)
-vhdnum              equ       $FF86               drive select (0..MaxVhd-1)
+LSN                 equ       $FF50               24-bit logical sector number
+command             equ       $FF53               command (W) / status (R, bit 7 = busy)
+buffer              equ       $FF54               FIFO read ($FF54) / FIFO write ($FF55)
+vhdnum              equ       $FF56               drive select (0..MaxVhd-1)
 
  ifndef MaxVhd
 MaxVhd              equ       2

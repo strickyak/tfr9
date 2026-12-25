@@ -1,11 +1,12 @@
 ********************************************************************
 * Boot - Non-blocking Byte-FIFO EmuDsk Boot for CoCo 2 / CoCo 3 (Centipede 32z)
 *
-* Loads OS9Boot from EmuDsk ($FF80-$FF86) using non-blocking FIFO Read ($10)
-* so Core 1 on Centipede 32z never stalls the continuously-running 6809E E/Q bus.
+* Loads OS9Boot from EmuDsk ($FF50-$FF56, inside CoCo SCS# $FF40-$FF5F)
+* using non-blocking FIFO Read ($10) so Core 1 on Centipede 32z never stalls
+* the continuously-running 6809E E/Q bus and real CoCo 3 GIME tri-states D0..D7.
 
  ifndef DEVADDR
-DEVADDR             equ       $FF80
+DEVADDR             equ       $FF50
  endif
 
  ifndef DISKNUM

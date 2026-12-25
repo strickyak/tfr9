@@ -4,12 +4,12 @@
 #
 # Stages a clean build workspace in build/jamesbrown-32z-work/ from os/jamesbrown-dillera/
 # (vendored from Andrew Diller's nitros9-l2) + $SHELF/nitros9 + v5's CoCo-safe overrides in os/jamesbrown-32z/:
-#   - Console ACIA (`sc6850` /Term):       0xFF88-0xFF89 (moved from 0xFF14 PIA0)
+#   - Console ACIA (`sc6850` /Term):       0xFF58-0xFF59 (inside SCS#, moved from 0xFF14 PIA0)
 #   - FujiNet Becker (`dwio`, `boot_dw`):  0xFF41-0xFF42 (moved from 0xFF45)
 #   - SN76489 Audio + Ctrl (`click`, etc): 0xFF70-0xFF71 (moved from 0xFF41-0xFF42)
 #   - Wall-Clock RtcPort (`clock2_e1`):    0xFF72-0xFF79 (moved from 0xFFC0 SAM)
 #   - Firmware InfoPort (`info`):          0xFF7C-0xFF7D (moved from 0xFF43-0xFF44)
-#   - EmuDsk (`boot_emu`, `emudsk`):       0xFF80-0xFF86 (non-blocking byte FIFO $10/$11/$12)
+#   - EmuDsk (`boot_emu`, `emudsk`):       0xFF50-0xFF56 (inside SCS#, non-blocking byte FIFO $10/$11/$12)
 #   - Clock (`clock.asm`):                 PIA0 60Hz VSYNC _IRQ + DoPoll every tick
 #   - REL (`rel.asm`):                     SAM $FFD8 (0.895 MHz, safe for 16KB CoCo 2)
 #   - CPU target:                          strict Motorola 6809 (`--6809 -DH6309=0`)
@@ -66,7 +66,7 @@ def patch(rel, subs):
 patch("rmake-l2.tcl", [
     ("--6309", "--6809 -DH6309=0"),
     ("BECKBASE=0xFF45", "BECKBASE=0xFF41"),
-    ("HwBASE=0xFF14", "HwBASE=0xFF88"),
+    ("HwBASE=0xFF14", "HwBASE=0xFF58"),
     ("clock2_tfr911", "clock2_e1"),
     ("-sectors 99999", "-sectors 16384"),
 ])
@@ -248,7 +248,7 @@ patch("games/zm.c", [
 
 patch("fujinet/c/term.c", [
     ("0xFF42", "0xFF71"),
-    ("$FF15", "$FF89"),
+    ("$FF15", "$FF59"),
 ])
 
 patch("fujinet/bounce/src/os9/sound.c", [

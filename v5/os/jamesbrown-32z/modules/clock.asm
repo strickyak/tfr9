@@ -4,7 +4,7 @@
 * Uses motherboard PIA0 ($FF00-$FF03) 60Hz VSYNC _IRQ (present on BOTH
 * CoCo 2 and CoCo 3 motherboards, since the 40-pin cartridge port has no
 * _IRQ line) and unconditionally runs DoPoll every tick so polled I/O
-* devices (such as sc6850 /Term at $FF88) are serviced 60 times/sec.
+* devices (such as sc6850 /Term at $FF58) are serviced 60 times/sec.
 * Also disables GIME $FF92 IRQs so a real CoCo 3 does not double-fire.
 
                     nam       Clock
@@ -75,7 +75,7 @@ virqent             ldx       ,y++
                     bne       virqloop
 
                     puls      a
-* Always poll registered IRQ/polled devices (sc6850 at $FF88 has no _IRQ wire):
+* Always poll registered IRQ/polled devices (sc6850 at $FF58 has no _IRQ wire):
                     bsr       DoPoll
 
 KbdCheck            jsr       [>D.AltIRQ]
