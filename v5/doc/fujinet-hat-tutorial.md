@@ -23,7 +23,9 @@ This tutorial is written for someone new to the FujiNet Hat. If your hat is alre
 
 ## Chapter 1: Quick Start
 
-Let's be optimistic — if your FujiNet Hat is already flashed and seated on an initialized TFR/911H or Centipede 32z, you only need **one USB cable** (into the host TFR/911H or Centipede 32z — it powers the FujiNet Hat!).
+Let's be optimistic — if your FujiNet Hat is already flashed and seated on an initialized TFR/911H or Centipede 32z, connect:
+1. A **USB-C data cable** from your PC to the host board (TFR/911H or Centipede 32z).
+2. A **separate USB power cable** into the FujiNet Hat's own ESP32-DevKitC USB port — **the host board does NOT power the FujiNet Hat**. For normal everyday operation, a power-only USB wall adapter, powered hub, or PC USB port is fine (you only need a PC **data** connection on `/dev/ttyUSB0` when flashing firmware or wiping WiFi during Genesis).
 
 ### 1. Check the FujiNet Hat Health
 
@@ -82,10 +84,11 @@ FujiNet separates *where disk images live* from *which drive letter they are mou
   - Mount extra OS-9 `.dsk` images on **`/x1`–`/x3`** (leave `/x0` free in case a disk uses `/x0` as root).
   - Use **`fnconfig`** (interactive TUI menu) to add TNFS hosts, browse remote directories, and mount `.dsk` images onto `/x1`–`/x3`, then run `dir /x1` in NitrOS-9! *(See `jamesbrown-fujinet-guide.md` for full CLI scripting examples like `fnsethost`, `fnmount`, `fnsetdevfile`, `fnmountimg`.)*
 
-### 3. 2.4 GHz WiFi Only & One vs. Two USB Cables
+### 3. 2.4 GHz WiFi Only & Two USB Cables (Dedicated Hat Power)
 - The ESP32-DevKitC supports **2.4 GHz WiFi only** (not 5 GHz).
-- **Normal everyday operation:** Plug only **one** USB cable into the host board (TFR/911H or Centipede 32z); the host board powers the FujiNet Hat over J1.
-- **Flashing / Genesis / WiFi wiping:** Connect a **second** USB cable to the ESP32-DevKitC's own USB port (`/dev/ttyUSB0`) so `esptool` can write flash or wipe WiFi credentials.
+- **The FujiNet Hat requires its own USB power cable at all times** — it is **not** powered by the host TFR/911H or Centipede 32z over J1.
+- **Normal everyday operation:** Connect a USB data cable to the host board (TFR/911H or Centipede 32z), plus a **second USB cable for power** into the ESP32-DevKitC's own USB port (a 5 V USB wall charger, power bank, or PC USB port all work — data is not needed during normal use).
+- **Flashing / Genesis / WiFi wiping:** That second USB cable on the ESP32-DevKitC must be a **data** cable plugged into your PC (`/dev/ttyUSB0`) so `esptool` can write flash or wipe WiFi credentials.
 
 ### 4. Persisting Disk Changes (`-pak-state`) & Saving FujiNet Settings
 - **FujiNet settings** (WiFi SSID/password, host slots, device slot assignments) are stored persistently inside the ESP32's own flash — they survive host reboots automatically.
@@ -176,7 +179,7 @@ These one-shot commands (single-dash `-just-*` and double-dash `--just-*` both w
 |---|---|
 | `./tether.sh --id=z201 --just-diagnose-fujinet` | Full electrical pin probe (J1 GPIO 10–19 + GPIO 8/9 audio check), 921,600-baud UART0 auto-scan, `OP_TIME`, FujiNet firmware version, MAC, WiFi status, host/device slots, and `JAMESBROWN VERDICT: PASS/FAIL`. |
 | `./tether.sh --id=z201 --just-inject 'fujinet status'` | Prints live FujiNet firmware version, clock, WiFi SSID/IP/MAC, and host/device slots. |
-| `./tether.sh --id=z201 --just-inject 'fujinet wifi "SSID" "PASS"'` | Configures 2.4 GHz WiFi credentials on the hat via the host board (no second USB cable needed!). |
+| `./tether.sh --id=z201 --just-inject 'fujinet wifi "SSID" "PASS"'` | Configures 2.4 GHz WiFi credentials on the hat via the host board (the hat still needs its own USB power cable, though no PC data connection on `/dev/ttyUSB0` is needed). |
 | `./tether.sh --id=z201 --just-inject 'fujinet ping80 google.com'` | Runs an end-to-end DNS + TCP port 80 test through the RP2350B → UART0 → ESP32 → WiFi → Internet. |
 | `./tether.sh --id=z201 --just-inject 'fujinet pins'` | Prints electrical pin states on J1 (`GPIO 8..19`). |
 
@@ -216,7 +219,7 @@ With a FujiNet Hat, there are **two distinct web pages** you may use:
 
 | Symptom | Fix |
 |---|---|
-| `fnstatus` times out in `jamesbrown.pak` | Exit with `Ctrl-]` and run `./tether.sh --just-diagnose-fujinet`. Confirm the hat is firmly seated on J1 and flashed with `contrib/fujinet/` (`fujinet-coco-devkitc-centipede`). |
+| `fnstatus` times out or `--just-diagnose-fujinet` reports `IDLE/UNBODGED TX` / no reply | First check that the FujiNet Hat has **its own USB power cable plugged into the ESP32-DevKitC** (the host board does not power the hat). Then exit with `Ctrl-]` and run `./tether.sh --just-diagnose-fujinet` to confirm J1 seating and `contrib/fujinet/` (`fujinet-coco-devkitc-centipede`) firmware. |
 | WiFi won't connect (`CONNECTED (code 3)` never appears) | Verify your router broadcasts **2.4 GHz** WiFi (ESP32 does not support 5 GHz) and check SSID/password spelling. |
 | `Audio/GPIO 8` conflict reported | On `hat-fuji-40c`, resistors **R1 and R2** must be removed so ESP32 pins don't fight TFR/911H's SN76489 PWM audio on GPIO 8. |
 | `dir /x1` gives an OS-9 error on a mounted `.dsk` | Check that the `.dsk` is an **OS-9 RBF** disk (not a Disk BASIC DECB floppy image) and that the host slot is mounted (`fnmount`). |

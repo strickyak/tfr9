@@ -195,7 +195,7 @@ A healthy FujiNet Hat reports:
 
 ## Live Functional Smoke Test (`jamesbrown.pak`)
 
-Once the hat passes Genesis (and has WiFi configured for your bench test), unplug the ESP32 USB cable (the hat is powered by the host board) and boot NitrOS-9 Level 2 with the **physical FujiNet Hat** (`jamesbrown.pak`, *not* `foggy-jamesbrown.pak`):
+Once the hat passes Genesis (and has WiFi configured for your bench test), keep the ESP32-DevKitC powered via its own USB cable (either left on your PC or moved to a USB power-only cable/charger — the host board does **not** power the FujiNet Hat) and boot NitrOS-9 Level 2 with the **physical FujiNet Hat** (`jamesbrown.pak`, *not* `foggy-jamesbrown.pak`):
 
 ```sh
 ./tether.sh --wire /dev/ttyACM0 jamesbrown.pak
