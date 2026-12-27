@@ -1206,7 +1206,9 @@ static void InitializeCentipedePins() {
     gpio_init(pin);
     gpio_put(pin, 0);
     gpio_set_dir(pin, GPIO_IN);
-    gpio_pull_up(pin);
+    // True Hi-Z open-drain on the 5V CoCo bus: RP2350 internal pull-ups (~50 kOhm to 3.3V)
+    // pull weak 5V lines (like Mini-MPI RESET#) DOWN to 3.3V, below MC6809E V_IHR (4.0V).
+    gpio_set_pulls(pin, false, false);
   };
 
   for (uint pin = 0; pin < 8; pin++) set_in(pin);       // D0..D7

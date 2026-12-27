@@ -93,11 +93,10 @@ IN_FLASH void gerbil_fdc_program_init(PIO pio, uint sm, uint offset) {
     }
     pio_sm_set_consecutive_pindirs(pio, sm, 20, 3, false);
 
-    // SLENB# (GPIO 28) as open-drain PIO side-set: pins=0, pindirs=0 (input/pulled HIGH unless side 1).
+    // SLENB# (GPIO 28) as true Hi-Z open-drain PIO side-set: latch=0, pindirs=0 (no 3.3V pull-up).
     pio_gpio_init(pio, 28);
     pio_sm_set_pins_with_mask(pio, sm, 0, 1u << 28);
-    pio_sm_set_consecutive_pindirs(pio, sm, 28, 1, true);
-    gpio_pull_up(28);
+    gpio_set_pulls(28, false, false);
     pio_sm_set_consecutive_pindirs(pio, sm, 28, 1, false);
 
     pio_sm_init(pio, sm, offset, &c);

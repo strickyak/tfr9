@@ -2167,6 +2167,7 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 				if resetStream {
 					ResetDecompressCycles()
 					prevWriteCounterValid = false
+					prevPushFailLSB = pushFailLSB
 					compressStreamSynced = true
 				} else if !compressStreamSynced && writeCounterLSB == 0 && !prevWriteCounterValid {
 					ResetDecompressCycles()
@@ -2184,7 +2185,8 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 					}
 				}
 				if pushFailLSB != prevPushFailLSB {
-					log.Printf("WARNING: push failures detected! push_fail_counter LSB=%d (was %d)", pushFailLSB, prevPushFailLSB)
+					dropped := int(pushFailLSB - prevPushFailLSB)
+					log.Printf("[mirror dropped %d bytes]", dropped)
 					prevPushFailLSB = pushFailLSB
 				}
 

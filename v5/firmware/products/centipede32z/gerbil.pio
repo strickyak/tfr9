@@ -174,12 +174,11 @@ IN_FLASH void gerbil_program_init(PIO pio, uint sm, uint offset) {
     // Set 3 pins as inputs from the PIO's perspective.
     pio_sm_set_consecutive_pindirs(pio, sm, 20, 3, false);
 
-    // Initialize SLENB_BAR pin (28) for PIO function, open-drain style.
+    // Initialize SLENB_BAR pin (28) for PIO function, true Hi-Z open-drain (no 3.3V pull-up).
     pio_gpio_init(pio, 28);
-    pio_sm_set_pins_with_mask(pio, sm, 0, 1u << 28); // Initialize SLENB_BAR to 0 (Active)
-    pio_sm_set_consecutive_pindirs(pio, sm, 28, 1, true); // Set as output
-    gpio_pull_up(28); // Pullup to HIGH
-    pio_sm_set_consecutive_pindirs(pio, sm, 28, 1, false); // Set as input (Inactive)
+    pio_sm_set_pins_with_mask(pio, sm, 0, 1u << 28); // Output latch = 0 (Active when driven)
+    gpio_set_pulls(28, false, false);
+    pio_sm_set_consecutive_pindirs(pio, sm, 28, 1, false); // Input / Hi-Z (Inactive)
 
     // --- Load config and start ---
     pio_sm_init(pio, sm, offset, &c);
