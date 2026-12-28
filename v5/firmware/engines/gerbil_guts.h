@@ -56,15 +56,55 @@ volatile CycleRecord g_cycle_history[256];
 volatile uint8_t g_cycle_history_idx = 0;
 volatile bool g_freeze_cycles = false;
 
+FORCE_INLINE void IN_RAM GerbilLedOn()  { if (!hydra::g_led25_owned) gpio_put(G_LED, 1); }
+FORCE_INLINE void IN_RAM GerbilLedOff() { if (!hydra::g_led25_owned) gpio_put(G_LED, 0); }
+
+// Default GPIO 25 LED owner on Centipede 32z: tracks IRQ/FIRQ/NMI handling heuristically.
+// Called ONLY during Phase 3+4 post-put idle slack (zero impact on 1.79 MHz read timing):
+//   - ON when an interrupt vector ($FFF6-$FFFD: FIRQ/IRQ/NMI) is fetched (latching the
+//     last write address `last_write_abus`, which is where the 6809/6309 stacked CC).
+//   - OFF on RTI (`dbus == 0x3B` when captured, or `abus == irq_sp_cc` popping saved CC),
+//     on RESET vector ($FFFE), or after a safety timeout (across OS-9 task switches).
+// Automatically yields once HydraPort head $61 (`led25`) claims ownership (`g_led25_owned`).
+struct GerbilIrqLedTracker {
+  bool active = false;
+  uint16_t sp_cc = 0;
+  uint16_t last_write_abus = 0;
+  uint16_t fuse = 0;
+
+  FORCE_INLINE void Reset() {
+    active = false;
+    fuse = 0;
+    GerbilLedOff();
+  }
+
+  FORCE_INLINE void OnWrite(uint abus) {
+    last_write_abus = (uint16_t)abus;
+  }
+
+  FORCE_INLINE void OnReadPostPut(uint abus, byte dbus, bool have_dbus) {
+    if (unlikely(abus >= 0xFFF6u && abus <= 0xFFFDu)) {
+      active = true;
+      sp_cc = last_write_abus;
+      fuse = 4096u;
+      GerbilLedOn();
+    } else if (unlikely(active)) {
+      if ((uint16_t)abus == sp_cc || (have_dbus && dbus == 0x3Bu) ||
+          abus == 0xFFFEu || --fuse == 0u) {
+        active = false;
+        GerbilLedOff();
+      }
+    }
+  }
+};
+
 FORCE_INLINE void IN_RAM GerbilAssertHalt() {
   gpio_set_dir(G_HALT, GPIO_OUT);
-  gpio_put(G_LED, 1);
   fg_halt_active = true;
 }
 
 FORCE_INLINE void IN_RAM GerbilReleaseHalt() {
   gpio_set_dir(G_HALT, GPIO_IN);
-  gpio_put(G_LED, 0);
   fg_halt_active = false;
   fg_halt_for_flow_control = false;
 }
@@ -529,6 +569,8 @@ void IN_RAM gerbil_io_foreground() {
   uint8_t cold_stub_state = (fast_pio && !boot_rom_redirect && cold_boot_mode > 0) ? 1u : 0u;
   uint16_t detected_pc = 0;
   uint32_t pending_write_chore = 0;
+  GerbilIrqLedTracker irq_led;
+  irq_led.Reset();
 
   while (true) {
     const uint signals = gerbil_program_get_word(pio, sm);
@@ -649,6 +691,7 @@ void IN_RAM gerbil_io_foreground() {
         cold_stub_state = (fast_pio && !boot_rom_redirect && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
         pending_write_chore = 0;
         hydra::g_core.HardwareReset();
+        irq_led.Reset();
         floppy_in_read = false;
         floppy_in_write = false;
         floppy_latch = 0;
@@ -673,6 +716,8 @@ void IN_RAM gerbil_io_foreground() {
         GerbilPushChore(pending_write_chore);
         pending_write_chore = 0;
       }
+
+      irq_led.OnReadPostPut(abus, dbus, !fast_pio);
 
       bool want_halt = GerbilEmuDskWantsHalt() ||
                        (unlikely(g_floppy_enabled) && FloppyImpl::WantsHalt());
@@ -705,6 +750,7 @@ void IN_RAM gerbil_io_foreground() {
       }
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
+      irq_led.OnWrite(abus);
       if (unlikely(abus >= 0xFF00u)) {
         if (abus >= 0xFF90u && abus <= 0xFFBFu) {
           ShadowGimeWrite(abus, dbus);
@@ -758,6 +804,8 @@ FORCE_INLINE void GerbilForegroundLoop() {
   // and Core-0 SRAM contention on the critical write->read path.
   uint32_t pending_write_chore = 0;
   bool saw_reset_high = false;
+  GerbilIrqLedTracker irq_led;
+  irq_led.Reset();
 
   while (true) {
     const uint signals = gerbil_program_get_word(pio, sm);
@@ -811,8 +859,10 @@ FORCE_INLINE void GerbilForegroundLoop() {
       if (unlikely(g_config.trace >= TRACE_READS_WRITES)) {
         GerbilPushRead(abus, dbus);
       }
+      irq_led.OnReadPostPut(abus, dbus, true);
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
+      irq_led.OnWrite(abus);
       const TraceMode tm = g_config.trace;
       const bool emit_write = unlikely(tm >= TRACE_WRITES ||
                                        (tm == TRACE_MIRROR_SCREEN && ShouldMirrorCoco3VideoWrite(abus)));
@@ -972,6 +1022,8 @@ void IN_RAM gerbil_centiscope_foreground() {
   const bool trace_writes = (trace_mode >= TRACE_WRITES);
   const bool mirror_screen = (trace_mode == TRACE_MIRROR_SCREEN);
   uint32_t pending_write_chore = 0;
+  GerbilIrqLedTracker irq_led;
+  irq_led.Reset();
 
   while (true) {
     const uint signals = gerbil_program_get_word(pio, sm);
@@ -983,6 +1035,7 @@ void IN_RAM gerbil_centiscope_foreground() {
       // Strictly passive read: tell gerbil.pio NOT to drive SLENB# or D0..D7, then capture bus byte at E falling.
       gerbil_program_put_word(pio, sm, 0x000u);
       dbus = (byte)gerbil_program_get_word(pio, sm);
+      irq_led.OnReadPostPut(abus, dbus, true);
 
       if (unlikely(pending_write_chore != 0)) {
         GerbilPushChore(pending_write_chore);
@@ -1013,6 +1066,7 @@ void IN_RAM gerbil_centiscope_foreground() {
       }
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
+      irq_led.OnWrite(abus);
       ram[abus] = dbus;
       if (unlikely(abus >= 0xFF00u)) {
         if (abus >= 0xFF90u && abus <= 0xFFBFu) {
@@ -1066,6 +1120,8 @@ void IN_RAM gerbil_fdc_foreground() {
   uint8_t cold_stub_state = (fast_pio && cold_boot_mode > 0) ? 1u : 0u;
   uint16_t detected_pc = 0;
   uint32_t pending_write_chore = 0;
+  GerbilIrqLedTracker irq_led;
+  irq_led.Reset();
 
   while (true) {
     const uint signals = gerbil_program_get_word(pio, sm);
@@ -1144,6 +1200,7 @@ void IN_RAM gerbil_fdc_foreground() {
         g_detected_reset_pc = 0;
         cold_stub_state = (fast_pio && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
         pending_write_chore = 0;
+        irq_led.Reset();
         floppy_in_read = false;
         floppy_in_write = false;
         floppy_latch = 0;
@@ -1169,6 +1226,8 @@ void IN_RAM gerbil_fdc_foreground() {
         GerbilPushChore(pending_write_chore);
         pending_write_chore = 0;
       }
+
+      irq_led.OnReadPostPut(abus, dbus, !fast_pio);
 
       // Floppy HALT# wait-state (and optional FIFO flow control when write-tracing at 0.895 MHz).
       bool want_halt = FloppyImpl::WantsHalt();
@@ -1201,6 +1260,7 @@ void IN_RAM gerbil_fdc_foreground() {
       }
     } else {
       dbus = (byte)gerbil_program_get_word(pio, sm);
+      irq_led.OnWrite(abus);
       if (unlikely(abus >= 0xFF00u)) {
         if (abus >= 0xFF90u && abus <= 0xFFBFu) {
           ShadowGimeWrite(abus, dbus);

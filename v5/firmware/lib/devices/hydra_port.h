@@ -54,6 +54,7 @@ constexpr uint8_t kHeadHydraDsk  = 0x44u;  // hydradsk (HydraPort multiplexed vi
 constexpr uint8_t kHeadAcia0     = 0x50u;  // acia0 .. acia7 ($50..$57, default Q0..Q7)
 constexpr uint8_t kHeadAcia7     = 0x57u;
 constexpr uint8_t kHeadRandom    = 0x60u;  // random (RP2350B hardware TRNG byte stream)
+constexpr uint8_t kHeadLed25     = 0x61u;  // led25 (GPIO 25 LED ownership & bit-0 control)
 
 // Default addresses (Christmas Proposal)
 constexpr uint16_t kDefaultBase      = 0xFF60u;
@@ -96,6 +97,10 @@ struct SysQueryEntry {
 static constexpr uint8_t kMaxInstalledHeads = 24;
 static constexpr uint8_t kMaxInfoSlots = 24;
 static constexpr uint8_t kInfoSlotLen  = 32;
+
+// Head $61 LED25 state (checked by LedOn/LedOff & GerbilAssertHalt/GerbilReleaseHalt)
+inline volatile bool g_led25_owned = false;
+inline volatile byte g_led25_state = 0;
 
 // Forward declarations of fast-path static IN_RAM dispatch sentinels.
 static byte IN_RAM const_ff_read(uint8_t);
@@ -219,6 +224,8 @@ struct Core {
     SetFreeDispatch();
     disc_cached_ver = 0;
     disc_cached_info_ptr = nullptr;
+    g_led25_owned = false;
+    g_led25_state = 0;
   }
 
   uint8_t AllocInfoString(const char* s) {
@@ -496,6 +503,54 @@ inline void InstallRandomHead() {
 }
 
 // ---------------------------------------------------------------------------
+// Head $61: led25 (GPIO 25 LED ownership & bit-0 control)
+//
+// - Claiming $61 transfers ownership of GPIO 25 from default IRQ/HALT activity
+//   to this head (`g_led25_owned = true`, persisting across Free->Claim until
+//   hardware RESET#) and syncs GPIO 25 to `g_led25_state` (initially 0 = off).
+// - Writing HYDRA_D0 or HYDRA_D1 sets GPIO 25 to bit 0 (1 = on, 0 = off).
+// - Reading HYDRA_D0 or HYDRA_D1 returns the current bit-0 LED state (0 or 1).
+// - Reading HYDRA_CS returns 0x01 (Not Busy, No Error, Ready); CS writes ignored.
+// ---------------------------------------------------------------------------
+static FORCE_INLINE void Led25ApplyHardware(byte on) {
+#ifndef HYDRA_HOST_TEST
+  gpio_put(25u, on != 0u);
+#else
+  (void)on;
+#endif
+}
+
+static void IN_RAM head_led25_on_claim(uint8_t) {
+  g_led25_owned = true;
+  Led25ApplyHardware(g_led25_state);
+}
+
+static byte IN_RAM head_led25_read_cs(uint8_t) {
+  return 0x01u;
+}
+
+static byte IN_RAM head_led25_read_data(uint8_t) {
+  return g_led25_state;
+}
+
+static void IN_RAM head_led25_write_data(uint8_t, byte d) {
+  byte on = (byte)(d & 1u);
+  g_led25_state = on;
+  Led25ApplyHardware(on);
+}
+
+inline void InstallLed25Head() {
+  g_led25_owned = false;
+  g_led25_state = 0;
+  g_core.RegisterHead(
+      kHeadLed25, (byte)'1', "led25 v1",
+      head_led25_on_claim, nullptr,
+      head_led25_read_cs, nullptr,
+      head_led25_read_data, head_led25_write_data,
+      head_led25_read_data, head_led25_write_data);
+}
+
+// ---------------------------------------------------------------------------
 // Named IN_RAM bus dispatchers for IoSet() (never lambdas!)
 // ---------------------------------------------------------------------------
 static byte IN_RAM bus_read_sw(uint)           { return g_core.ReadSw(); }
@@ -657,6 +712,8 @@ struct HydraPort {
     hydra::g_hydradsk_write_fifo_active = false;
     hydra::g_acia0_irq_q = -1;
     hydra::RandomReset();
+    hydra::g_led25_owned = false;
+    hydra::g_led25_state = 0;
   }
 
   static void Install(uint16_t base = kDefaultBase) {
@@ -746,6 +803,9 @@ struct HydraPort {
       hydra::RandomPushWord(get_rand_32());
     }
     hydra::InstallRandomHead();
+
+    // $61: led25 (GPIO 25 LED ownership & bit-0 control)
+    hydra::InstallLed25Head();
   }
 
   static void InstallHirq(uint16_t addr = kDefaultHirq) {

@@ -163,6 +163,7 @@ All 128 valid head IDs (`$40..$BF`) form a **single flat address space** — the
 | **`$56`** | 86 | `acia6` | **`Q6` (`$40`)** *(if IRQ enabled)* | Virtual MC6850 ACIA channel 6. |
 | **`$57`** | 87 | `acia7` | **`Q7` (`$80`)** *(if IRQ enabled)* | Virtual MC6850 ACIA channel 7. |
 | **`$60`** | 96 | `random` | *(none)* | **RP2350B Hardware TRNG byte stream.** `HYDRA_CS` always reads `$01` (`Not Busy`, `No Error`, `Data Ready`); each read from `HYDRA_D0` or `HYDRA_D1` returns the next random byte (16-bit `LDD` yields 2 bytes); writes to `CS`/`D0`/`D1` are ignored. |
+| **`$61`** | 97 | `led25` | *(none)* | **GPIO 25 LED control (Centipede 32z & TFR/911H).** Default owner flashes 3× on RP2350B restart, then lights LED25 during IRQ/FIRQ/NMI handling (directly from generated IRQ/FIRQ/NMI pins on TFR/911H; heuristically from `$FFF6–$FFFD` vector fetch to `RTI` / saved-`CC` pop on Centipede 32z). Claiming `$61` transfers exclusive ownership of GPIO 25 away from the default owner (persisting across `Free` → `Claim` until hardware `RESET#`). Writing `HYDRA_D0` or `HYDRA_D1` sets the LED to bit 0 (`1` = on, `0` = off); reading `D0`/`D1` returns the current `0`/`1` state; `HYDRA_CS` reads `$01` (writes ignored). |
 
 > [!NOTE]
 > **`acia0`..`acia7` (`$50..$57`) and `Q0..Q7`:** When interrupts are allowed for an ACIA head, `aciaN` defaults to `hirq` bit **`QN`** (`1 << N`). A device can be configured with a different `Q` number (or polled with no `Q` bit), and the firmware's `Q`-bit allocator verifies that no two active devices claim the same `Q` bit.

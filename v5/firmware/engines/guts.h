@@ -18,19 +18,28 @@ std::atomic<bool> bg_wants_halt;
 std::atomic<bool> foreground_running{false};    // Set by core 1 when inner loop starts
 std::atomic<bool> hamster_cpu_released{false};  // S64: set by core 0 after RESET hold completes
 
-// LED is push-pull: Positive Logic (1 == ON)
-FORCE_INLINE void IN_RAM LedOn()  { gpio_put(LED, 1); }
-FORCE_INLINE void IN_RAM LedOff() { gpio_put(LED, 0); }
+// LED is push-pull: Positive Logic (1 == ON); suppressed once HydraPort head $61 (`led25`) takes ownership.
+// Default owner on TFR/911H: ON while any of IRQ (bit 0), FIRQ (bit 1), or NMI (bit 2) is asserted.
+inline byte g_tfr_irq_led_mask = 0;
 
-// HaltOn/HaltOff: encapsulate HALT pin control.
+FORCE_INLINE void IN_RAM LedOn()  { if (!hydra::g_led25_owned) gpio_put(LED, 1); }
+FORCE_INLINE void IN_RAM LedOff() { if (!hydra::g_led25_owned) gpio_put(LED, 0); }
+
+FORCE_INLINE void IN_RAM UpdateIrqLed(byte bit, bool active) {
+  if (active) g_tfr_irq_led_mask |= bit;
+  else        g_tfr_irq_led_mask = (byte)(g_tfr_irq_led_mask & (byte)(~bit));
+  if (!hydra::g_led25_owned) gpio_put(LED, g_tfr_irq_led_mask != 0u);
+}
+
+// HaltOn/HaltOff: encapsulate HALT pin control (no longer hijacks GPIO 25 LED).
 #if HALT_IS_OPEN_DRAIN
 // HALT is open-drain: assert by setting dir to output, release by input. Latch is always 0.
-FORCE_INLINE void IN_RAM HaltOn()  { gpio_set_dir(HALT, GPIO_OUT); LedOn(); }  // Assert HALT
-FORCE_INLINE void IN_RAM HaltOff() { gpio_set_dir(HALT, GPIO_IN); LedOff(); }  // Release HALT
+FORCE_INLINE void IN_RAM HaltOn()  { gpio_set_dir(HALT, GPIO_OUT); }  // Assert HALT
+FORCE_INLINE void IN_RAM HaltOff() { gpio_set_dir(HALT, GPIO_IN); }   // Release HALT
 #else
 // HALT is push-pull: driven LOW = 6309 halted, driven HIGH = 6309 running.
-FORCE_INLINE void IN_RAM HaltOn()  { gpio_put(HALT, 0); LedOn(); }  // Assert HALT
-FORCE_INLINE void IN_RAM HaltOff() { gpio_put(HALT, 1); LedOff(); }  // Release HALT
+FORCE_INLINE void IN_RAM HaltOn()  { gpio_put(HALT, 0); }  // Assert HALT
+FORCE_INLINE void IN_RAM HaltOff() { gpio_put(HALT, 1); }  // Release HALT
 #endif
 
 FORCE_INLINE void IN_RAM ChangeInterruptPin(bool needed) {
@@ -40,6 +49,7 @@ FORCE_INLINE void IN_RAM ChangeInterruptPin(bool needed) {
   } else {
     gpio_set_dir(IRQ, GPIO_IN);
   }
+  UpdateIrqLed(0x01u, needed);
 }
 
 FORCE_INLINE void IN_RAM ChangeFirqPin(bool needed) {
@@ -48,6 +58,7 @@ FORCE_INLINE void IN_RAM ChangeFirqPin(bool needed) {
   } else {
     gpio_set_dir(FIRQ, GPIO_IN);
   }
+  UpdateIrqLed(0x02u, needed);
 }
 
 // Pure-SRAM >= 1 us delay using RP2350's side-effect-free raw microsecond counter (TIMERAWL).
@@ -339,10 +350,8 @@ FORCE_INLINE void HamsterForegroundLoop() {
       bool halt_wanted = bg_wants_halt.load(std::memory_order_relaxed)
         || (fg2bg.size() > FG2BG_HIGH_WATERMARK);
       if (!halt_wanted) break;
-      LedOn();
       sram_delay_1us();
     }
-    LedOff();
 #else
     {
       bool halt_wanted = bg_wants_halt.load(std::memory_order_relaxed);
@@ -383,13 +392,11 @@ FORCE_INLINE void HamsterForegroundLoop() {
             __dmb();
             (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
           }
-          LedOn();
           while (g_drum_sync_status.load(std::memory_order_acquire) < 0) {
             sram_delay_1us();
           }
           g_drum_halt_pending = false;
           g_drum_req_sent = false;
-          LedOff();
         }
 #else
         if (unlikely(g_drum_halt_pending)) {
@@ -594,13 +601,11 @@ FORCE_INLINE void HamsterCocoForegroundLoop() {
             __dmb();
             (void)fg2bg.push((uint)FG2BG_DRUM_SYNC << 24);
           }
-          LedOn();
           while (g_drum_sync_status.load(std::memory_order_acquire) < 0) {
             sram_delay_1us();
           }
           g_drum_halt_pending = false;
           g_drum_req_sent = false;
-          LedOff();
         }
 #else
         if (unlikely(g_drum_halt_pending && g_drum_req_sent &&
@@ -615,13 +620,11 @@ FORCE_INLINE void HamsterCocoForegroundLoop() {
       if (unlikely(coco2_floppy_wants_halt()
                    || bg_wants_halt.load(std::memory_order_relaxed)
                    || (fg2bg.size() > FG2BG_HIGH_WATERMARK))) {
-        LedOn();
         while (coco2_floppy_wants_halt()
                || bg_wants_halt.load(std::memory_order_relaxed)
                || (fg2bg.size() > FG2BG_HIGH_WATERMARK)) {
           sram_delay_1us();
         }
-        LedOff();
       }
 #else
       bool halt_wanted = coco2_floppy_wants_halt()
@@ -710,11 +713,13 @@ coco_drum_post_cycle:
           if ((floppy_latch & 0x80u) != 0) {
             floppy_latch &= ~0x80u;
             gpio_set_dir(NMI, GPIO_OUT);
+            UpdateIrqLed(0x04u, true);
           } else {
             nmi_fuse = 0;
           }
         } else if (f == 0) {
           gpio_set_dir(NMI, GPIO_IN);
+          UpdateIrqLed(0x04u, false);
         }
       }
     }

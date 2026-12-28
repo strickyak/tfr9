@@ -265,6 +265,47 @@ static void TestRandomHead60() {
   CHECK(!hydra::g_core.fault, "no fault after freeing $60");
 }
 
+static void TestLed25Head61() {
+  SetupHydra();
+  hydra::InstallLed25Head();
+  CHECK(!hydra::g_led25_owned, "LED25 not owned before first claim");
+  CHECK(hydra::g_led25_state == 0, "LED25 initially off");
+
+  // Discovery of $61 must NOT claim ownership of LED25
+  hydra::bus_write_sw(0, 0x40);
+  hydra::bus_write_d0(0, 0x61);
+  CHECK(hydra::bus_read_d0(0) == '1', "$61 discovery version is '1'");
+  char s[64];
+  read_info_str(s, sizeof s);
+  CHECK(!strcmp(s, "led25 v1"), "$61 info='%s'", s);
+  hydra::bus_write_sw(0, 0x00);
+  CHECK(!hydra::g_led25_owned, "discovering $61 does not take LED25 ownership");
+
+  // Claiming $61 transfers ownership; bit 0 of D0 or D1 controls LED
+  hydra::bus_write_sw(0, 0x61);
+  CHECK(hydra::g_led25_owned, "claiming $61 transfers LED25 ownership");
+  CHECK(hydra::bus_read_cs(0) == 0x01, "$61 CS reads 0x01");
+  CHECK(hydra::bus_read_d0(0) == 0x00 && hydra::bus_read_d1(0) == 0x00, "$61 D0/D1 initially 0");
+
+  hydra::bus_write_d0(0, 0xFF);  // bit 0 = 1 -> ON
+  CHECK(hydra::g_led25_state == 1 && hydra::bus_read_d0(0) == 1 && hydra::bus_read_d1(0) == 1,
+        "$61 D0 write 0xFF turns LED on");
+  hydra::bus_write_d1(0, 0xFE);  // bit 0 = 0 -> OFF
+  CHECK(hydra::g_led25_state == 0 && hydra::bus_read_d0(0) == 0 && hydra::bus_read_d1(0) == 0,
+        "$61 D1 write 0xFE turns LED off");
+  hydra::bus_write_d1(0, 0x01);  // bit 0 = 1 -> ON
+  hydra::bus_write_cs(0, 0x00);  // CS writes ignored
+  CHECK(hydra::g_led25_state == 1 && !hydra::g_core.fault, "CS write ignored, LED remains on");
+
+  // Ownership and state persist after Free
+  hydra::bus_write_sw(0, 0x00);
+  CHECK(hydra::g_led25_owned && hydra::g_led25_state == 1, "LED25 ownership & state persist after Free");
+
+  // Hardware reset returns ownership to default IRQ/HALT and clears state
+  hydra::g_core.HardwareReset();
+  CHECK(!hydra::g_led25_owned && hydra::g_led25_state == 0, "HardwareReset releases LED25 ownership");
+}
+
 int main() {
   TestClaimFreeAndIdempotentFree();
   TestUninstalledValidHeadOptionB();
@@ -272,6 +313,7 @@ int main() {
   TestDiscoveryHead40();
   TestHirqW1C();
   TestRandomHead60();
+  TestLed25Head61();
   if (failures) { printf("hydra_test: %d FAILURES\n", failures); return 1; }
   printf("hydra_test: OK\n");
   return 0;

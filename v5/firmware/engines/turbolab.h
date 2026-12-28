@@ -160,8 +160,8 @@ FORCE_INLINE uint64_t IN_RAM fast_time_us_64() {
   return ((uint64_t)hi << 32) | lo;
 }
 
-FORCE_INLINE void IN_RAM AssertNMI()  { gpio_set_dir(NMI, GPIO_OUT); }
-FORCE_INLINE void IN_RAM ReleaseNMI() { gpio_set_dir(NMI, GPIO_IN);  }
+FORCE_INLINE void IN_RAM AssertNMI()  { gpio_set_dir(NMI, GPIO_OUT); UpdateIrqLed(0x04u, true); }
+FORCE_INLINE void IN_RAM ReleaseNMI() { gpio_set_dir(NMI, GPIO_IN);  UpdateIrqLed(0x04u, false); }
 FORCE_INLINE void IN_RAM HaltPinOn()  { gpio_set_dir(HALT, GPIO_OUT); }
 FORCE_INLINE void IN_RAM HaltPinOff() { gpio_set_dir(HALT, GPIO_IN);  }
 
