@@ -145,6 +145,16 @@ static void TestStrictFaultsAndHardwareReset() {
   }
 }
 
+static void read_info_str(char* buf, size_t cap) {
+  size_t i = 0;
+  while (i + 1 < cap) {
+    hydra::byte c = hydra::bus_read_d1(0);
+    buf[i++] = (char)c;
+    if (c == 0) break;
+  }
+  buf[cap - 1] = '\0';
+}
+
 static void TestDiscoveryHead40() {
   SetupHydra();
   // Claim Q0 (acia0) and Q3 -> bitmap 0x09
@@ -158,17 +168,6 @@ static void TestDiscoveryHead40() {
   // Claim $40 -> initial read of D0 returns claimed Q0..Q7 bitmap (0x09)
   hydra::bus_write_sw(0, hydra::kHeadDiscovery);
   CHECK(hydra::bus_read_d0(0) == 0x09, "initial $40 D0 read returns claimed IRQ bitmap 0x09");
-
-  // Helper to read NUL-terminated ASCII from HYDRA_D1
-  auto read_info_str = [](char* buf, size_t cap) {
-    size_t i = 0;
-    while (i + 1 < cap) {
-      hydra::byte c = hydra::bus_read_d1(0);
-      buf[i++] = (char)c;
-      if (c == 0) break;
-    }
-    buf[cap - 1] = '\0';
-  };
 
   // Query $40 (self)
   hydra::bus_write_d0(0, 0x40);
@@ -218,12 +217,61 @@ static void TestHirqW1C() {
   CHECK(hydra::bus_read_irq(0) == 0x00, "all IRQs cleared");
 }
 
+static void TestRandomHead60() {
+  SetupHydra();
+  hydra::RandomReset();
+  hydra::InstallRandomHead();
+  hydra::RandomPushWord(0x11223344u);
+  hydra::RandomPushWord(0x55667788u);
+
+  // Discover $60 via $40
+  hydra::bus_write_sw(0, 0x40);
+  hydra::bus_write_d0(0, 0x60);
+  CHECK(hydra::bus_read_d0(0) == '1', "$60 discovery version is '1'");
+  char s[64];
+  read_info_str(s, sizeof s);
+  CHECK(!strcmp(s, "random v1"), "$60 info='%s'", s);
+  hydra::bus_write_sw(0, 0x00);
+
+  // Claim $60 and verify status, ignored writes, ring bytes (D0 & D1), and fallback stream
+  hydra::bus_write_sw(0, 0x60);
+  CHECK(hydra::bus_read_cs(0) == 0x01, "$60 CS reads 0x01 (Ready / Not Busy / No Error)");
+  hydra::bus_write_cs(0, 0xAA);
+  hydra::bus_write_d0(0, 0xBB);
+  hydra::bus_write_d1(0, 0xCC);
+  CHECK(!hydra::g_core.fault, "writes to $60 CS/D0/D1 are ignored without fault");
+  CHECK(hydra::bus_read_cs(0) == 0x01, "$60 CS still reads 0x01 after writes");
+
+  // Read the 8 pushed hardware bytes alternating D0 and D1 (as 6809 LDD does)
+  CHECK(hydra::bus_read_d0(0) == 0x44, "rand byte 0 == 0x44");
+  CHECK(hydra::bus_read_d1(0) == 0x33, "rand byte 1 == 0x33");
+  CHECK(hydra::bus_read_d0(0) == 0x22, "rand byte 2 == 0x22");
+  CHECK(hydra::bus_read_d1(0) == 0x11, "rand byte 3 == 0x11");
+  CHECK(hydra::bus_read_d0(0) == 0x88, "rand byte 4 == 0x88");
+  CHECK(hydra::bus_read_d1(0) == 0x77, "rand byte 5 == 0x77");
+  CHECK(hydra::bus_read_d0(0) == 0x66, "rand byte 6 == 0x66");
+  CHECK(hydra::bus_read_d1(0) == 0x55, "rand byte 7 == 0x55");
+
+  // Ring is now empty -> fallback xorshift produces non-trivial bytes without stalling or faulting
+  int distinct = 0;
+  hydra::byte prev = hydra::bus_read_d0(0);
+  for (int i = 0; i < 32; i++) {
+    hydra::byte b = (i & 1) ? hydra::bus_read_d1(0) : hydra::bus_read_d0(0);
+    if (b != prev) distinct++;
+    prev = b;
+  }
+  CHECK(distinct >= 20, "fallback random stream produced %d/32 distinct transitions", distinct);
+  hydra::bus_write_sw(0, 0x00);
+  CHECK(!hydra::g_core.fault, "no fault after freeing $60");
+}
+
 int main() {
   TestClaimFreeAndIdempotentFree();
   TestUninstalledValidHeadOptionB();
   TestStrictFaultsAndHardwareReset();
   TestDiscoveryHead40();
   TestHirqW1C();
+  TestRandomHead60();
   if (failures) { printf("hydra_test: %d FAILURES\n", failures); return 1; }
   printf("hydra_test: OK\n");
   return 0;

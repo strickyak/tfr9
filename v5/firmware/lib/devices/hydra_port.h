@@ -53,6 +53,7 @@ constexpr uint8_t kHeadAudio     = 0x43u;  // e1_audio
 constexpr uint8_t kHeadHydraDsk  = 0x44u;  // hydradsk (HydraPort multiplexed virtual disk)
 constexpr uint8_t kHeadAcia0     = 0x50u;  // acia0 .. acia7 ($50..$57, default Q0..Q7)
 constexpr uint8_t kHeadAcia7     = 0x57u;
+constexpr uint8_t kHeadRandom    = 0x60u;  // random (RP2350B hardware TRNG byte stream)
 
 // Default addresses (Christmas Proposal)
 constexpr uint16_t kDefaultBase      = 0xFF60u;
@@ -428,6 +429,73 @@ inline void InstallDiscoveryHead() {
 }
 
 // ---------------------------------------------------------------------------
+// Head $60: random (RP2350B hardware TRNG SRAM ring + xorshift fallback)
+//
+// Core 0 fills the 64-byte SRAM ring from RP2350B's hardware TRNG (`get_rand_32()`
+// in `pico_rand`, backed by `trng_hw->ehr_data`). Core 1 pops bytes in ~9 ARM
+// instructions (~36 ns, 1.79 MHz CoCo 3 safe) with zero flash calls or stalls;
+// if a rapid burst outruns Core 0 refill, it falls back seamlessly to a
+// TRNG-seeded 32-bit xorshift until Core 0 tops the ring back up.
+//   - HYDRA_CS: always reads 0x01 (bit7=0 Not Busy, bit6=0 No Error, bit0=1 Ready)
+//   - HYDRA_D0 / HYDRA_D1: each read returns the next random byte (16-bit LDD gives 2 bytes)
+//   - Writes to CS / D0 / D1: ignored
+// ---------------------------------------------------------------------------
+constexpr uint8_t kRandBufSize = 64u;
+constexpr uint8_t kRandBufMask = kRandBufSize - 1u;
+inline byte g_rand_buf[kRandBufSize] = {};
+inline volatile uint8_t g_rand_head = 0;
+inline volatile uint8_t g_rand_tail = 0;
+inline uint32_t g_rand_state = 0x9E3779B9u;
+
+static byte IN_RAM head_random_read_cs(uint8_t) {
+  return 0x01u;  // Not Busy (bit7=0), No Error (bit6=0), Data Ready (bit0=1)
+}
+
+static byte IN_RAM head_random_read_data(uint8_t) {
+  uint8_t t = g_rand_tail;
+  if (t != g_rand_head) {
+    byte b = g_rand_buf[t & kRandBufMask];
+    g_rand_tail = (uint8_t)(t + 1u);
+    return b;
+  }
+  uint32_t s = g_rand_state;
+  s ^= s << 13;
+  s ^= s >> 17;
+  s ^= s << 5;
+  g_rand_state = s;
+  return (byte)s;
+}
+
+inline void RandomPushWord(uint32_t w) {
+  uint8_t h = g_rand_head;
+  g_rand_buf[(h + 0u) & kRandBufMask] = (byte)(w & 0xFFu);
+  g_rand_buf[(h + 1u) & kRandBufMask] = (byte)((w >> 8) & 0xFFu);
+  g_rand_buf[(h + 2u) & kRandBufMask] = (byte)((w >> 16) & 0xFFu);
+  g_rand_buf[(h + 3u) & kRandBufMask] = (byte)((w >> 24) & 0xFFu);
+#ifndef HYDRA_HOST_TEST
+  __dmb();
+#endif
+  g_rand_head = (uint8_t)(h + 4u);
+  if (w != 0u) g_rand_state ^= w;
+  if (g_rand_state == 0u) g_rand_state = 0x9E3779B9u;
+}
+
+inline void RandomReset() {
+  g_rand_head = 0;
+  g_rand_tail = 0;
+  g_rand_state = 0x9E3779B9u;
+}
+
+inline void InstallRandomHead() {
+  g_core.RegisterHead(
+      kHeadRandom, (byte)'1', "random v1",
+      nullptr, nullptr,
+      head_random_read_cs, nullptr,
+      head_random_read_data, nullptr,
+      head_random_read_data, nullptr);
+}
+
+// ---------------------------------------------------------------------------
 // Named IN_RAM bus dispatchers for IoSet() (never lambdas!)
 // ---------------------------------------------------------------------------
 static byte IN_RAM bus_read_sw(uint)           { return g_core.ReadSw(); }
@@ -448,6 +516,8 @@ static void IN_RAM bus_write_irq(uint, byte d) { g_core.WriteIrq(d); }
 // (excluded during standalone Linux host unit tests with -DHYDRA_HOST_TEST)
 // ---------------------------------------------------------------------------
 #ifndef HYDRA_HOST_TEST
+
+#include "pico/rand.h"
 
 namespace hydra {
 
@@ -566,6 +636,12 @@ inline void PollHydra() {
   if (g_acia0_irq_q >= 0 && flat65280_rx_has_char && ((flat65280_acia_ctrl & 0x80u) != 0)) {
     g_core.RaiseIrq((uint8_t)g_acia0_irq_q);
   }
+  // Top up the $60 random SRAM ring from RP2350B hardware TRNG (up to 4 words/tick).
+  for (int i = 0; i < 4; i++) {
+    uint8_t used = (uint8_t)(g_rand_head - g_rand_tail);
+    if (used > (uint8_t)(kRandBufSize - 4u)) break;
+    RandomPushWord(get_rand_32());
+  }
 }
 
 }  // namespace hydra
@@ -580,6 +656,7 @@ struct HydraPort {
     hydra::g_hydradsk_hdr_pos = 0;
     hydra::g_hydradsk_write_fifo_active = false;
     hydra::g_acia0_irq_q = -1;
+    hydra::RandomReset();
   }
 
   static void Install(uint16_t base = kDefaultBase) {
@@ -662,6 +739,13 @@ struct HydraPort {
         hydra::head_acia0_read_cs, hydra::head_acia0_write_cs,
         hydra::head_acia0_read_d0, hydra::head_acia0_write_d0,
         nullptr, nullptr, acia0_q);
+
+    // $60: random (RP2350B hardware TRNG byte stream; pre-fill 64B SRAM ring on Core 0)
+    hydra::RandomReset();
+    for (uint8_t i = 0; i < hydra::kRandBufSize; i += 4u) {
+      hydra::RandomPushWord(get_rand_32());
+    }
+    hydra::InstallRandomHead();
   }
 
   static void InstallHirq(uint16_t addr = kDefaultHirq) {
