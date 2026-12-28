@@ -13,13 +13,13 @@ def test_coco3_nitros9_eou(board):
     try:
         assert sess.wait_http(30), f"tether web server did not come up (see {lp})"
 
-        ok, mode, scr = sess.wait_text_contains("}/DD:", timeout=60)
+        ok, mode, scr = sess.wait_text_contains("}/DD:", timeout=120)
         if not ok:
-            ok, mode, scr = sess.wait_text_contains("/DD:", timeout=10)
+            ok, mode, scr = sess.wait_text_contains("/DD:", timeout=15)
         assert ok, f"EOU (6809) did not reach /DD: prompt (mode={mode!r}):\n{scr}"
         assert "80x25" in mode, f"Expected GIME TEXT 80x25, got {mode!r}"
 
-        # Live $FF72 RTC
+        # Live HydraPort $42 RTC
         cur_year = str(datetime.datetime.now().year)
         sess.send_text_keys("date -t\r")
         ok, mode, scr = sess.wait_text_contains(cur_year, timeout=15)

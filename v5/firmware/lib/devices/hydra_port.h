@@ -633,7 +633,9 @@ struct HydraPort {
     emudsk_bra_phase = 0;
     hydra::g_emudsk_hdr_pos = 0;
     hydra::g_emudsk_write_fifo_active = false;
-    EmuDsk::OpenVhdDrives();
+    if ((g_config.vhd0 && g_config.vhd0[0]) || (g_config.vhd1 && g_config.vhd1[0])) {
+      EmuDsk::OpenVhdDrives();
+    }
     hydra::g_core.RegisterHead(
         hydra::kHeadEmuDsk, (byte)'1', "emudsk v1",
         nullptr, nullptr,
@@ -641,11 +643,11 @@ struct HydraPort {
         hydra::head_emudsk_read_data, hydra::head_emudsk_write_data,
         hydra::head_emudsk_read_data, hydra::head_emudsk_write_data);
 
-    // $50: acia0 (defaults to Q0 if hirq is enabled or claimed)
+    // $50: acia0 (defaults to Q0 if hirq is enabled or claimed).
+    // Do NOT override g_rx_poll_fn here: CoCo PIA0 keyboard targets (rsbasic / EOU)
+    // rely on g_rx_poll_fn == nullptr so tether keystrokes feed keyboard_injector.
     flat65280_acia_ctrl = 0;
     flat65280_rx_has_char = false;
-    g_term_acia_arrow_keys = true;
-    if (!g_rx_poll_fn) g_rx_poll_fn = term_acia_poll_rx;
     int8_t acia0_q = 0;
     const char* conflict = nullptr;
     if (!hydra::g_core.ClaimIrq((uint8_t)acia0_q, "acia0", &conflict)) {

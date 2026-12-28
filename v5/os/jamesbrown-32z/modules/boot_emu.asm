@@ -1,12 +1,12 @@
 ********************************************************************
-* Boot - Non-blocking Byte-FIFO EmuDsk Boot for CoCo 2 / CoCo 3 (Centipede 32z)
+* Boot - Non-blocking Byte-FIFO HydraPort EmuDsk Boot ($FF60, head $44)
 *
-* Loads OS9Boot from EmuDsk ($FF50-$FF56, inside CoCo SCS# $FF40-$FF5F)
-* using non-blocking FIFO Read ($10) so Core 1 on Centipede 32z never stalls
-* the continuously-running 6809E E/Q bus and real CoCo 3 GIME tri-states D0..D7.
+* Loads OS9Boot via HydraPort ($FF60-$FF63, head $44 = emudsk) using
+* non-blocking FIFO Read ($10) and 16-bit LDD streaming from $FF62-$FF63.
+* Works identically on CoCo 2, real CoCo 3 (0.895 / 1.79 MHz), and TFR/911H.
 
  ifndef DEVADDR
-DEVADDR             equ       $FF50
+DEVADDR             equ       $FF60
  endif
 
  ifndef DISKNUM
@@ -21,8 +21,10 @@ LSN24BIT            equ       1
 FLOPPY              equ       0
  endif
 
+HEAD.EMUDSK         equ       $44
+
                     nam       Boot
-                    ttl       Centipede 32z Non-Blocking FIFO EmuDsk Boot
+                    ttl       Centipede 32z HydraPort EmuDsk Boot
 tylg                set       Systm+Objct
 atrv                set       ReEnt+rev
 rev                 set       0
@@ -50,33 +52,42 @@ HWInit
 HWTerm              clrb
                     rts
 
-* HWRead - Read a 256 byte sector via non-blocking EmuDsk FIFO ($10)
-*   Entry: Y = Device Address ($FF80)
+* HWRead - Read a 256 byte sector via HydraPort head $44 ($FF60-$FF63)
+*   Entry: Y = Device Address ($FF60)
 *          B,X = 24-bit LSN
 *          blockloc,U = 256-byte destination buffer
 *   Exit:  X = ptr to data (MUST equal blockloc,u!)
 *          Y, U preserved
 *          Carry Set = Error, Carry Clear = OK
-HWRead              stb       0,y                 put LSN[23:16]
-                    stx       1,y                 put LSN[15:0]
-                    ldb       Drive,pcr           load drive number
-                    stb       6,y                 put drive ($FF86)
-                    ldb       #$10                FIFO Read command (non-blocking)
-                    stb       3,y                 trigger Core-0 VFS read ($FF83)
-wait@               ldb       3,y                 poll status (bit 7 = busy)
+HWRead              pshs      cc,y
+                    orcc      #$50
+                    lda       #HEAD.EMUDSK
+                    sta       0,y                 claim emudsk ($44)
+                    clr       1,y                 reset header cursor & FIFO mode
+                    lda       Drive,pcr
+                    sta       2,y                 hdr[0] = drive
+                    stb       2,y                 hdr[1] = LSN[23:16]
+                    stx       2,y                 hdr[2..3] = LSN[15:0] via D0/D1
+                    ldb       #$10                non-blocking FIFO Read
+                    stb       1,y
+wait@               ldb       1,y                 poll status (bit 7 = busy)
                     bmi       wait@
-                    bne       err@                non-zero status = error
+                    bne       err@
                     ldx       blockloc,u          destination buffer
-                    clrb                          256 bytes
-rdlp@               lda       4,y                 pop byte from EmuDsk FIFO ($FF84)
-                    sta       ,x+
-                    decb
+                    ldy       #128                128 x 2 = 256 bytes
+rdlp@               ldd       >DEVADDR+2          pop 2 bytes via HYDRA_D0/D1
+                    std       ,x++
+                    leay      -1,y
                     bne       rdlp@
-                    ldx       blockloc,u          restore X to start of buffer!
-                    andcc     #^Carry             clear carry (success)
+                    clr       >DEVADDR            free HydraPort
+                    puls      cc,y
+                    ldx       blockloc,u
+                    andcc     #^Carry
                     rts
-err@                ldx       blockloc,u
-                    orcc      #Carry              set carry (error)
+err@                clr       >DEVADDR
+                    puls      cc,y
+                    ldx       blockloc,u
+                    orcc      #Carry
                     rts
 
 * Pad module to exact $1D0 bytes so KRN lands at $F000 ($EE30 + $1D0 = $F000).

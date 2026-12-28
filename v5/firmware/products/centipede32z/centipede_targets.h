@@ -588,11 +588,9 @@ static void setup_centipede_nitros9l2_jamesbrown_on_coco3() {
   }
   IoReset();
   BeckerPort::Install(PortBase("becker", 0xFF41));
-  AudioSn76489::Install(PortBase("audio", 0xFF70));
-  RtcPort::Install(PortBase("rtc", 0xFF72));
-  InfoPort::Install(PortBase("info", 0xFF7C));
-  EmuDsk::Install(PortBase("emudsk", 0xFF50));
   TermAcia::Install(PortBase("acia", 0xFF58));
+  HydraPort::Install(PortBase("hydra", 0xFF60));
+  HydraPort::InstallHirq(PortBase("hirq", 0xFF7E));
   IoFinish();
   g_disk11_rom_enabled = false;
   g_coco3_boot_rom_redirect = false;

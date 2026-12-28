@@ -8,7 +8,7 @@ foreach arg $argv {
 if {[string compare $host coco3] != 0 && [string compare $ram_opt ""] == 0} {
   set ram_opt " with ram = 512k"
 }
-eval "on $host run rsbasic for coco3 with e1 with emudsk with info with rtc$ram_opt"
+eval "on $host run rsbasic for coco3 with e1 with hydra = ff60 with hirq = ff7e$ram_opt"
 set Config(floppy_pc) 1
 set Config(floppy_fd) 0
 set Config(drive0) [which-file /pak/rw/63EMU.dsk "$pak_dir/63EMU.dsk"]

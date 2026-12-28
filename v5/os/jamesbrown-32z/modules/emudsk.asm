@@ -1,24 +1,22 @@
 ********************************************************************
-* EmuDsk - Non-blocking Byte-FIFO Virtual Disk Driver ($FF50-$FF56)
+* EmuDsk - Non-blocking Byte-FIFO Virtual Disk Driver (HydraPort $FF60, head $44)
 *
-* Placed inside CoCo SCS# ($FF40-$FF5F) so real CoCo 3 GIME tri-states the
-* motherboard data bus during reads (avoiding D4 contention at $FF80-$FF8F).
-* Uses EmuDsk FIFO commands ($10 = Read, $11 = Write Reset, $12 = Write Commit)
-* while polling bit 7 of $FF53 so Centipede 32z Core 1 never stalls the 6809E
-* E/Q bus during USB VFS sector I/O, and works identically on both CoCo 2
-* (`gerbil_gime`) and real CoCo 3 motherboard RAM (`gerbil_io`).
+* Claims HydraPort head $44 (emudsk) at $FF60-$FF63, releases HydraPort
+* between status polls while Core 0 services USB VFS I/O so 60Hz VSYNC
+* and ACIA IRQs remain responsive, and streams 256-byte sectors via
+* 128 x 16-bit LDD/STD on HYDRA_D0/HYDRA_D1 ($FF62-$FF63).
 
-LSN                 equ       $FF50               24-bit logical sector number
-command             equ       $FF53               command (W) / status (R, bit 7 = busy)
-buffer              equ       $FF54               FIFO read ($FF54) / FIFO write ($FF55)
-vhdnum              equ       $FF56               drive select (0..MaxVhd-1)
+HYDRA.SW            equ       $FF60               Switch/Claim (write $44 to claim, 0 to free)
+HYDRA.CS            equ       $FF61               Command (W) / Status (R, bit 7 = busy)
+HYDRA.D0            equ       $FF62               Data 0/1 (16-bit LDD/STD for header & 256B FIFO)
+HEAD.EMUDSK         equ       $44
 
  ifndef MaxVhd
 MaxVhd              equ       2
  endif
 
                     nam       EmuDsk
-                    ttl       Non-blocking FIFO EmuDsk RBF driver
+                    ttl       HydraPort Non-blocking FIFO EmuDsk RBF driver
 
                     ifp1
                     use       defsfile
@@ -38,7 +36,7 @@ size                equ       (.+255)&$FF00
 
                     fcb       $FF                 driver permissions
 name                fcs       /EmuDsk/
-                    fcb       7                   edition
+                    fcb       8                   edition
 
 INIT                ldd       #$FF00+MaxVhd
                     stb       V.NDRV,u
@@ -49,7 +47,6 @@ init2               sta       DD.TOT+2,x
                     decb
                     bne       init2
                     stb       prevdr,u
-                    stb       >vhdnum
 
 TERM
 GETSTA              clrb
@@ -107,59 +104,87 @@ reterr              tfr       a,b
 *          U = device static storage ptr
 *   Exit:  A = OS-9 error code (0 = OK; CC.Z reflects A)
 *          B, X, Y, U preserved
-GetSect             pshs      b,x                 save LSN (B:X)
+GetSect             pshs      b,x,y               save LSN (B:X) and PD ptr (Y)
                     pshs      a                   save cmd (0=read, 1=write)
                     lda       PD.DRV,y
                     cmpa      #MaxVhd
-                    bhs       DriveErr
-                    cmpa      prevdr,u
-                    beq       gs.1
-                    sta       >vhdnum
+                    lbhs      DriveErr
                     sta       prevdr,u
-gs.1                stb       >LSN
-                    stx       >LSN+1
-                    ldx       PD.BUF,y
-                    puls      a                   pop cmd (0=read, 1=write)
-                    tsta                          PULS does not set CC on 6809!
+                    pshs      cc
+                    orcc      #$50
+                    ldb       #HEAD.EMUDSK
+                    stb       >HYDRA.SW           claim emudsk ($44)
+                    clr       >HYDRA.CS           reset header cursor & FIFO mode
+                    sta       >HYDRA.D0           hdr[0] = drive
+                    ldb       2,s                 saved B = LSN[23:16]
+                    stb       >HYDRA.D0           hdr[1] = LSN[23:16]
+                    stx       >HYDRA.D0           hdr[2..3] = LSN[15:0]
+                    ldx       PD.BUF,y            X = 256-byte sector buffer
+                    lda       1,s                 saved cmd (0=read, 1=write)
                     bne       gs.write
 
 * Non-blocking FIFO Read ($10):
                     lda       #$10
-                    sta       >command
-gs.rwait            lda       >command            bit 7 = busy
-                    bmi       gs.rwait
-                    bne       gs.err
-                    clrb                          256 bytes
-gs.rloop            lda       >buffer             pop FIFO byte from $FF84
-                    sta       ,x+
-                    decb
+                    sta       >HYDRA.CS
+gs.rwait            lda       >HYDRA.CS           bit 7 = busy
+                    bpl       gs.rdone
+                    clr       >HYDRA.SW           release HydraPort while Core 0 does VFS I/O
+                    puls      cc
+                    nop
+                    pshs      cc
+                    orcc      #$50
+                    lda       #HEAD.EMUDSK
+                    sta       >HYDRA.SW
+                    bra       gs.rwait
+gs.rdone            bne       gs.err
+                    ldy       #128                128 x 2 = 256 bytes
+gs.rloop            ldd       >HYDRA.D0
+                    std       ,x++
+                    leay      -1,y
                     bne       gs.rloop
-                    puls      b,x                 restore LSN
+                    clr       >HYDRA.SW
+                    puls      cc
+                    leas      1,s                 discard cmd
+                    puls      b,x,y               restore LSN & PD
                     clra                          A = 0, CC.Z = 1
                     rts
 
-* Non-blocking FIFO Write ($11 reset, 256 bytes -> $FF85, $12 commit):
+* Non-blocking FIFO Write ($11 reset, 256B via D0/D1, $12 commit):
 gs.write            lda       #$11
-                    sta       >command
-                    clrb                          256 bytes
-gs.wloop            lda       ,x+
-                    sta       >buffer+1           push FIFO byte to $FF85
-                    decb
+                    sta       >HYDRA.CS
+                    ldy       #128
+gs.wloop            ldd       ,x++
+                    std       >HYDRA.D0
+                    leay      -1,y
                     bne       gs.wloop
                     lda       #$12
-                    sta       >command
-gs.wwait            lda       >command            bit 7 = busy
-                    bmi       gs.wwait
-                    bne       gs.err
-                    puls      b,x                 restore LSN
-                    clra                          A = 0, CC.Z = 1
+                    sta       >HYDRA.CS
+gs.wwait            lda       >HYDRA.CS
+                    bpl       gs.wdone
+                    clr       >HYDRA.SW
+                    puls      cc
+                    nop
+                    pshs      cc
+                    orcc      #$50
+                    lda       #HEAD.EMUDSK
+                    sta       >HYDRA.SW
+                    bra       gs.wwait
+gs.wdone            bne       gs.err
+                    clr       >HYDRA.SW
+                    puls      cc
+                    leas      1,s                 discard cmd
+                    puls      b,x,y
+                    clra
                     rts
 
-DriveErr            puls      a                   discard cmd
-                    puls      b,x                 restore LSN
+DriveErr            leas      1,s                 discard cmd
+                    puls      b,x,y
                     bra       NotRdy
 
-gs.err              puls      b,x                 restore LSN; A holds emulator error
+gs.err              clr       >HYDRA.SW
+                    puls      cc
+                    leas      1,s                 discard cmd
+                    puls      b,x,y               A holds emulator error
 FixErr              cmpa      #02
                     beq       NotRdy
                     cmpa      #255
@@ -194,10 +219,16 @@ SETSTA              ldx       PD.RGS,y
 park                lda       PD.DRV,y
                     cmpa      #MaxVhd
                     bhs       format
-                    sta       >vhdnum
+                    pshs      cc
+                    orcc      #$50
+                    ldb       #HEAD.EMUDSK
+                    stb       >HYDRA.SW
+                    clr       >HYDRA.CS
+                    sta       >HYDRA.D0
                     ldb       #$02
-                    stb       >command
-                    clr       >vhdnum
+                    stb       >HYDRA.CS
+                    clr       >HYDRA.SW
+                    puls      cc
                     clr       prevdr,u
 format              clrb
                     rts

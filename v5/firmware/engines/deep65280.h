@@ -420,11 +420,9 @@ void Install_Nitros9L2Coco3_IO(byte init1) {
 void Install_JamesBrownCoco_IO(byte init1) {
   IoReset();
   BeckerPort::Install(PortBase("becker", 0xFF41));
-  AudioSn76489::Install(PortBase("audio", 0xFF70));
-  RtcPort::Install(PortBase("rtc", 0xFF72));
-  InfoPort::Install(PortBase("info", 0xFF7C));
-  EmuDsk::Install(PortBase("emudsk", 0xFF50));
   TermAcia::Install(PortBase("acia", 0xFF58));
+  HydraPort::Install(PortBase("hydra", 0xFF60));
+  HydraPort::InstallHirq(PortBase("hirq", 0xFF7E));
   Coco3Gime::Install(PortBase("gime", 0xFF90), 16, /*init0=*/0x40, init1);
   DeepMmu::Install(PortBase("mmu", 0xFFA0));
   Coco3Palette::Install(PortBase("palette", 0xFFB0));

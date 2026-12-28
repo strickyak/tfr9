@@ -462,10 +462,31 @@ build_eou_pak() {
   fi
 
   # 1) Patch Track 34 REL (`stb >$FFD9` -> `stb >$FFD8`) for Centipede 32z CoCo 2 safety.
-  # 2) Replace the 102-byte `clock2_soft` module at the end of `OS9Boot` in-place with a 102-byte
-  #    6809/6309 `Clock2` driver reading our e1 RtcPort at $FF72-$FF79 (fed live by tether T_WALLTIME).
-  python3 - "$d/$eou_dsk_file" <<'PY'
-import sys
+  # 2) Assemble compact HydraPort EmuDsk (head $44 at $FF60-$FF63, <= 234 B) and splice it
+  #    in-place over OS9Boot's legacy $FF80 EmuDsk module so real CoCo 3 + FujiNet Hat boots
+  #    with zero $FF80 D4 bus contention and non-blocking FIFO I/O.
+  # 3) Replace the 102-byte `clock2_soft` module at the end of `OS9Boot` in-place with a
+  #    102-byte 6809/6309 `Clock2` driver reading HydraPort head $42 (e1_rtc at $FF60/$FF62).
+  eou_emudsk_mod="$STAGE_ROOT/eou_emudsk_hydra.mod"
+  if [ ! -f "$eou_emudsk_mod" ] && command -v lwasm >/dev/null 2>&1 && [ -f "$V5_ROOT/os/coco3/eou_emudsk_hydra.asm" ]; then
+    n9_dir=""
+    for cand in "$SHELF/nitros9" "$V5_ROOT/../../nitros9" "$HOME/modoc/coco-shelf/nitros9"; do
+      if [ -d "$cand/defs" ] && [ -d "$cand/level2/coco3" ]; then
+        n9_dir="$cand"
+        break
+      fi
+    done
+    if [ -n "$n9_dir" ]; then
+      (cd "$STAGE_ROOT" && lwasm --6809 -DH6309=0 \
+        --pragma=pcaspcr,nosymbolcase,condundefzero,undefextern,dollarnotlocal,noforwardrefmax \
+        --no-warn=ifp1 --format=os9 -Dcoco3=1 \
+        -I"$n9_dir/level2/coco3" -I"$n9_dir/defs" \
+        -o "$eou_emudsk_mod" "$V5_ROOT/os/coco3/eou_emudsk_hydra.asm" >/dev/null)
+    fi
+  fi
+
+  python3 - "$d/$eou_dsk_file" "$eou_emudsk_mod" <<'PY'
+import os, sys
 
 def os9_crc24(data_without_crc):
     crc = 0xFFFFFF
@@ -478,6 +499,7 @@ def os9_crc24(data_without_crc):
     return crc ^ 0xFFFFFF
 
 p = sys.argv[1]
+emudsk_mod_path = sys.argv[2] if len(sys.argv) > 2 else ""
 buf = bytearray(open(p, "rb").read())
 dirty = False
 
@@ -500,7 +522,35 @@ for sides in (1, 2):
 
 bt_lsn = (buf[0x15] << 16) | (buf[0x16] << 8) | buf[0x17]
 bt_sz = (buf[0x18] << 8) | buf[0x19]
-bt_end = bt_lsn * 256 + bt_sz
+bt_start = bt_lsn * 256
+bt_end = bt_start + bt_sz
+
+if emudsk_mod_path and os.path.isfile(emudsk_mod_path) and bt_end <= len(buf):
+    new_mod = open(emudsk_mod_path, "rb").read()
+    name_pos = buf.find(b"EmuDs\xeb", bt_start, bt_end)
+    if name_pos > bt_start:
+        hdr = buf.rfind(b"\x87\xcd", max(bt_start, name_pos - 32), name_pos)
+        if hdr >= bt_start:
+            old_sz = (buf[hdr + 2] << 8) | buf[hdr + 3]
+            name_off = (buf[hdr + 4] << 8) | buf[hdr + 5]
+            if hdr + name_off == name_pos and len(new_mod) <= old_sz:
+                patched = bytearray(old_sz)
+                patched[:len(new_mod) - 3] = new_mod[:-3]
+                patched[2] = (old_sz >> 8) & 0xFF
+                patched[3] = old_sz & 0xFF
+                par = 0xFF
+                for b in patched[:8]:
+                    par ^= b
+                patched[8] = par
+                crc = os9_crc24(patched[:-3])
+                patched[-3] = (crc >> 16) & 0xFF
+                patched[-2] = (crc >> 8) & 0xFF
+                patched[-1] = crc & 0xFF
+                buf[hdr:hdr + old_sz] = patched
+                dirty = True
+            else:
+                raise SystemExit(f"EOU EmuDsk splice failed: new_mod={len(new_mod)} > old_sz={old_sz}")
+
 c2_off = bt_end - 0x66
 if c2_off >= 0xC00 and bt_end <= len(buf) and buf[c2_off:c2_off+4] == b"\x87\xcd\x00\x66" and buf[c2_off+0x0D:c2_off+0x13] == b"Clock\xb2":
     c2 = bytearray(0x66)
@@ -508,22 +558,27 @@ if c2_off >= 0xC00 and bt_end <= len(buf) and buf[c2_off:c2_off+4] == b"\x87\xcd
     par = 0xFF
     for b in hdr8:
         par ^= b
-    body = bytes(hdr8 + [par, 0x00, 0x14, 0x00, 0x00]) + b"Clock\xb2\x02" + bytes([
+    body = bytes(hdr8 + [par, 0x00, 0x14, 0x00, 0x00]) + b"Clock\xb2\x03" + bytes([
         0x20, 0x06, 0x12,              # Init:    BRA GetTime ; NOP
         0x20, 0x03, 0x12,              # GetTime: BRA GetTime ; NOP
         0x20, 0x00,                    # SetTime: BRA GetTime
-        0x8E, 0xFF, 0x72,              # GetTime: LDX #$FF72 (e1 RtcPort)
+        0x34, 0x01,                    # GetTime: PSHS CC
+        0x1A, 0x50,                    #          ORCC #$50
+        0x86, 0x42,                    #          LDA #$42 (HydraPort e1_rtc)
+        0xB7, 0xFF, 0x60,              #          STA >$FF60 (claim)
+        0x8E, 0xFF, 0x62,              #          LDX #$FF62 (HYDRA_D0/D1)
         0xEC, 0x84,                    #          LDD ,X     (CC, YY)
         0x80, 0x14,                    #          SUBA #20
         0x2B, 0x05,                    #          BMI yr1
         0xCB, 0x64, 0x4A, 0x2A, 0xFB,  # yr0:     ADDB #100 ; DECA ; BPL yr0
         0xD7, 0x28,                    # yr1:     STB <D.Year
-        0xEC, 0x02, 0xDD, 0x29,        #          LDD 2,X ; STD <D.Month
-        0xEC, 0x04, 0x97, 0x34,        #          LDD 4,X ; STA <D.Daywk
+        0xEC, 0x84, 0xDD, 0x29,        #          LDD ,X ; STD <D.Month
+        0xEC, 0x84, 0x97, 0x34,        #          LDD ,X ; STA <D.Daywk
         0xD7, 0x2B,                    #          STB <D.Hour
-        0xEC, 0x06, 0xDD, 0x2C,        #          LDD 6,X ; STD <D.Min
+        0xEC, 0x84, 0xDD, 0x2C,        #          LDD ,X ; STD <D.Min
         0x86, 0x3C, 0x97, 0x2E,        #          LDA #60 ; STA <D.Tick
-        0x39,                          #          RTS
+        0x7F, 0xFF, 0x60,              #          CLR >$FF60 (free)
+        0x35, 0x81,                    #          PULS CC,PC
     ])
     c2[:len(body)] = body
     crc = os9_crc24(c2[:-3])

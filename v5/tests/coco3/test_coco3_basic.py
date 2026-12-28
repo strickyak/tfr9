@@ -14,6 +14,9 @@ def test_coco3_basic(board):
 
         ok, mode, scr = sess.wait_text_contains("EXTENDED COLOR BASIC 2.", timeout=25)
         assert ok, f"Missing CoCo 3 Super Extended BASIC 2.1 banner (mode={mode!r}):\n{scr}"
+        ok, mode, scr = sess.wait_text_contains("OK", timeout=10)
+        assert ok, f"Missing BASIC OK prompt (mode={mode!r}):\n{scr}"
+        time.sleep(0.5)
 
         # Arithmetic + MEM sanity check
         sess.send_text_keys("?6*7;MEM\r")
