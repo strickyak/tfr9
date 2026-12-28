@@ -77,3 +77,74 @@ Better candidates for new CoCo-safe devices (such as HydraPort):
 3. **`$FFE0–$FFEF` (16 bytes)** — free on non-Hatvan `v5` targets, though also outside `SCS#` and needs real CoCo 3 bus-contention verification before relying on it.
 4. **`$FF7E` (1 byte)** — single spare byte in `e1` (right below forbidden `$FF7F`; overlaps legacy Tandy Speech/Sound Cartridge).
 5. ~~`$FF8A–$FF8F` (6 bytes)~~ — **avoid on real CoCo 3** (inside `$FF80–$FF8F` GIME contention zone).
+
+---
+
+## Appendix: About `e1` (Enhancement map 1)
+
+`e1` (*Enhancement map 1*) is the standard CoCo-safe default I/O address map defined in [ports.tsv](file:///home/strick/modoc/coco-shelf/tfr9/v5/firmware/engines/ports.tsv#L217-L223). Writing `with e1` in a `run.tcl` selects these default addresses for optional enhancements; each individual device is only enabled when also requested with its own `with <device>` clause (e.g. `with rtc`, `with info`, `with becker`, `with emudsk`, `with audio`, `with orchestra90`).
+
+### Devices covered by `e1`
+
+| Device | Address Range | Notes |
+|---|---|---|
+| `becker` | `$FF41–$FF42` | DriveWire / FujiNet Becker port (inside `SCS#`) |
+| `audio` | `$FF70–$FF71` | SN76489 PSG audio + control (keyclick, bell, raw arrow keys) |
+| `rtc` | `$FF72–$FF79` | 8-byte binary live wall-clock RTC (`date -t` in EOU & BASIC) |
+| `orchestra90` | `$FF7A–$FF7B` | Orchestra-90cc stereo 8-bit PWM DAC |
+| `info` | `$FF7C–$FF7D` | Firmware/board diagnostic stream |
+| `emudsk` | `$FF80–$FF86` | EmuDsk virtual hard disk *(warning: outside `SCS#` — triggers CoCo 3 + FujiNet Hat `D4` contention on real CoCo 3 EOU boots)* |
+
+### Which `.pak`s use `e1`
+
+`e1` is **not** specific to JamesBrown — it is used by **all 10 `rsbasic`-based `.pak`s** (both CoCo 2 and CoCo 3):
+
+- `coco2-basic`, `coco3-basic` (`with e1 with info with rtc`)
+- `coco2-hdbdos-becker`, `coco3-hdbdos-becker` (`with e1 with becker [over usb] with info with rtc`)
+- `coco2-hdbdos-sdc`, `coco3-hdbdos-sdc` (`with e1 with info with rtc`)
+- `coco2-nitros9-l1`, `coco3-nitros9-l2` (`with e1 with info with rtc`)
+- `coco3-nitros9-eou`, `h-coco3-nitros9-eou` (`with e1 with emudsk with info with rtc`)
+
+By contrast, `jamesbrown.pak` and `foggy-jamesbrown.pak` do not use `with e1`; they have dedicated `nitros9l2 for jamesbrown` target rows in [ports.tsv](file:///home/strick/modoc/coco-shelf/tfr9/v5/firmware/engines/ports.tsv#L152-L201). On `coco2`/`coco3`, JamesBrown mirrors `e1`'s addresses for `becker` (`$FF41–$FF42`), `audio` (`$FF70–$FF71`), `rtc` (`$FF72–$FF79`), and `info` (`$FF7C–$FF7D`), while placing `emudsk` at `$FF50–$FF56` and `acia` at `$FF58–$FF59` inside `SCS#`. On `tfr911h`, JamesBrown uses Andrew Diller's SBC addresses instead (`acia` `$FF14–$FF15`, `audio` `$FF41–$FF42`, `info` `$FF43–$FF44`, `becker` `$FF45–$FF46`, `emudsk` `$FF80–$FF86`, `rtc` `$FFC0–$FFC7`).
+
+### Port-Relocation Hardness Ranking
+
+Heuristic **1–5 hardness score** (`1` = trivial to relocate or multiplex behind HydraPort, `5` = practically immovable legacy/ecosystem standard), weighted by source ownership, spread of guest consumers, and timing/IRQ constraints:
+
+| Rank | Device | Current Addr (Bytes) | Hardness | Why | HydraPort Fit |
+|---|---|---:|:---:|---|---|
+| **1** | **`info`** | `$FF7C–$FF7D` (2 B) | **1 / 5** | Only our own `info` CLI reads it; zero legacy software; user-triggered, not speed-critical. | **Ideal Hydra head** (also removes `$FF7D` overlap with Tandy Speech/Sound Cartridge). |
+| **2** | **`rtc`** | `$FF72–$FF79` (**8 B**) | **1.5 / 5** | Only two tiny NitrOS-9 `Clock2` drivers we own (`clock2_e1.asm` + EOU's 102-byte `make-paks.sh` patch); called once per minute. | **Biggest space win** — collapses 8 dedicated bytes to 0; reads 8 bytes sequentially in a short loop. |
+| **3** | **`acia`** *(non-`e1`)* | `$FF58–$FF59` (2 B) | **2 / 5** | Only NitrOS-9 `sc6850` (`/Term`); we own driver and descriptor. | **Moderate caveat:** `Clock` polls it inside the 60 Hz VSYNC IRQ, so foreground Hydra users must mask IRQs (`ORCC #$50`) — doable, or keep 2 dedicated bytes for lock-free polling. |
+| **4** | **`audio` (SN76489 + Ctrl)** | `$FF70–$FF71` (2 B) | **2.5 / 5** | Used only by our own JamesBrown tools (`click`, `vi`, `tetris`, `zm`, `bounce`, `battleship`), all with source (`$FF71` control alone is **1.5 / 5**). *(Legacy Game Master Cart binaries expect SN76489 at `$FF41`, not `$FF70`.)* | **Great Hydra head** — chip writes are sparse note/volume commands, not real-time PCM samples. |
+| **5** | **`emudsk`** | `$FF80–$FF86` (7 B) *(or `$FF50–$FF56`)* | **2.5 / 5** *(ours)*<br>**3.5 / 5** *(EOU)* | NitrOS-9 only. Trivial in JamesBrown (`boot_emu` + `emudsk`). Upstream EOU `68EMU.dsk`/`63EMU.dsk` hard-codes `$FF80`, **but** EOU already ships native CoCoSDC `.VHD`s (`$FF40–$FF4B`). | **Good Hydra head** for our own OS builds, or replace with CoCoSDC (`$FF40–$FF4B`) for upstream EOU. |
+| **6** | **`orchestra90`** | `$FF7A–$FF7B` (2 B) | **4.5 / 5** | 1980s compiled BASIC/ML music players & games hard-code `$FF7A`/`$FF7B` without source, and stream raw PCM in cycle-counted loops where Hydra claim/free overhead would break timing. | **Do NOT Hydra-ize.** Keep at `$FF7A–$FF7B` (opt-in only). |
+| **7** | **`becker`** | `$FF41–$FF42` (2 B) | **5 / 5** | Hard-coded across HDB-DOS (`hdbdw3bc3t.rom`), FujiNet `MAIN3.BIN`/`fujinet-lib`/Lobby apps, DriveWire BASIC utilities, and NitrOS-9 `dwio`. Already safely inside `SCS#`. | **Do NOT move or Hydra-ize.** |
+| *(ref)* | **`WD1773` / `CoCoSDC`** | `$FF40`, `$FF42–$FF43`, `$FF48–$FF4B` | **5 / 5** | Universal RS-DOS / HDB-DOS / NitrOS-9 standards — and already share `$FF40–$FF4B` inside `SCS#`. | **Do NOT move or Hydra-ize.** |
+
+### The Christmas Proposal (4-Byte HydraPort + `hirq` in `$FF60–$FF7E`)
+
+Rather than wrestling with `$FF7F` MPI hardware-switch / runtime-latch slot combinations (which get brittle quickly beyond simple rules of thumb like "CoCoSDC in Slot 4"), place a **4-byte HydraPort** and a **1-byte non-multiplexed IRQ register** in the **unbanked, always-available `$FF60–$FF7E` window** (outside `SCS#`, inside buffered-MPI `DBEN`, below forbidden `$FF7F`, and outside the `$FF80–$FF8F` CoCo 3 GIME contention zone), letting `v5`'s existing `IoMap::Claim` port-conflict checker catch any overlap automatically.
+
+#### Proposed `.pak` / Tcl Arguments
+
+- **`hydra=<hex>`** (default **`hydra=ff60`**, valid range **`ff60..ff7a`**):
+  - Names the first of **4 contiguous addresses** (`base+0` `HYDRA_SW` switch/claim `64..191` or `0`=free, `base+1` `HYDRA_CS` control/status, `base+2` `HYDRA_D0`, `base+3` `HYDRA_D1`; see [io-port-hydra.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-hydra.md)).
+  - Default **`$FF60–$FF63`** sits in the cleanest legacy-free gap in `$FF6x` (well below Deluxe RS-232 at `$FF68–$FF6B`, Orchestra-90 at `$FF7A–$FF7B`, and Tandy SSC at `$FF7D–$FF7E`).
+  - Upper bound **`ff7a`** maps `$FF7A–$FF7D`, leaving `$FF7E` open for `hirq` and staying strictly below forbidden `$FF7F`.
+- **`hirq=<hex>`** (default **`hirq=ff7e`**, relocatable within `$FF60–$FF7E`):
+  - Single 8-bit **Hydra IRQ register** with bits named **`Q0`** (`$01`) through **`Q7`** (`$80`).
+  - **Read:** returns the bitmask of all `Q0..Q7` sources currently firing — directly usable by NitrOS-9's native `F$IRQ` polling table (`IOMan`/`Clock`) **without touching or claiming `HYDRA_SW`**.
+  - **Write (W1C):** writing `1` bits acknowledges and clears only the corresponding `Qn` flags (race-free in ISRs; `0` bits are untouched).
+  - **Conflict-checked `Q` allocation:** any Hydra device needing a non-multiplexed IRQ (e.g. `acia` `/Term`) is configured with an explicit `Q0..Q7` bit, and firmware enforces a `Q`-bit ownership check (parallel to `IoMap::Claim`) so two devices can never collide on the same `Q` bit or overlapping `$FF60–$FF7E` port.
+
+#### Devices Migrated & Net Payoff
+
+Move the **Hardness ≤ 2.5 `e1` devices** — **`info` (2 B) + `rtc` (8 B) + `audio` (2 B) + `emudsk` (7 B) = 19 bytes** (plus optional **`acia`** with its own `Q` bit) — behind the **4-byte HydraPort + 1-byte `hirq` (5 bytes total)**:
+
+- **Always available across all MPI slots:** no `$FF7F` slot juggling needed to read RTC, stream `info`, play audio, or service NitrOS-9 IRQs.
+- **Reclaims 14 bytes** (19 B → 5 B, or 16 B if `acia` also moves in), while preserving 16-bit `LDD`/`STD` transfers on `D0:D1`.
+- **Empties `$FF70–$FF79` and `$FF7C–$FF7D` completely** — leaving `$FF7x` clear except opt-in Orchestra-90 (`$FF7A–$FF7B`) and default `hirq` (`$FF7E`, relocatable if a physical Speech/Sound Cartridge is installed).
+- **Abandons `$FF80–$FF8F` completely** — eliminating real CoCo 3 GIME `D4` bus contention for good (with upstream EOU migrated to CoCoSDC `$FF40–$FF4B` or Hydra).
+- **Leaves only truly immovable legacy ecosystems at fixed ports:** `$FF40–$FF4B` (WD1773 Floppy / CoCoSDC / Becker, inside `SCS#`) and opt-in `$FF7A–$FF7B` (Orchestra-90).
+- *(Hardware verified 2026-12-27 on real CoCo 3 + FujiNet Hat `z201`: `info` at `$FF60–$FF61` and `rtc` at `$FF62–$FF69` passed 2,000+ reads + repeated 250-byte ASCII streams with **0 errors / 0 `D4` flips** at both **0.895 MHz** and **1.79 MHz** `POKE 65497,0`.)*
