@@ -462,13 +462,14 @@ build_eou_pak() {
   fi
 
   # 1) Patch Track 34 REL (`stb >$FFD9` -> `stb >$FFD8`) for Centipede 32z CoCo 2 safety.
-  # 2) Assemble compact HydraPort EmuDsk (head $44 at $FF60-$FF63, <= 234 B) and splice it
-  #    in-place over OS9Boot's legacy $FF80 EmuDsk module so real CoCo 3 + FujiNet Hat boots
+  # 2) Assemble compact HydraDsk driver (`HyDsk`, head $44 at $FF60-$FF63, <= 234 B), splice it
+  #    in-place over OS9Boot's legacy $FF80 EmuDsk module, and retarget DD/H1 descriptors in
+  #    OS9Boot from `EmuDsk` ($FF80) to `HyDsk` ($FF60) so real CoCo 3 + FujiNet Hat boots
   #    with zero $FF80 D4 bus contention and non-blocking FIFO I/O.
   # 3) Replace the 102-byte `clock2_soft` module at the end of `OS9Boot` in-place with a
   #    102-byte 6809/6309 `Clock2` driver reading HydraPort head $42 (e1_rtc at $FF60/$FF62).
-  eou_emudsk_mod="$STAGE_ROOT/eou_emudsk_hydra.mod"
-  if [ ! -f "$eou_emudsk_mod" ] && command -v lwasm >/dev/null 2>&1 && [ -f "$V5_ROOT/os/coco3/eou_emudsk_hydra.asm" ]; then
+  eou_hydsk_mod="$STAGE_ROOT/eou_hydsk.mod"
+  if [ ! -f "$eou_hydsk_mod" ] && command -v lwasm >/dev/null 2>&1 && [ -f "$V5_ROOT/os/coco3/eou_hydsk.asm" ]; then
     n9_dir=""
     for cand in "$SHELF/nitros9" "$V5_ROOT/../../nitros9" "$HOME/modoc/coco-shelf/nitros9"; do
       if [ -d "$cand/defs" ] && [ -d "$cand/level2/coco3" ]; then
@@ -481,11 +482,11 @@ build_eou_pak() {
         --pragma=pcaspcr,nosymbolcase,condundefzero,undefextern,dollarnotlocal,noforwardrefmax \
         --no-warn=ifp1 --format=os9 -Dcoco3=1 \
         -I"$n9_dir/level2/coco3" -I"$n9_dir/defs" \
-        -o "$eou_emudsk_mod" "$V5_ROOT/os/coco3/eou_emudsk_hydra.asm" >/dev/null)
+        -o "$eou_hydsk_mod" "$V5_ROOT/os/coco3/eou_hydsk.asm" >/dev/null)
     fi
   fi
 
-  python3 - "$d/$eou_dsk_file" "$eou_emudsk_mod" <<'PY'
+  python3 - "$d/$eou_dsk_file" "$eou_hydsk_mod" <<'PY'
 import os, sys
 
 def os9_crc24(data_without_crc):
@@ -499,7 +500,7 @@ def os9_crc24(data_without_crc):
     return crc ^ 0xFFFFFF
 
 p = sys.argv[1]
-emudsk_mod_path = sys.argv[2] if len(sys.argv) > 2 else ""
+hydsk_mod_path = sys.argv[2] if len(sys.argv) > 2 else ""
 buf = bytearray(open(p, "rb").read())
 dirty = False
 
@@ -525,31 +526,53 @@ bt_sz = (buf[0x18] << 8) | buf[0x19]
 bt_start = bt_lsn * 256
 bt_end = bt_start + bt_sz
 
-if emudsk_mod_path and os.path.isfile(emudsk_mod_path) and bt_end <= len(buf):
-    new_mod = open(emudsk_mod_path, "rb").read()
-    name_pos = buf.find(b"EmuDs\xeb", bt_start, bt_end)
-    if name_pos > bt_start:
-        hdr = buf.rfind(b"\x87\xcd", max(bt_start, name_pos - 32), name_pos)
-        if hdr >= bt_start:
-            old_sz = (buf[hdr + 2] << 8) | buf[hdr + 3]
-            name_off = (buf[hdr + 4] << 8) | buf[hdr + 5]
-            if hdr + name_off == name_pos and len(new_mod) <= old_sz:
-                patched = bytearray(old_sz)
-                patched[:len(new_mod) - 3] = new_mod[:-3]
-                patched[2] = (old_sz >> 8) & 0xFF
-                patched[3] = old_sz & 0xFF
-                par = 0xFF
-                for b in patched[:8]:
-                    par ^= b
-                patched[8] = par
-                crc = os9_crc24(patched[:-3])
-                patched[-3] = (crc >> 16) & 0xFF
-                patched[-2] = (crc >> 8) & 0xFF
-                patched[-1] = crc & 0xFF
-                buf[hdr:hdr + old_sz] = patched
-                dirty = True
-            else:
-                raise SystemExit(f"EOU EmuDsk splice failed: new_mod={len(new_mod)} > old_sz={old_sz}")
+if hydsk_mod_path and os.path.isfile(hydsk_mod_path) and bt_end <= len(buf):
+    new_mod = open(hydsk_mod_path, "rb").read()
+    # 1) Splice HyDsk driver over EmuDsk driver module
+    pos = bt_start
+    while True:
+        name_pos = buf.find(b"EmuDs\xeb", pos, bt_end)
+        if name_pos < 0:
+            break
+        hdr = buf.rfind(b"\x87\xcd", max(bt_start, name_pos - 48), name_pos)
+        if hdr < bt_start:
+            pos = name_pos + 1
+            continue
+        old_sz = (buf[hdr + 2] << 8) | buf[hdr + 3]
+        ty = buf[hdr + 6]
+        if ty == 0xE1:  # Device driver module (`EmuDsk` -> `HyDsk`)
+            if len(new_mod) > old_sz:
+                raise SystemExit(f"EOU HyDsk splice failed: new_mod={len(new_mod)} > old_sz={old_sz}")
+            patched = bytearray(old_sz)
+            patched[:len(new_mod) - 3] = new_mod[:-3]
+            patched[2] = (old_sz >> 8) & 0xFF
+            patched[3] = old_sz & 0xFF
+            par = 0xFF
+            for b in patched[:8]:
+                par ^= b
+            patched[8] = par
+            crc = os9_crc24(patched[:-3])
+            patched[-3] = (crc >> 16) & 0xFF
+            patched[-2] = (crc >> 8) & 0xFF
+            patched[-1] = crc & 0xFF
+            buf[hdr:hdr + old_sz] = patched
+            dirty = True
+            pos = hdr + old_sz
+        elif ty == 0xF1:  # Device descriptor (`DD`, `H1`: `EmuDsk` @ $FF80 -> `HyDsk` @ $FF60)
+            desc = bytearray(buf[hdr:hdr + old_sz])
+            rel_name = name_pos - hdr
+            desc[rel_name:rel_name + 6] = b"HyDs\xeb\x00"
+            if desc[14:17] == b"\x07\xff\x80":
+                desc[16] = 0x60
+            crc = os9_crc24(desc[:-3])
+            desc[-3] = (crc >> 16) & 0xFF
+            desc[-2] = (crc >> 8) & 0xFF
+            desc[-1] = crc & 0xFF
+            buf[hdr:hdr + old_sz] = desc
+            dirty = True
+            pos = hdr + old_sz
+        else:
+            pos = name_pos + 1
 
 c2_off = bt_end - 0x66
 if c2_off >= 0xC00 and bt_end <= len(buf) and buf[c2_off:c2_off+4] == b"\x87\xcd\x00\x66" and buf[c2_off+0x0D:c2_off+0x13] == b"Clock\xb2":

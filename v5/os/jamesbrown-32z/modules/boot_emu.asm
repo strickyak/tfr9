@@ -1,7 +1,7 @@
 ********************************************************************
-* Boot - Non-blocking Byte-FIFO HydraPort EmuDsk Boot ($FF60, head $44)
+* Boot - Non-blocking Byte-FIFO HydraDsk Boot ($FF60, head $44)
 *
-* Loads OS9Boot via HydraPort ($FF60-$FF63, head $44 = emudsk) using
+* Loads OS9Boot via HydraPort ($FF60-$FF63, head $44 = HydraDsk) using
 * non-blocking FIFO Read ($10) and 16-bit LDD streaming from $FF62-$FF63.
 * Works identically on CoCo 2, real CoCo 3 (0.895 / 1.79 MHz), and TFR/911H.
 
@@ -21,10 +21,10 @@ LSN24BIT            equ       1
 FLOPPY              equ       0
  endif
 
-HEAD.EMUDSK         equ       $44
+HEAD.HYDRADSK       equ       $44
 
                     nam       Boot
-                    ttl       Centipede 32z HydraPort EmuDsk Boot
+                    ttl       Centipede 32z HydraDsk Boot ($44)
 tylg                set       Systm+Objct
 atrv                set       ReEnt+rev
 rev                 set       0
@@ -61,8 +61,8 @@ HWTerm              clrb
 *          Carry Set = Error, Carry Clear = OK
 HWRead              pshs      cc,y
                     orcc      #$50
-                    lda       #HEAD.EMUDSK
-                    sta       0,y                 claim emudsk ($44)
+                    lda       #HEAD.HYDRADSK
+                    sta       0,y                 claim HydraDsk ($44)
                     clr       1,y                 reset header cursor & FIFO mode
                     lda       Drive,pcr
                     sta       2,y                 hdr[0] = drive

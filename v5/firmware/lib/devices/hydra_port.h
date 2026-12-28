@@ -50,7 +50,7 @@ constexpr uint8_t kHeadDiscovery = 0x40u;  // hydra_discovery (always present wh
 constexpr uint8_t kHeadInfo      = 0x41u;  // e1_info
 constexpr uint8_t kHeadRtc       = 0x42u;  // e1_rtc
 constexpr uint8_t kHeadAudio     = 0x43u;  // e1_audio
-constexpr uint8_t kHeadEmuDsk    = 0x44u;  // emudsk
+constexpr uint8_t kHeadHydraDsk  = 0x44u;  // hydradsk (HydraPort multiplexed virtual disk)
 constexpr uint8_t kHeadAcia0     = 0x50u;  // acia0 .. acia7 ($50..$57, default Q0..Q7)
 constexpr uint8_t kHeadAcia7     = 0x57u;
 
@@ -485,39 +485,40 @@ static void IN_RAM head_audio_write_d0(uint8_t, byte d) {
   audio::WriteChip(d);
 }
 
-// --- Head $44: emudsk (CS = cmd/status, D0/D1 = 4B header [drv, LSN2..0] or 256B sector FIFO) ---
-inline volatile uint8_t g_emudsk_hdr_pos = 0;
-inline volatile bool g_emudsk_write_fifo_active = false;
+// --- Head $44: hydradsk (CS = cmd/status, D0/D1 = 4B header [drv, LSN2..0] or 256B sector FIFO) ---
+// Shares the underlying Core 0 VFS/FIFO backend with legacy $FF80 EmuDsk, under the HydraDsk protocol.
+inline volatile uint8_t g_hydradsk_hdr_pos = 0;
+inline volatile bool g_hydradsk_write_fifo_active = false;
 
-static byte IN_RAM head_emudsk_read_cs(uint8_t) {
+static byte IN_RAM head_hydradsk_read_cs(uint8_t) {
   return emudsk_read_cmd(0);
 }
-static void IN_RAM head_emudsk_write_cs(uint8_t, byte d) {
+static void IN_RAM head_hydradsk_write_cs(uint8_t, byte d) {
   if (d == 0x00u) {
-    g_emudsk_hdr_pos = 0;
-    g_emudsk_write_fifo_active = false;
+    g_hydradsk_hdr_pos = 0;
+    g_hydradsk_write_fifo_active = false;
     emudsk_fifo_mode = false;
     return;
   }
-  g_emudsk_write_fifo_active = (d == 0x11u);
+  g_hydradsk_write_fifo_active = (d == 0x11u);
   emudsk_write_command(0, d);
 }
-static byte IN_RAM head_emudsk_read_data(uint8_t) {
+static byte IN_RAM head_hydradsk_read_data(uint8_t) {
   if (emudsk_fifo_mode) {
     return emudsk_fifo_buf[emudsk_fifo_idx++];
   }
-  uint8_t p = g_emudsk_hdr_pos;
-  g_emudsk_hdr_pos = (uint8_t)((p + 1u) & 3u);
+  uint8_t p = g_hydradsk_hdr_pos;
+  g_hydradsk_hdr_pos = (uint8_t)((p + 1u) & 3u);
   if (p == 0u) return emudsk_drive;
   return emudsk_lsn[p - 1u];
 }
-static void IN_RAM head_emudsk_write_data(uint8_t, byte d) {
-  if (g_emudsk_write_fifo_active) {
+static void IN_RAM head_hydradsk_write_data(uint8_t, byte d) {
+  if (g_hydradsk_write_fifo_active) {
     emudsk_fifo_buf[emudsk_fifo_idx++] = d;
     return;
   }
-  uint8_t p = g_emudsk_hdr_pos;
-  g_emudsk_hdr_pos = (uint8_t)((p + 1u) & 3u);
+  uint8_t p = g_hydradsk_hdr_pos;
+  g_hydradsk_hdr_pos = (uint8_t)((p + 1u) & 3u);
   if (p == 0u) emudsk_drive = d;
   else emudsk_lsn[p - 1u] = d;
 }
@@ -576,8 +577,8 @@ struct HydraPort {
   static void Reset() {
     hydra::g_core.ResetAll();
     hydra::g_rtc_snap_pos = 0;
-    hydra::g_emudsk_hdr_pos = 0;
-    hydra::g_emudsk_write_fifo_active = false;
+    hydra::g_hydradsk_hdr_pos = 0;
+    hydra::g_hydradsk_write_fifo_active = false;
     hydra::g_acia0_irq_q = -1;
   }
 
@@ -625,23 +626,23 @@ struct HydraPort {
         nullptr, hydra::head_audio_write_d0,
         nullptr, nullptr);
 
-    // $44: emudsk
+    // $44: hydradsk (HydraPort multiplexed virtual hard disk)
     emudsk_fifo_mode = false;
     emudsk_fifo_idx = 0;
     emudsk_status = 0;
     emudsk_dma_busy = false;
     emudsk_bra_phase = 0;
-    hydra::g_emudsk_hdr_pos = 0;
-    hydra::g_emudsk_write_fifo_active = false;
+    hydra::g_hydradsk_hdr_pos = 0;
+    hydra::g_hydradsk_write_fifo_active = false;
     if ((g_config.vhd0 && g_config.vhd0[0]) || (g_config.vhd1 && g_config.vhd1[0])) {
       EmuDsk::OpenVhdDrives();
     }
     hydra::g_core.RegisterHead(
-        hydra::kHeadEmuDsk, (byte)'1', "emudsk v1",
+        hydra::kHeadHydraDsk, (byte)'1', "hydradsk v1",
         nullptr, nullptr,
-        hydra::head_emudsk_read_cs, hydra::head_emudsk_write_cs,
-        hydra::head_emudsk_read_data, hydra::head_emudsk_write_data,
-        hydra::head_emudsk_read_data, hydra::head_emudsk_write_data);
+        hydra::head_hydradsk_read_cs, hydra::head_hydradsk_write_cs,
+        hydra::head_hydradsk_read_data, hydra::head_hydradsk_write_data,
+        hydra::head_hydradsk_read_data, hydra::head_hydradsk_write_data);
 
     // $50: acia0 (defaults to Q0 if hirq is enabled or claimed).
     // Do NOT override g_rx_poll_fn here: CoCo PIA0 keyboard targets (rsbasic / EOU)

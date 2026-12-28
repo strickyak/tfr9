@@ -140,7 +140,7 @@ Rather than wrestling with `$FF7F` MPI hardware-switch / runtime-latch slot comb
 
 #### Devices Migrated & Net Payoff
 
-Move the **Hardness ≤ 2.5 `e1` devices** — **`info` (2 B) + `rtc` (8 B) + `audio` (2 B) + `emudsk` (7 B) = 19 bytes** (plus optional **`acia`** with its own `Q` bit) — behind the **4-byte HydraPort + 1-byte `hirq` (5 bytes total)**:
+Move the **Hardness ≤ 2.5 `e1` devices** — **`info` (2 B) + `rtc` (8 B) + `audio` (2 B) + `hydradsk` (replacing 7 B `emudsk`) = 19 bytes** (plus optional **`acia`** with its own `Q` bit) — behind the **4-byte HydraPort + 1-byte `hirq` (5 bytes total)**:
 
 - **Always available across all MPI slots:** no `$FF7F` slot juggling needed to read RTC, stream `info`, play audio, or service NitrOS-9 IRQs.
 - **Reclaims 14 bytes** (19 B → 5 B, or 16 B if `acia` also moves in), while preserving 16-bit `LDD`/`STD` transfers on `D0:D1`.

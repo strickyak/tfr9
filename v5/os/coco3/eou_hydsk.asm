@@ -1,18 +1,18 @@
 ********************************************************************
-* EmuDsk - Compact HydraPort ($FF60, head $44) RBF Driver for CoCo 3 EOU
+* HyDsk - Compact HydraPort ($FF60, head $44) RBF Driver for CoCo 3 EOU
 *
 * Sized <= 234 bytes ($EA) so build_eou_pak() splices it in-place into
 * both 68EMU.dsk ($EC slot) and 63EMU.DSK ($EA slot) without shifting OS9Boot.
 * Uses non-blocking byte-FIFO commands ($10/$11/$12) on HydraPort head $44
-* ($FF60-$FF63), releasing HydraPort between polls so CoCo 3 GIME/VSYNC IRQs
-* stay live during USB VFS I/O. Pure MC6809/HD6309 compatible.
+* (HydraDsk at $FF60-$FF63), releasing HydraPort between polls so CoCo 3
+* GIME/VSYNC IRQs stay live during USB VFS I/O. Pure MC6809/HD6309 compatible.
 
 HYDRA.BASE          equ       $FF60               0,y=SW  1,y=CS  2,y=D0  3,y=D1
-HEAD.EMUDSK         equ       $44
+HEAD.HYDRADSK       equ       $44
 MaxVhd              equ       2
 
-                    nam       EmuDsk
-                    ttl       Compact HydraPort EmuDsk for EOU
+                    nam       HyDsk
+                    ttl       Compact HydraDsk ($44) RBF Driver for EOU
 
                     ifp1
                     use       defsfile
@@ -30,8 +30,8 @@ rev                 set       $03
 size                equ       (.+255)&$FF00
 
                     fcb       $FF                 driver permissions
-name                fcs       /EmuDsk/
-                    fcb       8                   edition
+name                fcs       /HyDsk/
+                    fcb       1                   edition
 
 INIT                ldd       #$FF00+MaxVhd
                     stb       V.NDRV,u
@@ -99,8 +99,8 @@ GetSect             pshs      cc,a,b,x,y          0=CC 1=cmd 2=B 3..4=X 5..6=Y
                     bhs       gs.nrdy
                     ldy       #HYDRA.BASE
                     orcc      #$50
-                    ldb       #HEAD.EMUDSK
-                    stb       0,y                 claim emudsk ($44)
+                    ldb       #HEAD.HYDRADSK
+                    stb       0,y                 claim HydraDsk ($44)
                     clr       1,y                 reset header cursor & FIFO mode
                     sta       2,y                 hdr[0] = drive
                     ldb       2,s                 LSN[23:16]
@@ -156,8 +156,8 @@ gs.wait             lda       1,y
                     lda       2,s                 caller's original CC
                     tfr       a,cc                re-enable IRQs briefly
                     orcc      #$50
-                    lda       #HEAD.EMUDSK
-                    sta       0,y                 re-claim emudsk
+                    lda       #HEAD.HYDRADSK
+                    sta       0,y                 re-claim HydraDsk
                     bra       gs.wait
 gs.wdn              rts
 

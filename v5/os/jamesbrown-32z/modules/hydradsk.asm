@@ -1,7 +1,7 @@
 ********************************************************************
-* EmuDsk - Non-blocking Byte-FIFO Virtual Disk Driver (HydraPort $FF60, head $44)
+* HydraDsk - Non-blocking Byte-FIFO Virtual Disk Driver (HydraPort $FF60, head $44)
 *
-* Claims HydraPort head $44 (emudsk) at $FF60-$FF63, releases HydraPort
+* Claims HydraPort head $44 (HydraDsk) at $FF60-$FF63, releases HydraPort
 * between status polls while Core 0 services USB VFS I/O so 60Hz VSYNC
 * and ACIA IRQs remain responsive, and streams 256-byte sectors via
 * 128 x 16-bit LDD/STD on HYDRA_D0/HYDRA_D1 ($FF62-$FF63).
@@ -9,14 +9,14 @@
 HYDRA.SW            equ       $FF60               Switch/Claim (write $44 to claim, 0 to free)
 HYDRA.CS            equ       $FF61               Command (W) / Status (R, bit 7 = busy)
 HYDRA.D0            equ       $FF62               Data 0/1 (16-bit LDD/STD for header & 256B FIFO)
-HEAD.EMUDSK         equ       $44
+HEAD.HYDRADSK       equ       $44
 
  ifndef MaxVhd
 MaxVhd              equ       2
  endif
 
-                    nam       EmuDsk
-                    ttl       HydraPort Non-blocking FIFO EmuDsk RBF driver
+                    nam       HydraDsk
+                    ttl       HydraPort Non-blocking FIFO Virtual Disk Driver ($44)
 
                     ifp1
                     use       defsfile
@@ -35,8 +35,8 @@ residual            rmb       30
 size                equ       (.+255)&$FF00
 
                     fcb       $FF                 driver permissions
-name                fcs       /EmuDsk/
-                    fcb       8                   edition
+name                fcs       /HydraDsk/
+                    fcb       1                   edition
 
 INIT                ldd       #$FF00+MaxVhd
                     stb       V.NDRV,u
@@ -112,8 +112,8 @@ GetSect             pshs      b,x,y               save LSN (B:X) and PD ptr (Y)
                     sta       prevdr,u
                     pshs      cc
                     orcc      #$50
-                    ldb       #HEAD.EMUDSK
-                    stb       >HYDRA.SW           claim emudsk ($44)
+                    ldb       #HEAD.HYDRADSK
+                    stb       >HYDRA.SW           claim HydraDsk ($44)
                     clr       >HYDRA.CS           reset header cursor & FIFO mode
                     sta       >HYDRA.D0           hdr[0] = drive
                     ldb       2,s                 saved B = LSN[23:16]
@@ -133,7 +133,7 @@ gs.rwait            lda       >HYDRA.CS           bit 7 = busy
                     nop
                     pshs      cc
                     orcc      #$50
-                    lda       #HEAD.EMUDSK
+                    lda       #HEAD.HYDRADSK
                     sta       >HYDRA.SW
                     bra       gs.rwait
 gs.rdone            bne       gs.err
@@ -166,7 +166,7 @@ gs.wwait            lda       >HYDRA.CS
                     nop
                     pshs      cc
                     orcc      #$50
-                    lda       #HEAD.EMUDSK
+                    lda       #HEAD.HYDRADSK
                     sta       >HYDRA.SW
                     bra       gs.wwait
 gs.wdone            bne       gs.err
@@ -184,7 +184,7 @@ DriveErr            leas      1,s                 discard cmd
 gs.err              clr       >HYDRA.SW
                     puls      cc
                     leas      1,s                 discard cmd
-                    puls      b,x,y               A holds emulator error
+                    puls      b,x,y               A holds error
 FixErr              cmpa      #02
                     beq       NotRdy
                     cmpa      #255
@@ -221,7 +221,7 @@ park                lda       PD.DRV,y
                     bhs       format
                     pshs      cc
                     orcc      #$50
-                    ldb       #HEAD.EMUDSK
+                    ldb       #HEAD.HYDRADSK
                     stb       >HYDRA.SW
                     clr       >HYDRA.CS
                     sta       >HYDRA.D0

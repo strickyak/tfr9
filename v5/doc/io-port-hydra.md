@@ -43,7 +43,7 @@ Unlike naive multiplexed I/O schemes (where two drivers or an interrupt handler 
 
 ### Why This Layout?
 - **`$FF60–$FF63` is the cleanest unbanked gap:** Below Deluxe RS-232 (`$FF68–$FF6B`), below `e1` / Orchestra-90 (`$FF70–$FF7B`), below Tandy Speech/Sound Cartridge (`$FF7D–$FF7E`), and outside `$FF80–$FF8F`. *(Hardware verified 2026-12-27 on real CoCo 3 + FujiNet Hat `z201`: `info` at `$FF60–$FF61` and `rtc` at `$FF62–$FF69` passed with **0 errors / 0 `D4` flips** at both **0.895 MHz** and **1.79 MHz** double-speed!)*
-- **2-byte Data window (`HYDRA_D0:D1`):** Keeps the entire HydraPort to just **4 bytes** while still supporting fast 6809/6309 16-bit transfers (`LDD`/`STD`, `LDX`/`STX`) for streaming heads (`e1_rtc`, `e1_info`, `emudsk`, `acia`).
+- **2-byte Data window (`HYDRA_D0:D1`):** Keeps the entire HydraPort to just **4 bytes** while still supporting fast 6809/6309 16-bit transfers (`LDD`/`STD`, `LDX`/`STX`) for streaming heads (`e1_rtc`, `e1_info`, `hydradsk`, `acia`).
 - **Non-multiplexed `hirq` (`Q0..Q7`):** NitrOS-9's native `F$IRQ` polling table (`IOMan`/`Clock`) can check a device's assigned `Q` bit directly at `hirq` **without claiming `HYDRA_SW`**. Write-1-to-clear (`W1C`) acknowledges only the serviced bit(s) without read-modify-write races.
 - **Conflict-checked `Q` numbers:** Each Hydra device that uses a non-multiplexed IRQ is configured with its `Q` number (`Q0..Q7`). Firmware enforces a `Q`-bit ownership check (parallel to `IoMap::Claim`) so two enabled devices can never collide on the same `Q` bit.
 - **Valid `HydraType` range (`64..191`, `$40..$BF`):**
@@ -153,7 +153,7 @@ All 128 valid head IDs (`$40..$BF`) form a **single flat address space** — the
 | **`$41`** | 65 | `e1_info` | *(none)* | Firmware/board diagnostic text stream (replaces fixed `$FF7C–$FF7D`). |
 | **`$42`** | 66 | `e1_rtc` | *(none)* | 8-byte binary wall-clock RTC stream (`century..sec`, replaces fixed `$FF72–$FF79`). |
 | **`$43`** | 67 | `e1_audio` | *(none)* | SN76489 PSG data + keyclick/bell/raw-arrow control (replaces fixed `$FF70–$FF71`). |
-| **`$44`** | 68 | `emudsk` | *(none)* | NitrOS-9 virtual hard disk (replaces fixed `$FF80–$FF86` / `$FF50–$FF56`). |
+| **`$44`** | 68 | `hydradsk` | *(none)* | **HydraDsk** (or `HyDsk` in size-constrained OS-9 binaries): HydraPort-multiplexed virtual hard disk (4-byte header + 256-byte FIFO protocol, distinct from legacy `$FF80–$FF86` `EmuDsk`). |
 | **`$50`** | 80 | `acia0` | **`Q0` (`$01`)** *(if IRQ enabled)* | Virtual MC6850 ACIA channel 0 (e.g. NitrOS-9 `/Term`). |
 | **`$51`** | 81 | `acia1` | **`Q1` (`$02`)** *(if IRQ enabled)* | Virtual MC6850 ACIA channel 1. |
 | **`$52`** | 82 | `acia2` | **`Q2` (`$04`)** *(if IRQ enabled)* | Virtual MC6850 ACIA channel 2. |

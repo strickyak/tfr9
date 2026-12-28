@@ -11,7 +11,7 @@
 #       * $41 e1_info         (`info` Hardware section)
 #       * $42 e1_rtc          (`clock2_e1`)
 #       * $43 e1_audio        (`click`, `vi`, `tetris`, `zm`, `term`, `fnbounce`, `fnbattleship`)
-#       * $44 emudsk          (`boot_emu`, `emudsk`, non-blocking 16-bit FIFO)
+#       * $44 hydradsk        (`boot_emu`, `hydradsk`, `hydradskdesc`, non-blocking 16-bit FIFO)
 #       * $50 acia0           (claims Q0 in hirq)
 #   - Clock (`clock.asm`):                 PIA0 60Hz VSYNC _IRQ + DoPoll every tick
 #   - REL (`rel.asm`):                     SAM $FFD8 (0.895 MHz, safe for 16KB CoCo 2)
@@ -71,6 +71,8 @@ patch("rmake-l2.tcl", [
     ("BECKBASE=0xFF45", "BECKBASE=0xFF41"),
     ("HwBASE=0xFF14", "HwBASE=0xFF58"),
     ("clock2_tfr911", "clock2_e1"),
+    ("rbf  emudsk", "rbf  hydradsk"),
+    ("emudskdesc", "hydradskdesc"),
     ("-sectors 99999", "-sectors 16384"),
 ])
 
