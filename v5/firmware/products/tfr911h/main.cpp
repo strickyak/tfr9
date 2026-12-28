@@ -464,10 +464,10 @@ void PollTermInput() {
 #include "orchestra90.h"   // Orchestra-90 stereo PWM DAC
 #include "becker.h"   // DriveWire / FujiNet Becker port over UART0
 #include "info_port.h"   // Firmware diagnostic report port
+#include "acia_term.h"   // terminal ACIA 6850 ($FF88/$FF89 or $FF14/$FF15) for NitrOS-9 engines
 #include "rp2350b_diag.h"   // 48-GPIO electrical & bus diagnostic (`rp2350b` Tcl command)
 #include "enhancements.h"   // Enhancement installer, reset, background service, Tcl commands
 #include "clock_stop.h"   // CLOCK_AND_STOP register (60 Hz clock enable, stop/exit command)
-#include "acia_term.h"   // terminal ACIA 6850 ($FF88/$FF89 or $FF14/$FF15) for NitrOS-9 engines
 #include "turbo9os.h"   // Engine turbo9os: built-in Turbo9OS ROM + setup
 #include "flat65280.h"   // Engine flat65280: NitrOS-9 Level 1 I/O and setup
 #include "deep65280.h"   // Engine deep65280: NitrOS-9 Level 2 I/O and setup

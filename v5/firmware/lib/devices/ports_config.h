@@ -126,9 +126,12 @@ struct PortSettings {
 inline PortSettings g_port_settings;
 
 // Accepts 0xff48 / 0xFF48 (preferred in Tcl) or $ff48 (hex only: bare numbers are ambiguous).  Must be in 0xff00..0xffff.
-inline bool ParsePortAddr(const char* s, uint16_t* out) {
+// Parse `$ff48`, `0xff48`, or bare 4-hex `ff48` (when `allow_bare_hex` is true) into 0xFF00..0xFFFF.
+inline bool ParsePortAddr(const char* s, uint16_t* out, bool allow_bare_hex = false) {
   if (!s) return false;
-  if (s[0] == '$') s++; else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2; else return false;
+  if (s[0] == '$') s++;
+  else if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+  else if (!allow_bare_hex || strlen(s) != 4) return false;
   if (!*s) return false;
   uint32_t v = 0;
   for (; *s; s++) {
@@ -322,6 +325,19 @@ inline PortsCheck ApplyWithItem(const char words_lc[][PortSettings::kValLen],
     if (!*val_raw) return PortsFail("missing value after '=' for '%s'", key);
     if (!strcmp(key, "ram")) {
       if (!st.Set("ram", val_lc)) return PortsFail("too many settings or value too long for 'ram'");
+      return PortsOk();
+    }
+    // Christmas Proposal shorthand: `with hydra = ff60` / `with hirq = ff7e` (also accepts 0xff60 / $ff60)
+    if (!strcmp(key, "hydra") || !strcmp(key, "hirq")) {
+      uint16_t addr = 0;
+      if (!ParsePortAddr(val_lc, &addr, /*allow_bare_hex=*/true)) {
+        return PortsFail("%s: '%s' is not a valid hex address (e.g. ff60 or 0xff60)", key, val_lc);
+      }
+      char norm[8];
+      snprintf(norm, sizeof norm, "0x%04x", (unsigned)addr);
+      char at_key[PortSettings::kLen];
+      snprintf(at_key, sizeof at_key, "%s.at", key);
+      if (!st.Set(key, "on") || !st.Set(at_key, norm)) return PortsFail("too many settings");
       return PortsOk();
     }
     if (turbolab::IsTurbolabOptionKey(key)) {
@@ -755,8 +771,19 @@ inline PortsCheck PortsValidate(const PortSettings& st, IoMap& map, bool include
     }
     if (!strcmp(param, "at")) {
       if (is_dw) return PortsFail("device 'dw' is a transport, not a memory-mapped port");
-      uint16_t dummy;
-      if (!ParsePortAddr(val, &dummy)) return PortsFail("%s: '%s' is not an address like 0xff48", key, val);
+      uint16_t addr = 0;
+      bool bare_ok = (!strcmp(dev, "hydra") || !strcmp(dev, "hirq"));
+      if (!ParsePortAddr(val, &addr, bare_ok)) return PortsFail("%s: '%s' is not an address like 0xff48", key, val);
+      if (!strcmp(dev, "hydra") && (addr < 0xFF60u || addr > 0xFF7Au)) {
+        char hex[8];
+        snprintf(hex, sizeof hex, "0x%04x", (unsigned)addr);
+        return PortsFail("%s: %s is outside the HydraPort window (0xff60..0xff7a)", key, hex);
+      }
+      if (!strcmp(dev, "hirq") && (addr < 0xFF60u || addr > 0xFF7Eu)) {
+        char hex[8];
+        snprintf(hex, sizeof hex, "0x%04x", (unsigned)addr);
+        return PortsFail("%s: %s is outside the hirq window (0xff60..0xff7e)", key, hex);
+      }
       continue;
     }
     PortsCheck prc = ValidateDeviceParam(dev, param, val);
@@ -782,7 +809,18 @@ inline PortsCheck PortsValidate(const PortSettings& st, IoMap& map, bool include
     bool enabled = (dv && !strcmp(dv, "on")) || (!dv && ov != nullptr);
     if (!enabled) continue;
     uint16_t base = e.first;
-    if (ov && !ParsePortAddr(ov, &base)) return PortsFail("%s: '%s' is not an address like 0xff48", at_key, ov);
+    bool bare_ok = (!strcmp(e.device, "hydra") || !strcmp(e.device, "hirq"));
+    if (ov && !ParsePortAddr(ov, &base, bare_ok)) return PortsFail("%s: '%s' is not an address like 0xff48", at_key, ov);
+    if (!strcmp(e.device, "hydra") && (base < 0xFF60u || base > 0xFF7Au)) {
+      char hex[8];
+      snprintf(hex, sizeof hex, "0x%04x", (unsigned)base);
+      return PortsFail("hydra: %s is outside 0xff60..0xff7a", hex);
+    }
+    if (!strcmp(e.device, "hirq") && (base < 0xFF60u || base > 0xFF7Eu)) {
+      char hex[8];
+      snprintf(hex, sizeof hex, "0x%04x", (unsigned)base);
+      return PortsFail("hirq: %s is outside 0xff60..0xff7e", hex);
+    }
     unsigned size = (unsigned)e.last - e.first + 1;
     if ((uint32_t)base + size - 1 > 0xFFFF) return PortsFail("%s would run past 0xffff", e.device);
     IoMap::Result r = map.Claim(base, (uint16_t)(base + size - 1), e.device);

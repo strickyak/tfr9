@@ -648,6 +648,7 @@ void IN_RAM gerbil_io_foreground() {
         boot_redirect_armed = (fast_pio && boot_rom_redirect);
         cold_stub_state = (fast_pio && !boot_rom_redirect && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
         pending_write_chore = 0;
+        hydra::g_core.HardwareReset();
         floppy_in_read = false;
         floppy_in_write = false;
         floppy_latch = 0;

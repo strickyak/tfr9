@@ -20,6 +20,9 @@ $(OUT)/iomap_test: iomap_test.cpp $(DEV)/iomap.h $(GEN)/ports_gen.h | $(OUT)
 $(OUT)/ports_config_test: ports_config_test.cpp $(DEV)/ports_config.h $(DEV)/iomap.h $(GEN)/ports_gen.h | $(OUT)
 	$(CXX) $(CXXFLAGS) -I$(DEV) -I$(GEN) -o $@ ports_config_test.cpp
 
+$(OUT)/hydra_test: hydra_test.cpp $(DEV)/hydra_port.h | $(OUT)
+	$(CXX) $(CXXFLAGS) -I$(DEV) -o $@ hydra_test.cpp
+
 $(OUT)/floppy_geom_test: floppy_geom_test.cpp $(DEV)/floppy_geom.h | $(OUT)
 	$(CXX) $(CXXFLAGS) -I$(DEV) -o $@ floppy_geom_test.cpp
 
@@ -55,6 +58,6 @@ $(OUT)/test_pio_assembler: test_pio_assembler.cpp $(BUS)/pio_assembler.h $(BUS)/
 	$(CXX) $(CXXFLAGS) -I$(BUS) -o $@ test_pio_assembler.cpp
 
 # ONE `test` rule: a Makefile keeps only the LAST recipe for a target, so earlier test rules would silently not run.
-TESTS = $(OUT)/cobs_test $(OUT)/iomap_test $(OUT)/ports_config_test $(OUT)/floppy_geom_test $(OUT)/cocosdc_test $(OUT)/gep9_mmu_test $(OUT)/coco2_mb_test $(OUT)/tether_drum_test $(OUT)/test_pio_assembler $(OUT)/tcl_stream_test $(OUT)/tcl_lowmem_test
+TESTS = $(OUT)/cobs_test $(OUT)/iomap_test $(OUT)/ports_config_test $(OUT)/hydra_test $(OUT)/floppy_geom_test $(OUT)/cocosdc_test $(OUT)/gep9_mmu_test $(OUT)/coco2_mb_test $(OUT)/tether_drum_test $(OUT)/test_pio_assembler $(OUT)/tcl_stream_test $(OUT)/tcl_lowmem_test
 test: $(TESTS)
 	@for t in $(TESTS); do echo "== $$t"; $$t || exit 1; done

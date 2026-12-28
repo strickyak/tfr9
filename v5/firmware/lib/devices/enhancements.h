@@ -2,8 +2,11 @@
 // enhancements.h -- Phase 5 enhancement installer, reset, background service, and Tcl commands.
 //
 // Included after all device headers (`rtc_port.h`, `audio_sn76489.h`, `orchestra90.h`,
-// `becker.h`, `info_port.h`, `gime.h`) so `IoFinish()` can install any user-requested
-// `with ...` enhancement devices (`becker`, `audio`, `rtc`, `orchestra90`, `info`).
+// `becker.h`, `info_port.h`, `emudsk.h`, `acia_term.h`, `gime.h`) so `IoFinish()` can install
+// any user-requested `with ...` enhancement devices (`becker`, `audio`, `rtc`, `orchestra90`,
+// `info`, `emudsk`, `hydra`, `hirq`).
+
+#include "hydra_port.h"
 
 inline void IoResetEnhancementState() {
   g_rtc_active = false;
@@ -14,6 +17,7 @@ inline void IoResetEnhancementState() {
   g_gime_irq_enabled = false;
   g_gime_vbord_enabled = false;
   g_gime_vbord_pending = false;
+  HydraPort::Reset();
 }
 
 inline void IoInstallEnhancementDevice(const char* dev, uint16_t base, uint16_t last, const TargetSpec& tgt) {
@@ -30,6 +34,10 @@ inline void IoInstallEnhancementDevice(const char* dev, uint16_t base, uint16_t 
   } else if (!strcmp(dev, "emudsk")) {
     EmuDsk::Install(base);
     EmuDsk::OpenVhdDrives();
+  } else if (!strcmp(dev, "hydra")) {
+    HydraPort::Install(base);
+  } else if (!strcmp(dev, "hirq")) {
+    HydraPort::InstallHirq(base);
   } else {
     IoClaim(base, last, dev);
     cobs_printf("[io-map: %s reserved at 0x%04x-0x%04x for %s/%s: no handler in this firmware yet]\n",
@@ -44,6 +52,7 @@ inline void Phase2PollEnhancements() {
   if (becker::active) becker::Pump();
   if (g_rtc_active) rtc_refresh_regs();
   if (g_info_active) info_service();
+  hydra::PollHydra();
 }
 
 inline void RegisterEnhancementTclCommands(Tcl_Interp* interp) {

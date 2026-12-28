@@ -341,7 +341,30 @@ int main() {
           "EOU rsbasic/coco3 + emudsk validates on coco2");
   }
 
-  // 10. Address parsing & table limits.
+  // 10. Christmas Proposal: HydraPort (`hydra=ff60..ff7a`) + `hirq=ff60..ff7e`.
+  {
+    PortSettings hs; IoMap hm;
+    CHECK(ParseLine("on coco3 run rsbasic for coco3 with e1 with hydra = ff60 with hirq = ff7e", hs, "coco3").ok &&
+          PortsValidate(hs, hm, true, "coco3").ok &&
+          hm.OwnerOf(0xFF60) && !strcmp(hm.OwnerOf(0xFF60), "hydra") &&
+          hm.OwnerOf(0xFF63) && !strcmp(hm.OwnerOf(0xFF63), "hydra") &&
+          hm.OwnerOf(0xFF7E) && !strcmp(hm.OwnerOf(0xFF7E), "hirq"),
+          "Christmas Proposal default hydra=ff60 + hirq=ff7e validates on coco3");
+    CHECK(ParseAndValidate("on coco3 run rsbasic for coco3 with e1 with hydra = ff7a with hirq = ff7e", "coco3").ok,
+          "hydra=ff7a ($FF7A..$FF7D) + hirq=ff7e fits cleanly below $FF7F");
+    CHECK(!ParseAndValidate("on coco3 run rsbasic for coco3 with e1 with hydra = ff5f", "coco3").ok,
+          "hydra=ff5f rejected (below ff60)");
+    CHECK(!ParseAndValidate("on coco3 run rsbasic for coco3 with e1 with hydra = ff7b", "coco3").ok,
+          "hydra=ff7b rejected (above ff7a)");
+    CHECK(!ParseAndValidate("on coco3 run rsbasic for coco3 with e1 with hirq = ff7f", "coco3").ok,
+          "hirq=ff7f rejected (forbidden MPI)");
+    CHECK(!ParseAndValidate("on coco3 run rsbasic for coco3 with e1 with hydra = ff7a with hirq = ff7c", "coco3").ok,
+          "overlapping hydra=ff7a and hirq=ff7c rejected");
+    CHECK(!ParseAndValidate("on coco3 run rsbasic for coco3 with e1 with orchestra90 with hydra = ff7a", "coco3").ok,
+          "overlapping orchestra90 ($FF7A-$FF7B) and hydra=ff7a rejected");
+  }
+
+  // 11. Address parsing & table limits.
   uint16_t a = 0;
   CHECK(ParsePortAddr("0xFF48", &a) && a == 0xFF48, "0xFF48");
   CHECK(ParsePortAddr("0xff48", &a) && a == 0xFF48, "0xff48");

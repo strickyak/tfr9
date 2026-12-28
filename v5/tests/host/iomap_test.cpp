@@ -10,7 +10,7 @@
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); failures++; } } while (0)
 
-static const char* kEnh[] = {"becker", "audio", "rtc", "orchestra90", "info", "emudsk"};
+static const char* kEnh[] = {"becker", "audio", "rtc", "orchestra90", "info", "emudsk", "hydra", "hirq"};
 
 static void TestIoMapBasics() {
   IoMap m;
@@ -53,8 +53,9 @@ static void TestCoreAndHostNeverOverlap() {
 }
 
 // Enhancements in map e1: skipping devices already built into a target, the ONLY clashes across all
-// targets are tfr911h/hatvan/gep9 (embiggen_mmu 0xff40-47) vs becker (0xff41-42) and
-// */hatvan/coco2 (fuse_dma 0xff80-8f) vs emudsk (0xff80-86).
+// targets are tfr911h/hatvan/gep9 (embiggen_mmu 0xff40-47) vs becker (0xff41-42),
+// */hatvan/coco2 (fuse_dma 0xff80-8f) vs emudsk (0xff80-86), and
+// */hatvan/coco2 + coco2/coco3 fuzix (0xff60-65) vs hydra (0xff60-63).
 static void TestEnhancementsFitEverywhere() {
   int conflicts = 0;
   for (size_t i = 0; i < kNumTargets; i++) {
@@ -76,13 +77,16 @@ static void TestEnhancementsFitEverywhere() {
         bool is_gep = !strcmp(t.on_host, "tfr911h") && !strcmp(t.run_os, "hatvan") &&
                       !strcmp(t.for_hw, "gep9");
         bool is_hv_c2 = !strcmp(t.run_os, "hatvan") && !strcmp(t.for_hw, "coco2");
-        bool expected = (is_gep && !strcmp(enh, "becker")) || (is_hv_c2 && !strcmp(enh, "emudsk"));
+        bool is_fz_c2 = !strcmp(t.run_os, "fuzix") && !strcmp(t.for_hw, "coco2");
+        bool expected = (is_gep && !strcmp(enh, "becker")) ||
+                        (is_hv_c2 && (!strcmp(enh, "emudsk") || !strcmp(enh, "hydra"))) ||
+                        (is_fz_c2 && !strcmp(enh, "hydra"));
         CHECK(expected, "unexpected conflict: %s/%s/%s + %s at 0x%04x (owner %s)",
               t.on_host, t.run_os, t.for_hw, enh, r.addr, r.owner ? r.owner : "?");
       }
     }
   }
-  CHECK(conflicts == 4, "expected exactly 4 known conflicts (gep9 + becker, 3x hatvan/coco2 + emudsk), saw %d", conflicts);
+  CHECK(conflicts == 9, "expected exactly 9 known conflicts (1 becker, 3 emudsk, 5 hydra), saw %d", conflicts);
 }
 
 // CoCo 2 vs CoCo 3 GIME/MMU rule: `on coco2 run nitros9l2 for coco3` simulates GIME/MMU/vectors (`gerbil_gime`),

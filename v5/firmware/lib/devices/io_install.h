@@ -75,7 +75,8 @@ static void IoClaimEnhancements(const TargetSpec& tgt) {
     bool enabled = (dv && !strcmp(dv, "on")) || (!dv && ov != nullptr);
     if (!enabled) continue;
     uint16_t base = e.first;
-    if (ov && !ParsePortAddr(ov, &base)) continue;
+    bool bare_ok = (!strcmp(e.device, "hydra") || !strcmp(e.device, "hirq"));
+    if (ov && !ParsePortAddr(ov, &base, bare_ok)) continue;
     uint16_t last = (uint16_t)(base + (e.last - e.first));
     IoInstallEnhancementDevice(e.device, base, last, tgt);
   }
