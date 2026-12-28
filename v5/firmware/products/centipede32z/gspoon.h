@@ -242,15 +242,21 @@ void IN_RAM DriveConsole() {
 
   tcl_io::active_io |= tcl_io::IO_COCO2;
 
+  uint8_t reset_low_streak = 0;
+
   while (true) {
     uint z = 0;
     AnyStep();
 
-    if ((sio_hw->gpio_in & (1u << G_RESET)) == 0) {
-      (void)fg2bg.push((uint)FG2BG_HOST_RESET << 24);
-      while (true) {
-        tight_loop_contents();
+    if (unlikely((sio_hw->gpio_in & (1u << G_RESET)) == 0)) {
+      if (++reset_low_streak >= 16u) {
+        (void)fg2bg.push((uint)FG2BG_HOST_RESET << 24);
+        while (true) {
+          tight_loop_contents();
+        }
       }
+    } else {
+      reset_low_streak = 0;
     }
 
     if (bg2fg.pop(z)) {
@@ -267,11 +273,14 @@ void IN_RAM DriveConsole() {
         drive_console_ready = false;
         tcl_io::active_io &= ~tcl_io::IO_COCO2;
 
-        // Reset SAM VDG mode bits (V0..V2) and display offset bits (F0..F6) to 32x16 text at $0400.
+        // Reset SAM VDG mode bits (V0..V2), display offset bits (F0..F6), and clock rate
+        // (R0=$FFD6, R1=$FFD8 -> 0.895 MHz) to clean 32x16 text at $0400.
         for (uint a = 0xFFC0; a <= 0xFFD2; a += 2) {
           GPoke1(a, 0);
         }
         GPoke1(0xFFC9, 0);  // F1=1: framebuffer at $0400
+        GPoke1(0xFFD6, 0);  // R0=0: normal clock speed
+        GPoke1(0xFFD8, 0);  // R1=0: 0.895 MHz (never leave CoCo 2 SAM at 1.79 MHz)
 #if SAM_BIT_16K
         GPoke1(0xFFDB, 0);  // M0=1: preserve 16 KB DRAM mode on CoCo 2 SAM!
 #endif
@@ -378,11 +387,18 @@ bool IN_RAM SpoonfeedConsoleOnReset() {
   coco_running = false;
 
   // Probe whether this host accepts active SLENB# JMP $7E7E spoonfeeding (CoCo 2).
-  // On a real CoCo 3 (or CoCo 1), this times out in ~110 ms and falls back cleanly
-  // to passive USB-only TCL> so `inject`, `-just-diagnose-rp2350b`, and `TCL>` work!
-  if (!TrySynchronize7E(100000u)) {
+  // Budget 300,000 cycles (~167 ms at 1.79 MHz if a prior "Become CoCo 3" session left
+  // SAM R1=1 latched, or ~335 ms at 0.895 MHz) so the CoCo 2 RC reset cap always finishes
+  // charging above V_IH before TrySynchronize7E times out.
+  if (!TrySynchronize7E(300000u)) {
     return false;
   }
+
+  // Immediately clear CoCo 2 MC6883 SAM speed bits (R0=$FFD6, R1=$FFD8 -> 0.895 MHz):
+  // MC6883 SAM has no hardware RESET pin, so R1=1 (1.79 MHz) from a prior "Become CoCo 3"
+  // session survives RESET# and breaks CoCo 2 motherboard DRAM refresh until cleared.
+  GPoke1(0xFFD6, 0);
+  GPoke1(0xFFD8, 0);
 
   for (auto* p = Coco2StartupGPokes; p->a; p++) {
     GPoke1(p->a, p->b);

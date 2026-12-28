@@ -803,7 +803,8 @@ FORCE_INLINE void GerbilForegroundLoop() {
   // next read cycle's post-put idle window (~700 ns slack) to eliminate atomic barriers
   // and Core-0 SRAM contention on the critical write->read path.
   uint32_t pending_write_chore = 0;
-  bool saw_reset_high = false;
+  uint8_t reset_high_streak = 0;
+  uint8_t reset_low_streak = 0;
   GerbilIrqLedTracker irq_led;
   irq_led.Reset();
 
@@ -864,8 +865,8 @@ FORCE_INLINE void GerbilForegroundLoop() {
       dbus = (byte)gerbil_program_get_word(pio, sm);
       irq_led.OnWrite(abus);
       const TraceMode tm = g_config.trace;
-      const bool emit_write = unlikely(tm >= TRACE_WRITES ||
-                                       (tm == TRACE_MIRROR_SCREEN && ShouldMirrorCoco3VideoWrite(abus)));
+      const bool emit_write = unlikely(tm != TRACE_NONE) &&
+                              (tm >= TRACE_WRITES || ShouldMirrorCoco3VideoWrite(abus));
 #if USE_TETHER_DRUM
       if constexpr (Policy::kHasDrumMmu) {
         if (unlikely(g_drum_halt_pending)) {
@@ -957,15 +958,19 @@ gerbil_drum_post_cycle:
     GerbilFlowControlCheck(true);
 
     // CoCo physical RESET button pressed -> notify Core 0 to reboot cleanly!
-    // Wait until G_RESET has been observed high at least once so releasing G_RESET
-    // after passive_wait never false-triggers while the CoCo RC reset cap charges up.
+    // Debounce both rising (16 high cycles after passive_wait RC ramp) and falling
+    // (16 low cycles, ~18 us at 0.895 MHz / ~9 us at 1.79 MHz) so RC charging edge
+    // jitter or single-cycle bus glitches never false-trigger FG2BG_HOST_RESET.
     if (likely((signals & (1u << G_RESET)) != 0)) {
-      saw_reset_high = true;
-    } else if (unlikely(saw_reset_high)) {
-      coco_running = false;
-      (void)fg2bg.push((uint)FG2BG_HOST_RESET << 24);
-      while (true) {
-        tight_loop_contents();
+      if (unlikely(reset_high_streak < 16u)) reset_high_streak++;
+      reset_low_streak = 0;
+    } else if (unlikely(reset_high_streak >= 16u)) {
+      if (++reset_low_streak >= 16u) {
+        coco_running = false;
+        (void)fg2bg.push((uint)FG2BG_HOST_RESET << 24);
+        while (true) {
+          tight_loop_contents();
+        }
       }
     }
 
