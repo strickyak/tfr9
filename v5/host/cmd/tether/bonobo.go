@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/binary"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -45,10 +46,17 @@ const (
 )
 
 const (
-	bonoboPmMagic   = "NKPM\x01"
+	bonoboPmMagic   = "NKPM\x02"
 	bonoboPmHdrLen  = 24
 	bonoboPmRamSize = 16384
 )
+
+type BonoboPostmortemMeta struct {
+	KernelMap    string `json:"kernel_map,omitempty"`
+	GameMap      string `json:"game_map,omitempty"`
+	KernelTarget string `json:"kernel_target,omitempty"`
+	GameName     string `json:"game_name,omitempty"`
+}
 
 var (
 	MCP            = flag.String("mcp", "", "Connect Copico-Bonobo to NekotOS MCP server at host:port (e.g. localhost:2321)")
@@ -56,9 +64,9 @@ var (
 	BONOBO_NAME    = flag.String("name", "No Name", "User name or pseudonym for NekotOS/MCP (with -mcp)")
 	BONOBO_ZONE    = flag.String("zone", "", "Override timezone for NekotOS/MCP (default comes from -airport)")
 	BONOBO_AIRPORT = flag.String("airport", "ORD", "Three-letter IANA airport code for NekotOS/MCP (with -mcp)")
-	BONOBO_PM_DIR  = flag.String("pm_dir", ".", "Directory where NekotOS postmortem-*.pm files are saved")
-	DECODE_PM      = flag.String("decode_pm", "", "Decode a saved NekotOS postmortem .pm file and exit (use with -linkmap)")
-	GAME_MAP       = flag.String("game_map", "", "Optional game .map file for -decode_pm symbolization")
+	BONOBO_PM_DIR  = flag.String("pm_dir", "/tmp", "Directory where NekotOS postmortem-*.pm files are saved")
+	JUST_DECODE_PM = flag.String("just-decode-pm", "", "Just mode: decode a saved NekotOS postmortem .pm file and exit (uses embedded maps unless -linkmap/-game_map override)")
+	GAME_MAP       = flag.String("game_map", "", "Optional game .map file override for -just-decode-pm symbolization")
 )
 
 // BonoboConsoleSnoop maintains the 32x16 text console ($0400..$05FF) and
@@ -462,6 +470,46 @@ func (b *BonoboBridge) HandlePmData(payload []byte) {
 	b.pmGot += len(chunk)
 }
 
+func queryBonoboPostmortemMeta(mcpAddr, handle string) BonoboPostmortemMeta {
+	var meta BonoboPostmortemMeta
+	if mcpAddr == "" {
+		return meta
+	}
+	conn, err := net.DialTimeout("tcp", mcpAddr, 1*time.Second)
+	if err != nil {
+		return meta
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+
+	recs := []struct {
+		id  uint
+		val []byte
+	}{
+		{bonoboHelloHandle, []byte(handle)},
+		{0, []byte("bonobo-pm-meta")}, // 0 must be last.
+	}
+	for _, rec := range recs {
+		hdr := []byte{
+			1,
+			byte(len(rec.val) >> 8), byte(len(rec.val)),
+			byte(rec.id >> 8), byte(rec.id),
+		}
+		if _, err := conn.Write(hdr); err != nil {
+			return meta
+		}
+		if _, err := conn.Write(rec.val); err != nil {
+			return meta
+		}
+	}
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil && len(line) == 0 {
+		return meta
+	}
+	_ = json.Unmarshal(line, &meta)
+	return meta
+}
+
 func (b *BonoboBridge) HandlePmEnd() {
 	b.pmMu.Lock()
 	ramCopy := b.pmBuf
@@ -470,23 +518,29 @@ func (b *BonoboBridge) HandlePmEnd() {
 	b.pmMu.Unlock()
 
 	b.snoop.ApplyFullRam(ramCopy[:])
-	path, err := WritePostmortemFile(b.pmDir, time.Now(), ramCopy[:])
+	meta := queryBonoboPostmortemMeta(b.mcpAddr, *BONOBO_HANDLE)
+	path, err := WritePostmortemFile(b.pmDir, time.Now(), ramCopy[:], meta)
 	if err != nil {
 		log.Printf("Bonobo: Postmortem write error (%d bytes received): %v", got, err)
 		return
 	}
 	fmt.Fprintf(os.Stderr, "\n*** NEKOTOS POSTMORTEM SAVED: %s (%d bytes, hash=%x) ***\n",
 		path, got, ramCopy[0x0118:0x0120])
-	log.Printf("Bonobo: Postmortem saved to %s (%d bytes, hash=%x)", path, got, ramCopy[0x0118:0x0120])
+	if meta.KernelMap != "" || meta.GameMap != "" {
+		fmt.Fprintf(os.Stderr, "*** Maps: kernel=%q game=%q ***\n", meta.KernelMap, meta.GameMap)
+	}
+	fmt.Fprintf(os.Stderr, "*** Analyze with: tether -just-decode-pm=%s ***\n", path)
+	log.Printf("Bonobo: Postmortem saved to %s (%d bytes, hash=%x, kernel_map=%q, game_map=%q)",
+		path, got, ramCopy[0x0118:0x0120], meta.KernelMap, meta.GameMap)
 }
 
-// WritePostmortemFile writes the 24-byte NKPM v1 header + 16 KB RAM image.
-func WritePostmortemFile(dir string, ts time.Time, ram16k []byte) (string, error) {
+// WritePostmortemFile writes NKPM v2: 24-byte header + JSON metadata + 16 KB RAM image.
+func WritePostmortemFile(dir string, ts time.Time, ram16k []byte, meta BonoboPostmortemMeta) (string, error) {
 	if len(ram16k) < bonoboPmRamSize {
 		return "", fmt.Errorf("ram too short: %d < %d", len(ram16k), bonoboPmRamSize)
 	}
 	if dir == "" {
-		dir = "."
+		dir = "/tmp"
 	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
@@ -495,19 +549,29 @@ func WritePostmortemFile(dir string, ts time.Time, ram16k []byte) (string, error
 	name := fmt.Sprintf("postmortem-%s-%x.pm", ts.Format("20060102-150405"), hash)
 	path := filepath.Join(dir, name)
 
-	var out [bonoboPmHdrLen + bonoboPmRamSize]byte
+	metaBytes, err := json.Marshal(meta)
+	if err != nil {
+		return "", err
+	}
+	if len(metaBytes) > 0xFFFF {
+		return "", fmt.Errorf("postmortem metadata too large: %d", len(metaBytes))
+	}
+
+	out := make([]byte, bonoboPmHdrLen+len(metaBytes)+bonoboPmRamSize)
 	copy(out[0:5], bonoboPmMagic)
+	binary.BigEndian.PutUint16(out[6:8], uint16(len(metaBytes)))
 	copy(out[8:16], hash)
 	binary.BigEndian.PutUint64(out[16:24], uint64(ts.Unix()))
-	copy(out[bonoboPmHdrLen:], ram16k[:bonoboPmRamSize])
+	copy(out[bonoboPmHdrLen:bonoboPmHdrLen+len(metaBytes)], metaBytes)
+	copy(out[bonoboPmHdrLen+len(metaBytes):], ram16k[:bonoboPmRamSize])
 
-	if err := os.WriteFile(path, out[:], 0644); err != nil {
+	if err := os.WriteFile(path, out, 0644); err != nil {
 		return "", err
 	}
 	return path, nil
 }
 
-// ---- Offline Postmortem Decoder (-decode_pm) ----
+// ---- Offline Postmortem Decoder (-just-decode-pm) ----
 
 type pmSym struct {
 	name string
@@ -673,16 +737,35 @@ func DecodePostmortem(w io.Writer, pmPath, kernelMapPath, gameMapPath string) er
 	if err != nil {
 		return err
 	}
-	if len(raw) != bonoboPmHdrLen+bonoboPmRamSize {
-		return fmt.Errorf("invalid postmortem size %d (expected %d)", len(raw), bonoboPmHdrLen+bonoboPmRamSize)
+	if len(raw) < bonoboPmHdrLen+bonoboPmRamSize {
+		return fmt.Errorf("invalid postmortem size %d (too short)", len(raw))
 	}
-	if string(raw[0:5]) != bonoboPmMagic {
-		return fmt.Errorf("invalid postmortem magic %q", raw[0:5])
+	magic := string(raw[0:5])
+	if magic != bonoboPmMagic {
+		return fmt.Errorf("invalid postmortem magic %q (expected %q)", magic, bonoboPmMagic)
 	}
+	metaLen := int(binary.BigEndian.Uint16(raw[6:8]))
+	wantLen := bonoboPmHdrLen + metaLen + bonoboPmRamSize
+	if len(raw) != wantLen {
+		return fmt.Errorf("invalid postmortem size %d (expected %d, metaLen=%d)", len(raw), wantLen, metaLen)
+	}
+	var meta BonoboPostmortemMeta
+	if metaLen > 0 {
+		if err := json.Unmarshal(raw[bonoboPmHdrLen:bonoboPmHdrLen+metaLen], &meta); err != nil {
+			return fmt.Errorf("parse postmortem metadata: %w", err)
+		}
+	}
+	ram := raw[bonoboPmHdrLen+metaLen:]
 	hdrHash := raw[8:16]
 	ts := time.Unix(int64(binary.BigEndian.Uint64(raw[16:24])), 0)
-	ram := raw[bonoboPmHdrLen:]
 	ramHash := ram[0x0118:0x0120]
+
+	if kernelMapPath == "" && meta.KernelMap != "" {
+		kernelMapPath = meta.KernelMap
+	}
+	if gameMapPath == "" && meta.GameMap != "" {
+		gameMapPath = meta.GameMap
+	}
 
 	var syms []pmSym
 	byName := make(map[string]uint)
@@ -692,7 +775,8 @@ func DecodePostmortem(w io.Writer, pmPath, kernelMapPath, gameMapPath string) er
 		}
 		s, m, err := parseLwlinkMapSymbols(mp)
 		if err != nil {
-			return fmt.Errorf("read map %q: %w", mp, err)
+			fmt.Fprintf(w, "  Warning: could not read map %q: %v\n", mp, err)
+			continue
 		}
 		syms = append(syms, s...)
 		for k, v := range m {
@@ -709,6 +793,12 @@ func DecodePostmortem(w io.Writer, pmPath, kernelMapPath, gameMapPath string) er
 	fmt.Fprintf(w, "=== NEKOTOS POSTMORTEM: %s ===\n", pmPath)
 	fmt.Fprintf(w, "  Captured:     %s\n", ts.Format(time.RFC3339))
 	fmt.Fprintf(w, "  Kernel Hash:  %x (RAM $0118: %x)\n", hdrHash, ramHash)
+	if kernelMapPath != "" {
+		fmt.Fprintf(w, "  Kernel Map:   %s\n", kernelMapPath)
+	}
+	if gameMapPath != "" {
+		fmt.Fprintf(w, "  Game Map:     %s\n", gameMapPath)
+	}
 
 	fmt.Fprintf(w, "\n--- VDG TEXT SCREEN ($0400..$05FF) ---\n")
 	fmt.Fprint(w, formatVdgTextScreen(ram, 0x0400))
@@ -768,7 +858,7 @@ func DecodePostmortem(w io.Writer, pmPath, kernelMapPath, gameMapPath string) er
 
 func RunDecodePostmortem(pmPath, kernelMapPath, gameMapPath string) {
 	if err := DecodePostmortem(os.Stdout, pmPath, kernelMapPath, gameMapPath); err != nil {
-		fmt.Fprintf(os.Stderr, "tether -decode_pm: %v\n", err)
+		fmt.Fprintf(os.Stderr, "tether -just-decode-pm: %v\n", err)
 		os.Exit(1)
 	}
 }

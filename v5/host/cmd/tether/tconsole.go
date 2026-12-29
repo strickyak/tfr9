@@ -457,8 +457,8 @@ func main() {
 	cobs.UseChecksums = *COBS_CHECKSUMS
 	InstallLimitedLogWriter()
 
-	if *DECODE_PM != "" {
-		RunDecodePostmortem(*DECODE_PM, *LINKMAP, *GAME_MAP)
+	if *JUST_DECODE_PM != "" {
+		RunDecodePostmortem(*JUST_DECODE_PM, *LINKMAP, *GAME_MAP)
 		return
 	}
 

@@ -130,15 +130,26 @@ func TestBonoboPostmortemWriteAndDecode(t *testing.T) {
 	// Put a valid 6809 instruction (NOP = $12) at $0AB2
 	ram[0x0AB2] = 0x12
 
-	// Synthetic lwlink map
+	// Synthetic lwlink maps (kernel + game), embedded in NKPM v2 metadata.
 	mapPath := filepath.Join(dir, "_kernel.decb.map")
 	mapContent := "Symbol: _gKern (_kernel.o) = 0650\nSymbol: _gFatal (_kernel.o) = 0AA2\n"
 	if err := os.WriteFile(mapPath, []byte(mapContent), 0644); err != nil {
 		t.Fatal(err)
 	}
+	gameMapPath := filepath.Join(dir, "crash.map")
+	gameMapContent := "Symbol: _main (crash.o) = 149B\n"
+	if err := os.WriteFile(gameMapPath, []byte(gameMapContent), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	ts := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
-	pmPath, err := WritePostmortemFile(dir, ts, ram[:])
+	meta := BonoboPostmortemMeta{
+		KernelMap:    mapPath,
+		GameMap:      gameMapPath,
+		KernelTarget: "for-16k-bonobo",
+		GameName:     "crash",
+	}
+	pmPath, err := WritePostmortemFile(dir, ts, ram[:], meta)
 	if err != nil {
 		t.Fatalf("WritePostmortemFile: %v", err)
 	}
@@ -146,13 +157,16 @@ func TestBonoboPostmortemWriteAndDecode(t *testing.T) {
 		t.Fatalf("unexpected filename %q", pmPath)
 	}
 
+	// Decode with EMPTY CLI map overrides — must pick up embedded paths automatically.
 	var out bytes.Buffer
-	if err := DecodePostmortem(&out, pmPath, mapPath, ""); err != nil {
+	if err := DecodePostmortem(&out, pmPath, "", ""); err != nil {
 		t.Fatalf("DecodePostmortem: %v", err)
 	}
 	text := out.String()
 	for _, want := range []string{
 		"deadbeef12345678",
+		"Kernel Map:   " + mapPath,
+		"Game Map:     " + gameMapPath,
 		"FATAL 42: TESTCRASH",
 		"postmortem_sp=$01E0",
 		"PC=$0AB2 (_gFatal+$10)",
