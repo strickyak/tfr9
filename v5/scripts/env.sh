@@ -9,7 +9,15 @@ V5_AMBIENT_PICO_SDK_PATH=${PICO_SDK_PATH:-}      # remembered only so doctor can
 export V5_AMBIENT_PICO_SDK_PATH
 PICO_SDK_PATH=${V5_PICO_SDK:-$SHELF/pico-sdk}
 export PICO_SDK_PATH
-picotool_DIR=${V5_PICOTOOL_DIR:-$SHELF/lib/cmake/picotool}
+if [ -n "${V5_PICOTOOL_DIR:-}" ]; then
+  picotool_DIR=$V5_PICOTOOL_DIR
+elif [ -f "$SHELF/lib/cmake/picotool/picotoolConfig.cmake" ]; then
+  picotool_DIR=$SHELF/lib/cmake/picotool
+elif [ -f "$SHELF/lib/picotool/picotoolConfig.cmake" ]; then
+  picotool_DIR=$SHELF/lib/picotool
+else
+  picotool_DIR=$SHELF/lib/cmake/picotool
+fi
 export picotool_DIR
 case ":$PATH:" in *":$SHELF/bin:"*) ;; *) PATH="$SHELF/bin:$PATH"; export PATH;; esac
 V5_BUILD=$V5/build

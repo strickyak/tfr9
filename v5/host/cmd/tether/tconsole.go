@@ -274,10 +274,16 @@ var CommandStrings = map[byte]string{
 	C_TURBOLAB_START: "C_TURBOLAB_START",
 	C_TRACE_CYCLES:   "C_TRACE_CYCLES",
 	C_FAULT:          "C_FAULT",
-	C_CORE_DUMP:      "C_CORE_DUMP",
-	P_FOGGYNET:       "P_FOGGYNET",
-	P_TETHER_DRUM:    "P_TETHER_DRUM",
-	T_JOYSTICK:       "T_JOYSTICK",
+	C_CORE_DUMP:       "C_CORE_DUMP",
+	P_FOGGYNET:        "P_FOGGYNET",
+	P_TETHER_DRUM:     "P_TETHER_DRUM",
+	T_JOYSTICK:        "T_JOYSTICK",
+	P_BONOBO_MCP:      "P_BONOBO_MCP",
+	C_BONOBO_RESET:    "C_BONOBO_RESET",
+	C_BONOBO_CONSOLE:  "C_BONOBO_CONSOLE",
+	C_BONOBO_PM_BEGIN: "C_BONOBO_PM_BEGIN",
+	C_BONOBO_PM_DATA:  "C_BONOBO_PM_DATA",
+	C_BONOBO_PM_END:   "C_BONOBO_PM_END",
 }
 
 var Swi2Num byte
@@ -450,6 +456,11 @@ func main() {
 	}
 	cobs.UseChecksums = *COBS_CHECKSUMS
 	InstallLimitedLogWriter()
+
+	if *DECODE_PM != "" {
+		RunDecodePostmortem(*DECODE_PM, *LINKMAP, *GAME_MAP)
+		return
+	}
 
 	if *JUST_LIST_SESSIONS {
 		RunJustListSessions()
@@ -726,9 +737,14 @@ func main() {
 		return
 	}
 
+	if *MCP != "" && !explicitFlags["n"] {
+		*NO_KEYBOARD = true
+	}
 	// The /pc directory is never created by tether (it is verified on every RPC; spec 11.13).
-	if fi, err := os.Stat(*PC_DIR); err != nil || !fi.IsDir() {
-		fmt.Fprintf(os.Stderr, "tether: WARNING: %s does not exist, so /pc is disabled (mkdir it, or use -pc)\n", *PC_DIR)
+	if *MCP == "" {
+		if fi, err := os.Stat(*PC_DIR); err != nil || !fi.IsDir() {
+			fmt.Fprintf(os.Stderr, "tether: WARNING: %s does not exist, so /pc is disabled (mkdir it, or use -pc)\n", *PC_DIR)
+		}
 	}
 
 	if *COOKED && *READLINE {
@@ -1833,13 +1849,25 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 		}()
 	}
 
-	if *CENTIPEDE {
-		go SyncInitialRamFromPico(channelToPico)
-	} else if *JUST_INJECT == "" && *JUST_TYPE == "" && !strings.HasPrefix(*WIRE, "exec:") {
-		go func() {
-			time.Sleep(150 * time.Millisecond)
-			SyncBoardLabelFromPico(channelToPico, 1200*time.Millisecond)
-		}()
+	var bonoboBridge *BonoboBridge
+	if *MCP != "" {
+		if the_ram == nil {
+			the_ram = new(Coco1Ram)
+		}
+		SamBits = 0
+		bonoboBridge = StartBonoboBridge(*MCP, *BONOBO_PM_DIR, channelToPico, the_ram)
+		defer bonoboBridge.Close()
+	}
+
+	if *MCP == "" {
+		if *CENTIPEDE {
+			go SyncInitialRamFromPico(channelToPico)
+		} else if *JUST_INJECT == "" && *JUST_TYPE == "" && !strings.HasPrefix(*WIRE, "exec:") {
+			go func() {
+				time.Sleep(150 * time.Millisecond)
+				SyncBoardLabelFromPico(channelToPico, 1200*time.Millisecond)
+			}()
+		}
 	}
 
 	loadArgs := flag.Args()
@@ -2113,6 +2141,36 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 				if foggyRxWriter != nil && len(pkt) > 1 {
 					data := append([]byte(nil), pkt[1:]...)
 					_, _ = foggyRxWriter.Write(data)
+				}
+
+			case P_BONOBO_MCP:
+				if bonoboBridge != nil && len(pkt) > 1 {
+					bonoboBridge.HandleFromPico(pkt[1:])
+				}
+
+			case C_BONOBO_RESET:
+				if bonoboBridge != nil {
+					bonoboBridge.HandleReset()
+				}
+
+			case C_BONOBO_CONSOLE:
+				if bonoboBridge != nil && len(pkt) > 1 {
+					bonoboBridge.HandleConsole(pkt[1:])
+				}
+
+			case C_BONOBO_PM_BEGIN:
+				if bonoboBridge != nil {
+					bonoboBridge.HandlePmBegin()
+				}
+
+			case C_BONOBO_PM_DATA:
+				if bonoboBridge != nil && len(pkt) > 1 {
+					bonoboBridge.HandlePmData(pkt[1:])
+				}
+
+			case C_BONOBO_PM_END:
+				if bonoboBridge != nil {
+					bonoboBridge.HandlePmEnd()
 				}
 
 			case P_TETHER_DRUM:
@@ -2673,22 +2731,24 @@ func Run(inkey chan byte, person Personality) {
 		}()
 	}
 
-	SendWallTime(channelToPico)
+	if *MCP == "" {
+		SendWallTime(channelToPico)
 
-	if *BOOT != "" {
-		go func() {
-			resp, err := PicoRpcCall(channelToPico, "inject", []byte(*BOOT), 24*time.Hour)
-			if err != nil {
-				log.Printf("-boot %q: %v", *BOOT, err)
-			} else {
-				log.Printf("-boot %q: status=%d result=%q", *BOOT, resp.Status, string(resp.Data))
-			}
-		}()
-	}
+		if *BOOT != "" {
+			go func() {
+				resp, err := PicoRpcCall(channelToPico, "inject", []byte(*BOOT), 24*time.Hour)
+				if err != nil {
+					log.Printf("-boot %q: %v", *BOOT, err)
+				} else {
+					log.Printf("-boot %q: status=%d result=%q", *BOOT, resp.Status, string(resp.Data))
+				}
+			}()
+		}
 
-	if *CENTIPEDE && *PAK == "" {
-		// Will load into tether's the_ram
-		PreUploadArgs(flag.Args(), channelToPico)
+		if *CENTIPEDE && *PAK == "" {
+			// Will load into tether's the_ram
+			PreUploadArgs(flag.Args(), channelToPico)
+		}
 	}
 
 	go TextDaemon()

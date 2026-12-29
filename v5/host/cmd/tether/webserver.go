@@ -406,6 +406,7 @@ func newWebMux(wcc *WebConsoleConfig) *http.ServeMux {
 	mux.HandleFunc("/ram", serveRam)
 	mux.HandleFunc("/ram.bin", serveRam)
 	mux.HandleFunc("/ram.hex", serveRam)
+	mux.HandleFunc("/screen.txt", serveScreenText)
 	mux.HandleFunc("/pico_rpc", servePicoRpc)
 	mux.HandleFunc("/pico_rpc/", servePicoRpc)
 	return mux
@@ -479,6 +480,27 @@ func asciiChar(b byte) byte {
 		return b
 	}
 	return '.'
+}
+
+func serveScreenText(w http.ResponseWriter, r *http.Request) {
+	if the_ram == nil {
+		http.Error(w, "RAM not initialized", http.StatusServiceUnavailable)
+		return
+	}
+	raw := the_ram.GetTrackRam()
+	if len(raw) < 0x0600 {
+		http.Error(w, "RAM too small", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	var sb strings.Builder
+	for row := 0; row < 16; row++ {
+		for col := 0; col < 32; col++ {
+			sb.WriteByte(vdgChar(raw[0x0400+row*32+col]))
+		}
+		sb.WriteByte('\n')
+	}
+	_, _ = io.WriteString(w, sb.String())
 }
 
 func serveRam(w http.ResponseWriter, r *http.Request) {

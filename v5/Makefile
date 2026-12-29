@@ -6,11 +6,12 @@ export SHELF
 # parallel jobs: getconf works on Linux and macOS
 JOBS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
 
-.PHONY: help doctor check-sh check-io check-core1 check-heap clean tfr911h centipede32z test-host systest systest-paks tether tether-amd64 tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk paks flash-fujinet check-fujinet check-rp2350b release amd64-release
+.PHONY: help doctor check-sh check-io check-core1 check-heap clean tfr911h centipede32z bonobo24 test-host systest systest-paks tether tether-amd64 tethers gen-ports jamesbrown-dsk jamesbrown-32z-dsk coco2-basic-dsk coco3-basic-dsk coco3-l2-dsk paks flash-fujinet check-fujinet check-rp2350b release amd64-release
 help:
 	@echo "targets:"
 	@echo "  tfr911h      build the TFR/911H firmware -> build/tfr911h.uf2"
 	@echo "  centipede32z build the Centipede 32z firmware -> build/centipede32z.uf2"
+	@echo "  bonobo24     build the Copico-Bonobo v2.4 firmware -> build/bonobo24.uf2"
 	@echo "  tether       build the Go tether for this machine -> build/tether"
 	@echo "  tethers      cross-build the 8 tether binaries -> build/tether.*.exe"
 	@echo "  jamesbrown-dsk     build build/tfr911-jamesbrown.dsk (incl. CMDS/basic09)"
@@ -138,6 +139,26 @@ centipede32z: gen-ports
 	sh scripts/check-core1-sram.sh -s build/centipede32z/centipede32z.elf; \
 	cp build/centipede32z/centipede32z.uf2 build/centipede32z.uf2; \
 	arm-none-eabi-size build/centipede32z/centipede32z.elf; ls -l build/centipede32z.uf2
+
+bonobo24:
+	@V5=$(CURDIR); . scripts/env.sh; mkdir -p build/logs build/bonobo24/loados; \
+	$(CC) -O2 -o build/bonobo24/decb_to_word_pairs firmware/products/bonobo24/decb_to_word_pairs.c; \
+	( cd build/bonobo24/loados && \
+	  gcc6809 -std=gnu99 -Os -g -fwhole-program -fomit-frame-pointer \
+	    -I"$$V5/firmware/products/bonobo24/loados" \
+	    -c "$$V5/firmware/products/bonobo24/loados/loados.c" -o loados.o && \
+	  lwlink --decb -o loados.decb loados.o --entry=entry \
+	    --script="$$V5/firmware/products/bonobo24/loados/loados.script" \
+	    --map=loados.map && \
+	  grep ^Section: loados.map ); \
+	build/bonobo24/decb_to_word_pairs c < build/bonobo24/loados/loados.decb > build/bonobo24/_loados.decb.h; \
+	echo "cmake: build/logs/bonobo24-cmake.log, make: build/logs/bonobo24-make.log"; \
+	cmake -S firmware/products/bonobo24 -B build/bonobo24 -Dpicotool_DIR="$$picotool_DIR" >build/logs/bonobo24-cmake.log 2>&1 \
+	  || { tail -30 build/logs/bonobo24-cmake.log; exit 1; }; \
+	cmake --build build/bonobo24 -j $(JOBS) >build/logs/bonobo24-make.log 2>&1 \
+	  || { grep -n -E 'error|Error' build/logs/bonobo24-make.log | head -30; exit 1; }; \
+	cp build/bonobo24/bonobo24.uf2 build/bonobo24.uf2; \
+	arm-none-eabi-size build/bonobo24/bonobo24.elf; ls -l build/bonobo24.uf2
 
 clean:
 	rm -rf build

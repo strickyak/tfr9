@@ -1,0 +1,52 @@
+; read.pio -- for the Copico Bonobo 2.4
+;
+; SPDX-License-Identifier: MIT
+
+; READ_CONTROL = 28
+
+.program read_pio
+.side_set 1 opt
+    set x, 31                 ; Used if data is not ready yet -- but that must not happen.
+
+.wrap_target
+    mov osr, null    side 1     ; become inputs
+    out pindirs, 8          [7] ; holdoff after strobe to ignore rising-edge bounce
+
+    wait 0 gpio 28              ; debounce READ falling edge (3 samples)
+    wait 0 gpio 28
+    wait 0 gpio 28
+
+    mov osr, ~ null             ; become outputs
+    out pindirs, 8
+
+    pull noblock     side 0     ; byte from FIFO, or 31 from X
+    out pins, 8      side 0 [5] ; holdoff during strobe to ignore falling-edge bounce
+
+    wait 1 gpio 28          [1] ; debounce rising edge + hold time (3 samples)
+    wait 1 gpio 28          [1]
+    wait 1 gpio 28
+.wrap
+
+% c-sdk {
+
+void read_pio_init(PIO pio, uint sm, uint offset) {
+
+   pio_sm_config cf = read_pio_program_get_default_config(offset);
+   sm_config_set_clkdiv(&cf, 2);  // CLOCK DIVISOR (16ns per cycle at 125MHz)
+
+   // SIDE:
+   sm_config_set_sideset_pin_base(&cf, 16);  // Pin 16 == Direction.
+
+   // OUT:
+   sm_config_set_out_pins(&cf, /*base*/8, /*count*/8);
+   const bool OUT_SHIFT_RIGHT = true;
+   const bool AUTOPULL = false;
+   const uint PULL_THRESHOLD = 8; // unused.
+   sm_config_set_out_shift(&cf, OUT_SHIFT_RIGHT, AUTOPULL, PULL_THRESHOLD);
+
+   pio_sm_restart(pio, sm);
+   pio_sm_init(pio, sm, offset, &cf);
+   pio_sm_exec(pio, sm, offset);
+}
+
+%}

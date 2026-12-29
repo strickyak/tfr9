@@ -577,6 +577,9 @@ var liveScreenSyncBusy bool
 var liveScreenSyncMu sync.Mutex
 
 func SyncLiveScreenRam(addr uint, size int) {
+	if *MCP != "" {
+		return
+	}
 	if passiveHostRam.Load() {
 		// Passive cartridge mode (real CoCo 3): guest DRAM lives on the CoCo
 		// motherboard, not in Pico ram[]; all updates arrive via filtered writes.
