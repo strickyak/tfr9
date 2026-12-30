@@ -25,6 +25,7 @@ NekotOS 16K Multiplayer Gaming Microkernel for **CoCo 2 (≥16 KB RAM)** and
 - `airport=<AAA>` — 3-letter IANA airport code for timezone lookup (default: `ORD`)
 - `zone=<IANA/Zone>` — Explicit timezone override (default: derived from `airport`)
 - `coco2` / `coco3` — Override auto-detected host machine
+- `mirror` / `trace=mirror` — Stream actual hardware video/VDG/PMODE writes from Centipede 32z to the browser console instead of the lightweight pieced-together VDG snoop (default: `nomirror` / `trace=none` for maximum performance)
 
 ## Live Console & Postmortem
 

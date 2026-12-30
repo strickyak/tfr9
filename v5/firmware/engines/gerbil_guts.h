@@ -218,6 +218,11 @@ static bool __no_inline_not_in_flash_func(ShouldMirrorCoco3VideoWrite)(uint abus
   if (abus < 0x0400u || abus >= 0xFE00u) {
     return false;
   }
+  if (bonobo_port::g_state.active && abus < 0x4000u) {
+    // NekotOS-16K games place text & PMODE1/3/4 framebuffers (including double buffers)
+    // anywhere in $0400..$3FFF; mirror all 15 KB above stack/DP when trace=mirror is enabled.
+    return true;
+  }
   if ((g_coco3_init0 & 0x80u) != 0) {
     // CoCo 2 compatible video mode (32x16 VDG text = 512B, PMODE 0..4 = up to 6KB).
     uint32_t sam_fb = ((uint32_t)(g_sam_bits >> 3) & 0x7Fu) << 9;

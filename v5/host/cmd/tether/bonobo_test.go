@@ -218,3 +218,34 @@ zone = America/Chicago
 			*MCP, *BONOBO_HANDLE, *BONOBO_NAME, *BONOBO_AIRPORT, *BONOBO_ZONE)
 	}
 }
+
+func TestBonoboBridgeHardwareMirrorSuppressesSnoop(t *testing.T) {
+	ram := new(Coco1Ram)
+	b := &BonoboBridge{
+		snoop: NewBonoboConsoleSnoop(ram),
+	}
+
+	// Before hardware mirror is enabled, HandleConsole writes to $0400..$05FF.
+	b.HandleConsole([]byte{2}) // LoadOS Console_Init
+	if got := ram.Peek1(0x0402); got != 'L' {
+		t.Fatalf("before mirror: $0402 = 0x%02x, want 'L'", got)
+	}
+
+	// Enable hardware mirror and write a sentinel into $0400..$0403 as real bus writes would.
+	b.EnableHardwareMirror()
+	if !b.HardwareMirrorActive() {
+		t.Fatal("HardwareMirrorActive() = false, want true")
+	}
+	ram.Poke1(0x0402, 'X')
+	ram.Poke1(0xFF22, 0xC0) // PMODE1 graphics
+
+	// Subsequent snoop console/reset packets must NOT clobber real hardware mirror RAM.
+	b.HandleConsole([]byte{3}) // NekotOS Console_Init would set $FF22=0 and $0400..=$8C
+	b.HandleReset()
+	if got := ram.Peek1(0x0402); got != 'X' {
+		t.Fatalf("after mirror: HandleConsole/HandleReset clobbered $0402 = 0x%02x, want 'X'", got)
+	}
+	if got := ram.Peek1(0xFF22); got != 0xC0 {
+		t.Fatalf("after mirror: HandleConsole clobbered $FF22 = 0x%02x, want 0xC0", got)
+	}
+}

@@ -496,7 +496,7 @@ func serveScreenText(w http.ResponseWriter, r *http.Request) {
 	var sb strings.Builder
 	for row := 0; row < 16; row++ {
 		for col := 0; col < 32; col++ {
-			sb.WriteByte(vdgChar(raw[0x0400+row*32+col]))
+			sb.WriteByte(vdgChar(the_ram.Peek1(0x0400 + uint(row*32+col))))
 		}
 		sb.WriteByte('\n')
 	}
@@ -734,8 +734,9 @@ func handleWebSocket(wcc *WebConsoleConfig) func(w http.ResponseWriter, r *http.
 		// ---------------------------------------------------------
 		// CHANNEL 2: OUTPUT LOOP (Server -> Client)
 		// ---------------------------------------------------------
-		// This ticker drives the "Frame Rate" of the emulator (33 us == 30 FPS)
-		ticker := time.NewTicker(100 * time.Millisecond)
+		// This ticker drives the web mirror frame rate (~13 FPS, 77 ms).
+		// Coprime to 100 ms (10 Hz) so single-buffered XOR games don't phase-lock blank.
+		ticker := time.NewTicker(77 * time.Millisecond)
 		defer ticker.Stop()
 
 		for range ticker.C {

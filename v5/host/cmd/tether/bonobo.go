@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -265,9 +266,10 @@ type BonoboBridge struct {
 	channelToPico chan []byte
 	snoop         *BonoboConsoleSnoop
 
-	mu     sync.Mutex
-	conn   net.Conn
-	closed bool
+	mu             sync.Mutex
+	conn           net.Conn
+	closed         bool
+	hardwareMirror atomic.Bool
 
 	pmMu     sync.Mutex
 	pmActive bool
@@ -295,6 +297,20 @@ func (b *BonoboBridge) Close() {
 	if c != nil {
 		_ = c.Close()
 	}
+}
+
+// EnableHardwareMirror switches the live browser display from the pieced-together
+// BonoboConsoleSnoop to real hardware bus-cycle mirroring (e.g. Centipede 32z with
+// `mirror` / `trace=mirror`, or TFR/911H). Once real bus write packets arrive,
+// BonoboConsoleSnoop stops poking $0400..$05FF / $FF22 so it never fights real VDG/PMODE writes.
+func (b *BonoboBridge) EnableHardwareMirror() {
+	if b.hardwareMirror.CompareAndSwap(false, true) {
+		log.Printf("Bonobo: live bus-cycle mirror active (disabling pieced-together VDG snoop)")
+	}
+}
+
+func (b *BonoboBridge) HardwareMirrorActive() bool {
+	return b.hardwareMirror.Load()
 }
 
 func (b *BonoboBridge) isClosed() bool {
@@ -382,7 +398,9 @@ func (b *BonoboBridge) mcpLoop() {
 		for {
 			n, rerr := conn.Read(buf)
 			if n > 0 {
-				b.snoop.FeedMcpToCoco(buf[:n])
+				if !b.hardwareMirror.Load() {
+					b.snoop.FeedMcpToCoco(buf[:n])
+				}
 				for off := 0; off < n; off += maxChunk {
 					end := off + maxChunk
 					if end > n {
@@ -426,7 +444,9 @@ func (b *BonoboBridge) HandleFromPico(data []byte) {
 }
 
 func (b *BonoboBridge) HandleReset() {
-	b.snoop.Reset()
+	if !b.hardwareMirror.Load() {
+		b.snoop.Reset()
+	}
 	b.pmMu.Lock()
 	b.pmActive = false
 	b.pmGot = 0
@@ -435,6 +455,9 @@ func (b *BonoboBridge) HandleReset() {
 }
 
 func (b *BonoboBridge) HandleConsole(payload []byte) {
+	if b.hardwareMirror.Load() {
+		return
+	}
 	b.snoop.ApplyConsolePacket(payload)
 }
 

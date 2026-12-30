@@ -2091,6 +2091,9 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 				Cycle++
 				LastWriteCycleTime = time.Now()
 
+				if bonoboBridge != nil {
+					bonoboBridge.EnableHardwareMirror()
+				}
 				CheckUpgradeToCoco3Ram(_addr, _data)
 				the_ram.Poke1(_addr, _data)
 				if !*RAM_VERBOSE && (LinkSrc == nil || len(LinkSrc.Src) == 0) && len(LinkLists) == 0 && len(AbsLists) == 0 && Swi2WriteFuse == 0 {
@@ -2211,6 +2214,9 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 
 			case C_CYCLE:
 				CurrentPhase = U_Phase
+				if bonoboBridge != nil {
+					bonoboBridge.EnableHardwareMirror()
+				}
 				// TFR911 uncompressed cycle format with FIC marking.
 				pack := pkt[1:]
 				HandleCCycle(pack, person, channelToPico)
@@ -2351,6 +2357,9 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 					}
 				}
 
+				if bonoboBridge != nil {
+					bonoboBridge.EnableHardwareMirror()
+				}
 				CheckUpgradeToCoco3Ram(addr, data)
 				the_ram.Poke1(addr, data)
 
@@ -2375,6 +2384,9 @@ func RunSelect(inkey chan byte, fromUSB <-chan byte, channelToPico chan []byte, 
 					_addr := (uint(pack[0]) << 8) + uint(pack[1])
 					WriteCycleFunction(_addr, _data)
 				} else {
+					if bonoboBridge != nil {
+						bonoboBridge.EnableHardwareMirror()
+					}
 					if *RAM_VERBOSE {
 						Logf("  =RAM= %04x %%%06x gets %02x (was %02x)", addr, the_ram.Physical(addr), data, the_ram.Peek1(addr))
 					}
