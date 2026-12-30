@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var Borges = flag.String("borges", "/home/strick/borges/", "dir with source module listings")
+var Borges = flag.String("borges", "", "dir with source module listings")
 var FlagTraceOnModule = flag.String("trace_on_module", "", "start tracing when loading this module")
 var ALLOW_OTHER_SECTIONS = flag.Bool("linked", false, "allow other sections")
 

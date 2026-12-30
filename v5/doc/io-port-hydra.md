@@ -1,19 +1,19 @@
 # Proposal: HydraPort Multi-Headed I/O Specification (Christmas Proposal)
 
-**Status:** Draft Proposal (aligned with the Christmas Proposal in [io-port-summary.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-summary.md))  
+**Status:** Draft Proposal (aligned with the Christmas Proposal in [io-port-summary.md](io-port-summary.md))  
 **Address Window:** 4-byte HydraPort window via `hydra=<ff60..ff7a>` (default **`$FF60–$FF63`**) + 1-byte non-multiplexed IRQ register via `hirq=<ff60..ff7e>` (default **`$FF7E`**)  
 **Target Platforms:** TFR/911H, Centipede 32z (CoCo 1/2/3), and 6809/6309 emulators
 
 > [!NOTE]
 > **Why `$FF60–$FF7E` instead of `$FF8A–$FF8F` or `$FF7F` MPI slots?**
-> 1. Real CoCo 3 hardware testing (`957b7bd` vs. `8fcb0e9`, see [seated-but-unpowered-hat-problem.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/seated-but-unpowered-hat-problem.md)) showed active `D4` (`0x10`) bus contention inside `$FF80–$FF8F`, ruling out the earlier `$FF8A–$FF8F` draft range.
+> 1. Real CoCo 3 hardware testing (`957b7bd` vs. `8fcb0e9`, see [seated-but-unpowered-hat-problem.md](seated-but-unpowered-hat-problem.md)) showed active `D4` (`0x10`) bus contention inside `$FF80–$FF8F`, ruling out the earlier `$FF8A–$FF8F` draft range.
 > 2. Managing hardware-switch and runtime `$FF7F` Multi-Pak slot combinations quickly becomes error-prone once multiple cartridges are involved. Placing HydraPort and `hirq` in the unbanked **`$FF60–$FF7E`** window makes them **always available across all MPI slots**, stays inside buffered-MPI `DBEN` (`$FF40–$FF7F`) and strictly below forbidden `$FF7F`, and lets `v5`'s `IoMap::Claim` catch address conflicts automatically.
 
 ---
 
 ## 1. Motivation
 
-The CoCo 1/2/3 `$FF00–$FFFF` I/O page is crowded (see [io-port-summary.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-summary.md)). Rather than consuming a fresh fixed address range for every new virtual peripheral — or spending 8 dedicated bytes on a once-per-minute RTC — **HydraPort** multiplexes up to **128 independent device "heads" (`HydraType` `64..191` / `$40..$BF`)** behind a compact **4-byte** window, paired with a **1-byte** non-multiplexed IRQ flag register (`hirq`).
+The CoCo 1/2/3 `$FF00–$FFFF` I/O page is crowded (see [io-port-summary.md](io-port-summary.md)). Rather than consuming a fresh fixed address range for every new virtual peripheral — or spending 8 dedicated bytes on a once-per-minute RTC — **HydraPort** multiplexes up to **128 independent device "heads" (`HydraType` `64..191` / `$40..$BF`)** behind a compact **4-byte** window, paired with a **1-byte** non-multiplexed IRQ flag register (`hirq`).
 
 Unlike naive multiplexed I/O schemes (where two drivers or an interrupt handler can silently clobber each other's selected device), HydraPort enforces **strict claim/free ownership in hardware**: any protocol violation immediately latches a **Hardware Fault**, turning subtle concurrency bugs into an instant, unmistakable failure.
 

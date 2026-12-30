@@ -24,6 +24,8 @@ if [ -n "${V5_IMG_DEEP_BOOT:-}" ]; then
   BOOT=$V5_IMG_DEEP_BOOT
 elif [ -f "$DIR/images/deep65280/deep65280.img" ]; then
   BOOT="$DIR/images/deep65280/deep65280.img"
+elif [ -f "$SHELF/build-nitros9-deep65280/deep65280.img" ]; then
+  BOOT="$SHELF/build-nitros9-deep65280/deep65280.img"
 else
   BOOT="$SHELF/nitros9/recipes/deep65280/deep65280.img"
 fi
@@ -32,6 +34,8 @@ if [ -n "${V5_IMG_DEEP_DISK:-}" ]; then
   DISK=$V5_IMG_DEEP_DISK
 elif [ -f "$DIR/images/deep65280/deep0.dsk" ]; then
   DISK="$DIR/images/deep65280/deep0.dsk"
+elif [ -f "$SHELF/build-nitros9-deep65280/deep0.dsk" ]; then
+  DISK="$SHELF/build-nitros9-deep65280/deep0.dsk"
 else
   DISK="$SHELF/nitros9/recipes/deep65280/deep0.dsk"
 fi

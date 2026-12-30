@@ -5,7 +5,7 @@ Unified hex-sorted reference covering:
 - Common **legacy CoCo peripherals** (cartridges & Multi-Pak devices)
 - Current **`tfr9/v5`** targets and enhancement map **`e1`** (*excluding* Hatvan, `flat65280`, and `deep65280`)
 
-For the machine-checked `v5` source of truth, see [ports.tsv](file:///home/strick/modoc/coco-shelf/tfr9/v5/firmware/engines/ports.tsv) and generated `build/generated/io-map.md`.
+For the machine-checked `v5` source of truth, see [ports.tsv](../firmware/engines/ports.tsv) and generated `build/generated/io-map.md`.
 
 ---
 
@@ -68,7 +68,7 @@ For the machine-checked `v5` source of truth, see [ports.tsv](file:///home/stric
 ## Quick Takeaway: Cleanest Free Windows for New CoCo-Safe Devices
 
 > [!WARNING]
-> **Reconsideration of `$FF8A–$FF8F`:** Choosing `$FF8A–$FF8F` (previously listed #1 here and proposed for HydraPort in [io-port-hydra.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-hydra.md)) was a **bad idea for real CoCo 3 hardware**. Controlled 4-state testing on real CoCo 3 (`z444444`, commit `957b7bd` vs. `8fcb0e9`; see [seated-but-unpowered-hat-problem.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/seated-but-unpowered-hat-problem.md)) demonstrated active `D4` (`0x10`) bus contention in `$FF80–$FF8F` (up to 946 flips/8 KB, unaffected by `SLENB#`), whereas addresses inside `SCS#` (`$FF40–$FF5F`) had 0 errors even at 4 mA / 1.79 MHz and `$FF7x` (`$FF72–$FF7D`) read cleanly.
+> **Reconsideration of `$FF8A–$FF8F`:** Choosing `$FF8A–$FF8F` (previously listed #1 here and proposed for HydraPort in [io-port-hydra.md](io-port-hydra.md)) was a **bad idea for real CoCo 3 hardware**. Controlled 4-state testing on real CoCo 3 (`z444444`, commit `957b7bd` vs. `8fcb0e9`; see [seated-but-unpowered-hat-problem.md](seated-but-unpowered-hat-problem.md)) demonstrated active `D4` (`0x10`) bus contention in `$FF80–$FF8F` (up to 946 flips/8 KB, unaffected by `SLENB#`), whereas addresses inside `SCS#` (`$FF40–$FF5F`) had 0 errors even at 4 mA / 1.79 MHz and `$FF7x` (`$FF72–$FF7D`) read cleanly.
 
 Better candidates for new CoCo-safe devices (such as HydraPort):
 
@@ -82,7 +82,7 @@ Better candidates for new CoCo-safe devices (such as HydraPort):
 
 ## Appendix: About `e1` (Enhancement map 1)
 
-`e1` (*Enhancement map 1*) is the standard CoCo-safe default I/O address map defined in [ports.tsv](file:///home/strick/modoc/coco-shelf/tfr9/v5/firmware/engines/ports.tsv#L217-L223). Writing `with e1` in a `run.tcl` selects these default addresses for optional enhancements; each individual device is only enabled when also requested with its own `with <device>` clause (e.g. `with rtc`, `with info`, `with becker`, `with emudsk`, `with audio`, `with orchestra90`).
+`e1` (*Enhancement map 1*) is the standard CoCo-safe default I/O address map defined in [ports.tsv](../firmware/engines/ports.tsv#L217-L223). Writing `with e1` in a `run.tcl` selects these default addresses for optional enhancements; each individual device is only enabled when also requested with its own `with <device>` clause (e.g. `with rtc`, `with info`, `with becker`, `with emudsk`, `with audio`, `with orchestra90`).
 
 ### Devices covered by `e1`
 
@@ -105,7 +105,7 @@ Better candidates for new CoCo-safe devices (such as HydraPort):
 - `coco2-nitros9-l1`, `coco3-nitros9-l2` (`with e1 with info with rtc`)
 - `coco3-nitros9-eou`, `h-coco3-nitros9-eou` (`with e1 with emudsk with info with rtc`)
 
-By contrast, `jamesbrown.pak` and `foggy-jamesbrown.pak` do not use `with e1`; they have dedicated `nitros9l2 for jamesbrown` target rows in [ports.tsv](file:///home/strick/modoc/coco-shelf/tfr9/v5/firmware/engines/ports.tsv#L152-L201). On `coco2`/`coco3`, JamesBrown mirrors `e1`'s addresses for `becker` (`$FF41–$FF42`), `audio` (`$FF70–$FF71`), `rtc` (`$FF72–$FF79`), and `info` (`$FF7C–$FF7D`), while placing `emudsk` at `$FF50–$FF56` and `acia` at `$FF58–$FF59` inside `SCS#`. On `tfr911h`, JamesBrown uses Andrew Diller's SBC addresses instead (`acia` `$FF14–$FF15`, `audio` `$FF41–$FF42`, `info` `$FF43–$FF44`, `becker` `$FF45–$FF46`, `emudsk` `$FF80–$FF86`, `rtc` `$FFC0–$FFC7`).
+By contrast, `jamesbrown.pak` and `foggy-jamesbrown.pak` do not use `with e1`; they have dedicated `nitros9l2 for jamesbrown` target rows in [ports.tsv](../firmware/engines/ports.tsv#L152-L201). On `coco2`/`coco3`, JamesBrown mirrors `e1`'s addresses for `becker` (`$FF41–$FF42`), `audio` (`$FF70–$FF71`), `rtc` (`$FF72–$FF79`), and `info` (`$FF7C–$FF7D`), while placing `emudsk` at `$FF50–$FF56` and `acia` at `$FF58–$FF59` inside `SCS#`. On `tfr911h`, JamesBrown uses Andrew Diller's SBC addresses instead (`acia` `$FF14–$FF15`, `audio` `$FF41–$FF42`, `info` `$FF43–$FF44`, `becker` `$FF45–$FF46`, `emudsk` `$FF80–$FF86`, `rtc` `$FFC0–$FFC7`).
 
 ### Port-Relocation Hardness Ranking
 
@@ -129,7 +129,7 @@ Rather than wrestling with `$FF7F` MPI hardware-switch / runtime-latch slot comb
 #### Proposed `.pak` / Tcl Arguments
 
 - **`hydra=<hex>`** (default **`hydra=ff60`**, valid range **`ff60..ff7a`**):
-  - Names the first of **4 contiguous addresses** (`base+0` `HYDRA_SW` switch/claim `64..191` or `0`=free, `base+1` `HYDRA_CS` control/status, `base+2` `HYDRA_D0`, `base+3` `HYDRA_D1`; see [io-port-hydra.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-hydra.md)).
+  - Names the first of **4 contiguous addresses** (`base+0` `HYDRA_SW` switch/claim `64..191` or `0`=free, `base+1` `HYDRA_CS` control/status, `base+2` `HYDRA_D0`, `base+3` `HYDRA_D1`; see [io-port-hydra.md](io-port-hydra.md)).
   - Default **`$FF60–$FF63`** sits in the cleanest legacy-free gap in `$FF6x` (well below Deluxe RS-232 at `$FF68–$FF6B`, Orchestra-90 at `$FF7A–$FF7B`, and Tandy SSC at `$FF7D–$FF7E`).
   - Upper bound **`ff7a`** maps `$FF7A–$FF7D`, leaving `$FF7E` open for `hirq` and staying strictly below forbidden `$FF7F`.
 - **`hirq=<hex>`** (default **`hirq=ff7e`**, relocatable within `$FF60–$FF7E`):

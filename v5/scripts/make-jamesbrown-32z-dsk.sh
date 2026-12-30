@@ -524,7 +524,9 @@ patch("fujinet/battleship/src/os9/sound.c", [
 ])
 PY
 
-mkdir -p "$WORK/build"
+mkdir -p "$WORK/build/tfr911/level2"
+# Upstream nitros9 level1/modules/init.asm `use builddate` when NOS9VER!=0.
+printf ' fcc "%s "\n' "$(date +%Y-%m-%d)" > "$WORK/build/tfr911/level2/builddate"
 if [ -f "$WORK/helpmsg.unix" ]; then
   if [ -f "$SHELF/nitros9/level2/coco3/sys/helpmsg" ]; then
     cat "$SHELF/nitros9/level2/coco3/sys/helpmsg" "$WORK/helpmsg.unix" > "$WORK/build/helpmsg"

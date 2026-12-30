@@ -3,7 +3,7 @@
 **Status:** Design & Implementation Proposal  
 **Target Platforms:** Centipede 32z (on CoCo 2 and real CoCo 3) and TFR/911H (CoCo 2 & CoCo 3 BASIC modes)  
 **Scope:** Non-NitrOS-9 CoCo BASIC / DECB / HDB-DOS / DriveWire / CoCoSDC ecosystem — complementing `jamesbrown.pak` and `foggy-jamesbrown.pak` (which already cover NitrOS-9 Level 2).  
-**Companion References:** [fujinet-terminology-and-projects-2026-12.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/fujinet-terminology-and-projects-2026-12.md), [io-port-summary.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-summary.md), [io-port-hydra.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-hydra.md), [hdbdos-plan.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/hdbdos-plan.md).
+**Companion References:** [fujinet-terminology-and-projects-2026-12.md](fujinet-terminology-and-projects-2026-12.md), [io-port-summary.md](io-port-summary.md), [io-port-hydra.md](io-port-hydra.md), [hdbdos-plan.md](hdbdos-plan.md).
 
 ---
 
@@ -178,7 +178,7 @@ CMD_JEFF:
 
 #### Coexistence with HDB-DOS, CoCoSDC (`hdbsdc.rom`), and SDCDOS
 - **HDB-DOS Becker (`hdbdw3bckt.rom` / `hdbdw3bc3t.rom`) + WD1773 floppies:** Coexist cleanly (`$FF40` + `$FF48–$FF4B` for floppies, `$FF41–$FF42` for Becker); `DRIVE OFF 1` maps Drives 0–1 to floppies and Drives 2+ to DriveWire/FujiNet!
-- **CoCoSDC (`hdbsdc.rom` / `SDC-DOS`) conflict:** CoCoSDC's Flash Data register uses **`$FF42`**, which collides with Becker Data (`$FF42`), and `hdbsdc.rom` has no `DWRead`/`DWWrite` vectors at `$D93F`/`$D941`. Therefore HDB-DOS Becker (`coco*-hdbdos-becker.pak`) and CoCoSDC (`coco*-hdbdos-sdc.pak`) remain distinct `.pak`s. *(Long-term: exposing a FujiNet head on **HydraPort** at `$FF8A–$FF8F` per [io-port-hydra.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-hydra.md) would allow simultaneous CoCoSDC + FoggyNet/FujiNet with zero `$FF42` conflict!)*
+- **CoCoSDC (`hdbsdc.rom` / `SDC-DOS`) conflict:** CoCoSDC's Flash Data register uses **`$FF42`**, which collides with Becker Data (`$FF42`), and `hdbsdc.rom` has no `DWRead`/`DWWrite` vectors at `$D93F`/`$D941`. Therefore HDB-DOS Becker (`coco*-hdbdos-becker.pak`) and CoCoSDC (`coco*-hdbdos-sdc.pak`) remain distinct `.pak`s. *(Long-term: exposing a FujiNet head on **HydraPort** at `$FF8A–$FF8F` per [io-port-hydra.md](io-port-hydra.md) would allow simultaneous CoCoSDC + FoggyNet/FujiNet with zero `$FF42` conflict!)*
 
 ### 2.5 Inside the ESP32 (`fujinet-firmware`) & WiFi Hardware Operation
 
@@ -330,7 +330,7 @@ Goal: Running `./tether.sh coco3-hdbdos-becker.pak run=fuji` (or `coco2-hdbdos-b
 
 - **BASIC `FN.BIN` helper (optional, on `hdb_dw0.dsk`):** A small 6809 ML routine (`DEFUSR`) calling `JSR [$D93F]`/`[$D941]` so plain Color BASIC programs can fetch an HTTPS URL or JSON field in 5 lines of BASIC.
 - **FujiDOS ROM evaluation:** Optional `rom=fujidos` variant if users want `FINFO` / `FUJIEXP` BASIC keywords built into ROM.
-- **Future HydraPort (`$FF8A–$FF8F`) synergy:** Adding a FujiNet/Becker head on HydraPort ([io-port-hydra.md](file:///home/strick/modoc/coco-shelf/tfr9/v5/doc/io-port-hydra.md)) would allow CoCoSDC (`hdbsdc.rom` at `$FF40–$FF4B`) and FoggyNet/FujiNet to run simultaneously without `$FF42` contention.
+- **Future HydraPort (`$FF8A–$FF8F`) synergy:** Adding a FujiNet/Becker head on HydraPort ([io-port-hydra.md](io-port-hydra.md)) would allow CoCoSDC (`hdbsdc.rom` at `$FF40–$FF4B`) and FoggyNet/FujiNet to run simultaneously without `$FF42` contention.
 
 ---
 

@@ -24,12 +24,13 @@ EOF
 esac
 
 DIR=$(cd "$(dirname "$0")" && pwd)
+SHELF=${SHELF:-$(cd "$DIR/../.." && pwd)}
 if [ -n "${V5_IMG_HATVAN_DIR:-}" ]; then
   HB=$V5_IMG_HATVAN_DIR
 elif [ -d "$DIR/images/hatvan" ]; then
   HB="$DIR/images/hatvan"
 else
-  HB="$HOME/github.com/strickyak/hatvan-os/build"
+  HB="$SHELF/hatvan-os/build"
 fi
 
 is_nostdin=0

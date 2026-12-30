@@ -34,7 +34,13 @@ if [ -z "${JAMESBROWN_BASE_DSK:-}" ]; then
       cp -R "$L2_DIR/$item" "$WORK/$item"
     fi
   done
-  mkdir -p "$WORK/build"
+  mkdir -p "$WORK/build/tfr911/level2"
+  # Upstream nitros9 level1/modules/init.asm `use builddate` when NOS9VER!=0.
+  printf ' fcc "%s "\n' "$(date +%Y-%m-%d)" > "$WORK/build/tfr911/level2/builddate"
+  # Upstream toolshed `os9 format -l99999` fails (99999 = 3*3*41*271 -> 271 spt > 255);
+  # 99840 (195x128x4) is <= 99999 and formats cleanly on both old and new toolshed.
+  sed 's/-sectors 99999/-sectors 99840/' "$WORK/rmake-l2.tcl" > "$WORK/rmake-l2.tcl.tmp" && \
+    mv "$WORK/rmake-l2.tcl.tmp" "$WORK/rmake-l2.tcl"
   if [ -f "$WORK/helpmsg.unix" ]; then
     if [ -f "$SHELF/nitros9/level2/coco3/sys/helpmsg" ]; then
       cat "$SHELF/nitros9/level2/coco3/sys/helpmsg" "$WORK/helpmsg.unix" > "$WORK/build/helpmsg"

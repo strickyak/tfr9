@@ -2,12 +2,13 @@
 # 06_engines_test.sh -- boot each guest OS on the board and talk to it (expect).  Ports v4 systests 03-06.
 #   Turbo9OS needs no files (its ROM is built in).  The others need images, found from environment variables,
 #   with defaults inside the coco-shelf checkout; a missing image SKIPS that engine:
-#     V5_IMG_FLAT_BOOT  (default $SHELF/nitros9/recipes/flat65280/flat65280.img)   64 KB NitrOS-9 L1 boot image
-#     V5_IMG_FLAT_DISK  (default $SHELF/nitros9/recipes/flat65280/flat0.dsk)
-#     V5_IMG_DEEP_BOOT  (default $SHELF/nitros9/recipes/deep65280/deep65280.img)   NitrOS-9 L2 boot image
-#     V5_IMG_DEEP_DISK  (default $SHELF/nitros9/recipes/deep65280/deep0.dsk)
-#     V5_IMG_HATVAN_DIR (default $HOME/github.com/strickyak/hatvan-os/build)       Hatvan OS kernel/rbf/procfs/disk0
-#     V5_IMG_FUZIX_BIN, V5_IMG_FUZIX_DISK  (no default)  Fuzix kernel and root disk for the multicomp09fuzix engine
+#     V5_IMG_FLAT_BOOT  (default $SHELF/build-nitros9-flat65280/ or nitros9/recipes/flat65280/)
+#     V5_IMG_FLAT_DISK  (default $SHELF/build-nitros9-flat65280/ or nitros9/recipes/flat65280/)
+#     V5_IMG_DEEP_BOOT  (default $SHELF/build-nitros9-deep65280/ or nitros9/recipes/deep65280/)
+#     V5_IMG_DEEP_DISK  (default $SHELF/build-nitros9-deep65280/ or nitros9/recipes/deep65280/)
+#     V5_IMG_HATVAN_DIR (default $SHELF/hatvan-os/build)                           Hatvan OS kernel/rbf/procfs/disk0
+#     V5_IMG_FUZIX_BIN  (default $SHELF/FUZIX/Kernel/fuzix.bin)                    Fuzix kernel for multicomp09fuzix
+#     V5_IMG_FUZIX_DISK (default $SHELF/FUZIX/Images/multicomp09/disk.img)         Fuzix root disk
 #   Images are COPIED into a temporary /pc (tether refuses symlinks there).  ENGINES="turbo9os flat65280" selects.
 . "$(dirname "$0")/common.sh"
 echo "Running Suite 6: guest operating systems (engines)"
@@ -15,13 +16,14 @@ if ! board_present; then skip "whole suite (no board attached)"; print_summary "
 if ! command -v expect > /dev/null 2>&1; then skip "whole suite (no expect command)"; print_summary "Suite 6 (engines)"; exit $?; fi
 
 SHELF=${SHELF:-$(cd "$V5/../.." && pwd)}
-F_BOOT=${V5_IMG_FLAT_BOOT:-$SHELF/nitros9/recipes/flat65280/flat65280.img}
-F_DISK=${V5_IMG_FLAT_DISK:-$SHELF/nitros9/recipes/flat65280/flat0.dsk}
-D_BOOT=${V5_IMG_DEEP_BOOT:-$SHELF/nitros9/recipes/deep65280/deep65280.img}
-D_DISK=${V5_IMG_DEEP_DISK:-$SHELF/nitros9/recipes/deep65280/deep0.dsk}
-H_DIR=${V5_IMG_HATVAN_DIR:-$HOME/github.com/strickyak/hatvan-os/build}
-X_BIN=${V5_IMG_FUZIX_BIN:-}
-X_DISK=${V5_IMG_FUZIX_DISK:-}
+first_file() { for _f in "$@"; do if [ -n "$_f" ] && [ -f "$_f" ]; then printf '%s\n' "$_f"; return 0; fi; done; return 1; }
+F_BOOT=$(first_file "${V5_IMG_FLAT_BOOT:-}" "$SHELF/build-nitros9-flat65280/flat65280.img" "$SHELF/nitros9/recipes/flat65280/flat65280.img" || true)
+F_DISK=$(first_file "${V5_IMG_FLAT_DISK:-}" "$SHELF/build-nitros9-flat65280/flat0.dsk" "$SHELF/nitros9/recipes/flat65280/flat0.dsk" || true)
+D_BOOT=$(first_file "${V5_IMG_DEEP_BOOT:-}" "$SHELF/build-nitros9-deep65280/deep65280.img" "$SHELF/nitros9/recipes/deep65280/deep65280.img" || true)
+D_DISK=$(first_file "${V5_IMG_DEEP_DISK:-}" "$SHELF/build-nitros9-deep65280/deep0.dsk" "$SHELF/nitros9/recipes/deep65280/deep0.dsk" || true)
+H_DIR=${V5_IMG_HATVAN_DIR:-$SHELF/hatvan-os/build}
+X_BIN=${V5_IMG_FUZIX_BIN:-$SHELF/FUZIX/Kernel/fuzix.bin}
+X_DISK=${V5_IMG_FUZIX_DISK:-$SHELF/FUZIX/Images/multicomp09/disk.img}
 
 PC_DIR=$(mktemp -d "${TMPDIR:-/tmp}/systest_pc.XXXXXX")
 trap 'rm -rf "$PC_DIR"' EXIT INT TERM

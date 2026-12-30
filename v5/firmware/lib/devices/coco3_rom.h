@@ -1,4 +1,4 @@
-// Auto-generated from ~/modoc/coco-shelf/toolshed/cocoroms/coco3.rom
+// Auto-generated from $SHELF/toolshed/cocoroms/coco3.rom
 #ifndef THREE_FIRMWARE_COCO3_ROM_H_
 #define THREE_FIRMWARE_COCO3_ROM_H_
 

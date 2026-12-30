@@ -48,8 +48,16 @@ ZIP_OUT="$V5_BUILD/tfr9-release-$TS.zip"
 PAKS_DIR="$V5_BUILD/paks"
 FN_DIR=${FUJINET_FIRMWARE_DIR:-$SHELF/fujinet-firmware}
 FN_BUILD_DIR="$FN_DIR/.pio/build/fujinet-coco-devkitc-centipede"
-ESPTOOL_BIN=${ESPTOOL_BIN:-$HOME/.platformio/packages/tool-esptool/esptool}
-ESPTOOL_LICENSE=${ESPTOOL_LICENSE:-$HOME/.platformio/packages/tool-esptool/LICENSE}
+if [ -z "${ESPTOOL_BIN:-}" ]; then
+  if [ -x "$SHELF/bin/esptool" ]; then
+    ESPTOOL_BIN="$SHELF/bin/esptool"
+  elif [ -x "$HOME/.platformio/packages/tool-esptool/esptool" ]; then
+    ESPTOOL_BIN="$HOME/.platformio/packages/tool-esptool/esptool"
+  else
+    ESPTOOL_BIN=$(command -v esptool 2>/dev/null || echo "$HOME/.platformio/packages/tool-esptool/esptool")
+  fi
+fi
+ESPTOOL_LICENSE=${ESPTOOL_LICENSE:-$(dirname "$ESPTOOL_BIN")/LICENSE}
 
 need_file() {
   if [ ! -f "$1" ]; then

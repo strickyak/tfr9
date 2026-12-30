@@ -8,6 +8,8 @@ SHELF=${SHELF:-$(cd "$DIR/../.." && pwd)}
 
 if [ -n "${V5_IMG_COCO2_L1_FLOPPY:-}" ]; then
   SRC_DSK=$V5_IMG_COCO2_L1_FLOPPY
+elif [ -f "$SHELF/build-nitros9-L1.coco2.6809.t80/l1_coco.dsk" ]; then
+  SRC_DSK="$SHELF/build-nitros9-L1.coco2.6809.t80/l1_coco.dsk"
 else
   SRC_DSK="$SHELF/nitros9/recipes/coco/floppy/l1_coco.dsk"
 fi

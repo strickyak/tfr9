@@ -92,6 +92,7 @@ FLAT_IMG=$(find_first \
   "${V5_IMG_FLAT65280:-}" \
   "$V5_ROOT/images/flat65280/flat65280.img" \
   "$V5_ROOT/images/flat65280.img" \
+  "$SHELF/build-nitros9-flat65280/flat65280.img" \
   "$SHELF/nitros9/recipes/flat65280/flat65280.img" \
   "$V5_ROOT/build/flat65280.img" \
   "$V5_ROOT/build/demo-pc/tfr911h-flat65280/flat65280.img" || true)
@@ -100,6 +101,7 @@ FLAT_DSK=$(find_first \
   "${V5_DSK_FLAT0:-}" \
   "$V5_ROOT/images/flat65280/flat0.dsk" \
   "$V5_ROOT/images/flat0.dsk" \
+  "$SHELF/build-nitros9-flat65280/flat0.dsk" \
   "$SHELF/nitros9/recipes/flat65280/flat0.dsk" \
   "$V5_ROOT/build/flat0.dsk" \
   "$V5_ROOT/build/demo-pc/tfr911h-flat65280/flat0.dsk" || true)
@@ -117,6 +119,7 @@ DEEP_IMG=$(find_first \
   "${V5_IMG_DEEP65280:-}" \
   "$V5_ROOT/images/deep65280/deep65280.img" \
   "$V5_ROOT/images/deep65280.img" \
+  "$SHELF/build-nitros9-deep65280/deep65280.img" \
   "$SHELF/nitros9/recipes/deep65280/deep65280.img" \
   "$V5_ROOT/build/deep65280.img" \
   "$V5_ROOT/build/demo-pc/tfr911h-deep65280/deep65280.img" || true)
@@ -125,6 +128,7 @@ DEEP_DSK=$(find_first \
   "${V5_DSK_DEEP0:-}" \
   "$V5_ROOT/images/deep65280/deep0.dsk" \
   "$V5_ROOT/images/deep0.dsk" \
+  "$SHELF/build-nitros9-deep65280/deep0.dsk" \
   "$SHELF/nitros9/recipes/deep65280/deep0.dsk" \
   "$V5_ROOT/build/deep0.dsk" \
   "$V5_ROOT/build/demo-pc/tfr911h-deep65280/deep0.dsk" || true)
@@ -337,7 +341,6 @@ if [ -n "$L1_COCO" ]; then
     "$SHELF/nitros9-languages/basic09/basic09_6809" || true)
   L1_RUNB=$(find_first \
     "$V5_ROOT/os/nitros9/cmds/runb" \
-    "$SHELF/@nitros9~modoc/level1/coco1/cmds/runb" \
     "$SHELF/nitros9-languages/basic09/runb_6809" || true)
   if command -v os9 >/dev/null 2>&1; then
     if [ -n "$L1_BASIC09" ]; then
@@ -403,7 +406,6 @@ PY
       "$SHELF/nitros9-languages/basic09/basic09_6809" || true)
     L2_RUNB=$(find_first \
       "$V5_ROOT/os/nitros9/cmds/runb" \
-      "$SHELF/@nitros9~modoc/level1/coco1/cmds/runb" \
       "$SHELF/nitros9-languages/basic09/runb_6809" || true)
     if [ -n "$L2_BASIC09" ] && ! os9 attr "$d/l2_coco3.dsk,CMDS/basic09" >/dev/null 2>&1; then
       os9 copy -r "$L2_BASIC09" "$d/l2_coco3.dsk,CMDS/basic09"
@@ -473,7 +475,7 @@ build_eou_pak() {
   eou_hydsk_mod="$STAGE_ROOT/eou_hydsk.mod"
   if [ ! -f "$eou_hydsk_mod" ] && command -v lwasm >/dev/null 2>&1 && [ -f "$V5_ROOT/os/coco3/eou_hydsk.asm" ]; then
     n9_dir=""
-    for cand in "$SHELF/nitros9" "$V5_ROOT/../../nitros9" "$HOME/modoc/coco-shelf/nitros9"; do
+    for cand in "$SHELF/nitros9" "$V5_ROOT/../../nitros9"; do
       if [ -d "$cand/defs" ] && [ -d "$cand/level2/coco3" ]; then
         n9_dir="$cand"
         break
@@ -637,7 +639,7 @@ build_eou_pak \
   63SDC
 
 # 9. on9-gep9-hatvan.pak (TFR/911H)
-HV_BUILD_DIR="${V5_IMG_HATVAN_DIR:-$HOME/github.com/strickyak/hatvan-os/build}"
+HV_BUILD_DIR="${V5_IMG_HATVAN_DIR:-$SHELF/hatvan-os/build}"
 HV_KERN=$(find_first \
   "${V5_IMG_HATVAN_KERNEL:-}" \
   "$V5_ROOT/images/hatvan/kernel_6809.decb" \
@@ -676,14 +678,14 @@ fi
 FZ_BIN=$(find_first \
   "${V5_IMG_FUZIX_BIN:-}" \
   "$V5_ROOT/images/fuzix/fuzix.bin" \
-  "$HOME/nand/github.com/EtchedPixels/FUZIX/Kernel/fuzix.bin" || true)
+  "$SHELF/FUZIX/Kernel/fuzix.bin" || true)
 FZ_DSK=$(find_first \
   "${V5_IMG_FUZIX_DISK:-}" \
   "$V5_ROOT/images/fuzix/disk.img" \
-  "$HOME/nand/github.com/EtchedPixels/FUZIX/Images/multicomp09/disk.img" || true)
+  "$SHELF/FUZIX/Images/multicomp09/disk.img" || true)
 FZ_CLEAN_ROOT=$(find_first \
   "${V5_IMG_FUZIX_ROOTFS:-}" \
-  "$HOME/nand/github.com/EtchedPixels/FUZIX/Images/multicomp09/filesys.img" || true)
+  "$SHELF/FUZIX/Images/multicomp09/filesys.img" || true)
 if [ -n "$FZ_BIN" ] && [ -n "$FZ_DSK" ]; then
   d="$STAGE_ROOT/on9-fuzix-multicomp09"
   stage_pak_src on9-fuzix-multicomp09 "$d"

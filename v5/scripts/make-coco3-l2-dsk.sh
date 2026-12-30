@@ -37,11 +37,15 @@ fi
 rm -rf "$WORK"
 mkdir -p "$WORK"
 cp "$RECIPE_DIR/defsfile" "$RECIPE_DIR/recipe.mak" "$WORK/"
-cat >> "$WORK/recipe.mak" <<'EOF'
+EXTRA_L2="cobbler cputype minted modpatch montype os9gen proc reboot wcreate"
+if ! grep -q 'CMDS_BASE.*pmap' "$SHELF/nitros9/recipes/coco3/coco3.mak" 2>/dev/null; then
+  EXTRA_L2="$EXTRA_L2 dmem mmap pmap smap"
+fi
+cat >> "$WORK/recipe.mak" <<EOF
 
 # Add standard Level 2 & CoCo 3 Level 2 commands omitted from Level-1 STDCMDS.
-LEVEL2_EXTRA_CMDS = cobbler cputype dmem minted mmap modpatch montype os9gen pmap proc reboot smap wcreate
-CMDS_EXTRA += $(LEVEL2_EXTRA_CMDS)
+LEVEL2_EXTRA_CMDS = $EXTRA_L2
+CMDS_EXTRA += \$(LEVEL2_EXTRA_CMDS)
 EOF
 sed 's|include \.\./coco3\.mak|include $(NITROS9DIR)/recipes/coco3/coco3.mak|' \
   "$RECIPE_DIR/makefile" > "$WORK/makefile"

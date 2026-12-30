@@ -2,12 +2,13 @@
 # run-tfr911h-fuzix.sh - Launch Fuzix 6809 (multicomp09) on TFR911H SBC (Hitachi 6309E CPU)
 set -e
 DIR=$(cd "$(dirname "$0")" && pwd)
+SHELF=${SHELF:-$(cd "$DIR/../.." && pwd)}
 if [ -n "${V5_IMG_FUZIX_BIN:-}" ]; then
   BIN=$V5_IMG_FUZIX_BIN
 elif [ -f "$DIR/images/fuzix/fuzix.bin" ]; then
   BIN="$DIR/images/fuzix/fuzix.bin"
 else
-  BIN="$HOME/nand/github.com/EtchedPixels/FUZIX/Kernel/fuzix.bin"
+  BIN="$SHELF/FUZIX/Kernel/fuzix.bin"
 fi
 
 if [ -n "${V5_IMG_FUZIX_DISK:-}" ]; then
@@ -15,7 +16,7 @@ if [ -n "${V5_IMG_FUZIX_DISK:-}" ]; then
 elif [ -f "$DIR/images/fuzix/disk.img" ]; then
   DISK="$DIR/images/fuzix/disk.img"
 else
-  DISK="$HOME/nand/github.com/EtchedPixels/FUZIX/Images/multicomp09/disk.img"
+  DISK="$SHELF/FUZIX/Images/multicomp09/disk.img"
 fi
 
 exec "$DIR/scripts/run-tfr911h-demo.sh" fuzix 9050 \

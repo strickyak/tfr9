@@ -4,6 +4,7 @@
 set -eu
 
 DIR=$(cd "$(dirname "$0")" && pwd)
+SHELF=${SHELF:-$(cd "$DIR/../.." && pwd)}
 TETHER=$("$DIR/scripts/find-tether.sh")
 
 if [ -n "${V5_IMG_JAMESBROWN_DISK:-}" ]; then
@@ -27,9 +28,9 @@ GEP9_BIN=${GEP9:-}
 if [ -z "$GEP9_BIN" ]; then
   if [ -x "$DIR/build/gep9" ]; then
     GEP9_BIN="$DIR/build/gep9"
-  elif [ -d "/home/strick/github.com/strickyak/hatvan-os/cmd/gep9" ]; then
+  elif [ -d "${HATVAN_DIR:-$SHELF/hatvan-os}/cmd/gep9" ]; then
     mkdir -p "$DIR/build"
-    (cd "/home/strick/github.com/strickyak/hatvan-os" && go build -o "$DIR/build/gep9" ./cmd/gep9)
+    (cd "${HATVAN_DIR:-$SHELF/hatvan-os}" && go build -o "$DIR/build/gep9" ./cmd/gep9)
     GEP9_BIN="$DIR/build/gep9"
   elif command -v gep9 >/dev/null 2>&1; then
     GEP9_BIN=$(command -v gep9)
