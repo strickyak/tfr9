@@ -781,6 +781,53 @@ static void setup_centipede_fdc() {
   g_launch_initial_sp = 0;
 }
 
+// ── 16 & 17. coco2|coco3 / nekotos / bonobo (`gerbil_io`) ──
+// Zero-SLENB# NekotOS-16K cartridge engine: motherboard owns 16K+ RAM/VDG/GIME/PIA/SAM;
+// RP2350B serves 8 KB `loados-cart.rom` at $C000..$DFFF and 4-byte BonoboPort at $FF68..$FF6B.
+static void setup_centipede_nekotos(bool is_coco3) {
+  is_an_os9 = false;
+  keyboard_injector::coco3_mode = is_coco3;
+  set_default_trace_mode(TRACE_NONE);
+  g_sam64k_ram_enabled = false;
+  g_floppy_enabled = false;
+  g_gime_rom_mode = false;
+  g_deep_mmu_active = false;
+  SamP1Bit = false;
+  SamTyBit = false;
+  g_coco3_init0 = is_coco3 ? 0x04u : 0x04u;
+  g_pia1_ff22 = 0x00u;
+  g_pia1_crb = 0x34u;
+  g_sam_bits = 0x0010u;
+  g_fdc_fast_speed = false;
+  g_detected_reset_pc = 0;
+  g_fg2bg_push_fail = 0;
+  memset(ram, 0, 65536);
+
+  LoadDiskRom8K(sram_disk11_rom);
+  if (is_coco3) {
+    // CoCo 3 boot_rom_redirect jumps directly to $C000: replace 'D','K' header with BRA $C002.
+    sram_disk11_rom[0] = 0x20u;
+    sram_disk11_rom[1] = 0x00u;
+    g_coco3_boot_rom_redirect = true;
+  } else {
+    // CoCo 1/2 Color BASIC cold start checks $C000..$C001 == "DK" and executes JSR $C002.
+    g_coco3_boot_rom_redirect = false;
+  }
+  g_disk11_rom_enabled = true;
+
+  IoReset();
+  BonoboPort::Install(PortBase("bonobo", BonoboPort::kDefaultBase));
+  IoFinish();
+  switch_to_fast_coco3_pio_if_passive();
+
+  g_launch_mode = LAUNCH_HOST_COCO3;
+  g_launch_exec_addr = 0;
+  g_launch_initial_sp = 0;
+}
+
+static void setup_centipede_nekotos_coco2() { setup_centipede_nekotos(false); }
+static void setup_centipede_nekotos_coco3() { setup_centipede_nekotos(true); }
+
 struct CentipedeTargetLauncher {
   const char* on_host;
   const char* run_os;
@@ -799,6 +846,7 @@ static const CentipedeTargetLauncher kCentipedeLaunchers[] = {
   {"coco2", "fuzix",      "coco2",      setup_centipede_fuzix_coco2},
   {"coco2", "centiscope", "passive",    setup_centipede_centiscope},
   {"coco2", "fdc",        "passive",    setup_centipede_fdc},
+  {"coco2", "nekotos",    "bonobo",     setup_centipede_nekotos_coco2},
   {"coco3", "rsbasic",    "coco3",      setup_centipede_host_coco3_rsbasic},
   {"coco3", "nitros9l1",  "flat65280",  setup_centipede_nitros9l1_coco3},
   {"coco3", "nitros9l2",  "deep65280",  setup_centipede_nitros9l2_deep_coco3},
@@ -808,6 +856,7 @@ static const CentipedeTargetLauncher kCentipedeLaunchers[] = {
   {"coco3", "fuzix",      "coco2",      setup_centipede_fuzix_coco3},
   {"coco3", "centiscope", "passive",    setup_centipede_centiscope},
   {"coco3", "fdc",        "passive",    setup_centipede_fdc},
+  {"coco3", "nekotos",    "bonobo",     setup_centipede_nekotos_coco3},
 };
 
 static inline const CentipedeTargetLauncher* FindCentipedeLauncher(const char* on_host,

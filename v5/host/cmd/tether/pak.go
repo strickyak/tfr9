@@ -42,6 +42,16 @@ type PakManifest struct {
 	Foggynet       bool
 	HasFoggynet    bool
 	FoggynetDrives [4]string
+	Mcp            string
+	HasMcp         bool
+	Handle         string
+	HasHandle      bool
+	PlayerName     string
+	HasPlayerName  bool
+	Airport        string
+	HasAirport     bool
+	Zone           string
+	HasZone        bool
 	Terminal       string // cbreak | cooked | readline
 	RwFiles        []string
 }
@@ -133,6 +143,21 @@ func parseManifestReader(r io.Reader) PakManifest {
 			m.FoggynetDrives[2] = val
 		case "foggynet_drive3":
 			m.FoggynetDrives[3] = val
+		case "mcp":
+			m.HasMcp = true
+			m.Mcp = val
+		case "handle":
+			m.HasHandle = true
+			m.Handle = val
+		case "player_name":
+			m.HasPlayerName = true
+			m.PlayerName = val
+		case "airport":
+			m.HasAirport = true
+			m.Airport = val
+		case "zone":
+			m.HasZone = true
+			m.Zone = val
 		case "terminal":
 			m.Terminal = strings.ToLower(val)
 		case "rw", "rw_drives":
@@ -521,6 +546,21 @@ func ApplyPakManifestDefaults(m PakManifest, explicitFlags map[string]bool) {
 	if m.HasFoggynet && !explicitFlags["foggynet"] {
 		*FOGGYNET = m.Foggynet
 	}
+	if m.HasMcp && !explicitFlags["mcp"] {
+		*MCP = m.Mcp
+	}
+	if m.HasHandle && !explicitFlags["handle"] {
+		*BONOBO_HANDLE = m.Handle
+	}
+	if m.HasPlayerName && !explicitFlags["name"] {
+		*BONOBO_NAME = m.PlayerName
+	}
+	if m.HasAirport && !explicitFlags["airport"] {
+		*BONOBO_AIRPORT = m.Airport
+	}
+	if m.HasZone && !explicitFlags["zone"] {
+		*BONOBO_ZONE = m.Zone
+	}
 	dwFlags := [4]*string{DW_DRIVE0, DW_DRIVE1, DW_DRIVE2, DW_DRIVE3}
 	dwNames := [4]string{"dw0", "dw1", "dw2", "dw3"}
 	for i := 0; i < 4; i++ {
@@ -536,6 +576,48 @@ func ApplyPakManifestDefaults(m PakManifest, explicitFlags map[string]bool) {
 			*READLINE = true
 		}
 	}
+}
+
+// ApplyNekotosOverrides extracts NekotOS/MCP host-side key=value overrides
+// (mcp=, handle=, name=, airport=, zone=) from .pak positional argv so they
+// override manifest.txt defaults without taking space in BootRequest.argv_buf.
+// Explicit CLI flags (-mcp, -handle, -name, -airport, -zone) still take precedence.
+func ApplyNekotosOverrides(argv []string, explicitFlags map[string]bool) []string {
+	var out []string
+	for _, tok := range argv {
+		eq := strings.IndexByte(tok, '=')
+		if eq <= 0 {
+			out = append(out, tok)
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(tok[:eq]))
+		val := tok[eq+1:]
+		switch key {
+		case "mcp":
+			if !explicitFlags["mcp"] {
+				*MCP = val
+			}
+		case "handle":
+			if !explicitFlags["handle"] {
+				*BONOBO_HANDLE = val
+			}
+		case "name", "player_name":
+			if !explicitFlags["name"] {
+				*BONOBO_NAME = val
+			}
+		case "airport":
+			if !explicitFlags["airport"] {
+				*BONOBO_AIRPORT = val
+			}
+		case "zone":
+			if !explicitFlags["zone"] {
+				*BONOBO_ZONE = val
+			}
+		default:
+			out = append(out, tok)
+		}
+	}
+	return out
 }
 
 func isPakRpcPath(p string) bool {

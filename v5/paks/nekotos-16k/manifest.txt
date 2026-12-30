@@ -1,0 +1,10 @@
+name = nekotos-16k
+version = v5
+description = NekotOS 16K Multiplayer Gaming Microkernel (CoCo 2 >=16K & CoCo 3 via Centipede 32z)
+boards = centipede32z
+passive_boot = true
+mcp = localhost:2321
+handle = ZZZ
+player_name = No Name
+airport = ORD
+zone =

@@ -331,6 +331,9 @@ bool prev_irq_needed;
 #ifndef P_FOGGYNET
 #define P_FOGGYNET 184
 #endif
+#ifndef P_BONOBO_MCP
+#define P_BONOBO_MCP 150
+#endif
 #ifndef T_JOYSTICK
 #define T_JOYSTICK 190
 #endif
@@ -410,7 +413,8 @@ void PollTermInput() {
              (unsigned char)(*s)[0] != T_PICO_RPC &&
              (unsigned char)(*s)[0] != T_WALLTIME &&
              (unsigned char)(*s)[0] != P_FOGGYNET &&
-             (unsigned char)(*s)[0] != P_TETHER_DRUM;
+             (unsigned char)(*s)[0] != P_TETHER_DRUM &&
+             (unsigned char)(*s)[0] != P_BONOBO_MCP;
     });
     if (!pkt) break;
     byte cmd = (byte)(*pkt)[0];

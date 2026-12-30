@@ -7,11 +7,13 @@
 // `info`, `emudsk`, `hydra`, `hirq`).
 
 #include "hydra_port.h"
+#include "bonobo_port.h"
 
 inline void IoResetEnhancementState() {
   g_rtc_active = false;
   audio::installed = false;
   becker::active = false;
+  bonobo_port::Deactivate();
   g_info_active = false;
   g_gime_mmu_enabled = true;
   g_gime_irq_enabled = false;
@@ -50,6 +52,7 @@ inline void IoInstallEnhancementDevice(const char* dev, uint16_t base, uint16_t 
 inline void Phase2PollEnhancements() {
   rtc_poll_walltime();
   if (becker::active) becker::Pump();
+  if (bonobo_port::g_state.active) bonobo_port::Pump();
   if (g_rtc_active) rtc_refresh_regs();
   if (g_info_active) info_service();
   hydra::PollHydra();

@@ -569,6 +569,9 @@ void IN_RAM gerbil_io_foreground() {
   uint8_t cold_stub_state = (fast_pio && !boot_rom_redirect && cold_boot_mode > 0) ? 1u : 0u;
   uint16_t detected_pc = 0;
   uint32_t pending_write_chore = 0;
+  uint8_t reset_high_streak = 0;
+  uint8_t reset_low_streak = 0;
+  bool in_reset = true;
   GerbilIrqLedTracker irq_led;
   irq_led.Reset();
 
@@ -669,37 +672,51 @@ void IN_RAM gerbil_io_foreground() {
       }
 
       // Phase 3+4 slack (~310 ns even at 1.79 MHz with gerbil_fdc.pio):
+      // Debounce G_RESET over 16 consecutive read cycles (~18 us at 0.895 MHz / ~9 us at 1.79 MHz)
+      // so RC-cap charging edges never spam Bonobo RESETs and single-cycle glitches never reset state.
       if (unlikely((signals & (1u << G_RESET)) == 0)) {
-        g_coco3_init0 = 0x84u;
-        g_gime_init0 = 0x84u;
-        g_gime_init1 = 0x00u;
-        g_pia1_ff22 = 0x00u;
-        g_pia1_crb = 0x00u;
-        g_sam_bits = 0x0010u;  // F1=1 -> $0400 default VDG text page
-        for (int i = 4; i < 16; i++) g_gime_regs[i] = 0;
-        for (int s = 0; s < 8; s++) {
-          deep65280_mmu[0][s] = (byte)(0x38u + s);
-          deep65280_mmu[1][s] = (byte)(0x38u + s);
+        reset_high_streak = 0;
+        if (!in_reset && ++reset_low_streak >= 16u) {
+          in_reset = true;
+          if (bonobo_port::g_state.active) bonobo_port::HardwareReset();
         }
-        SamTyBit = false;
-        fast_speed = false;
-        g_fdc_fast_speed = false;
-        saw_fffe = false;
-        detected_pc = 0;
-        g_detected_reset_pc = 0;
-        boot_redirect_armed = (fast_pio && boot_rom_redirect);
-        cold_stub_state = (fast_pio && !boot_rom_redirect && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
-        pending_write_chore = 0;
-        hydra::g_core.HardwareReset();
-        irq_led.Reset();
-        floppy_in_read = false;
-        floppy_in_write = false;
-        floppy_latch = 0;
-        floppy_status.store(0, std::memory_order_relaxed);
-        nmi_fuse = 0;
-        gpio_set_dir(G_NMI, GPIO_IN);
-        if (fg_halt_active) GerbilReleaseHalt();
-        continue;
+        if (in_reset) {
+          g_coco3_init0 = 0x84u;
+          g_gime_init0 = 0x84u;
+          g_gime_init1 = 0x00u;
+          g_pia1_ff22 = 0x00u;
+          g_pia1_crb = 0x00u;
+          g_sam_bits = 0x0010u;  // F1=1 -> $0400 default VDG text page
+          for (int i = 4; i < 16; i++) g_gime_regs[i] = 0;
+          for (int s = 0; s < 8; s++) {
+            deep65280_mmu[0][s] = (byte)(0x38u + s);
+            deep65280_mmu[1][s] = (byte)(0x38u + s);
+          }
+          SamTyBit = false;
+          fast_speed = false;
+          g_fdc_fast_speed = false;
+          saw_fffe = false;
+          detected_pc = 0;
+          g_detected_reset_pc = 0;
+          boot_redirect_armed = (fast_pio && boot_rom_redirect);
+          cold_stub_state = (fast_pio && !boot_rom_redirect && (cold_boot_mode >= 2 || (cold_boot_mode == 1 && !cold_boot_done))) ? 1u : 0u;
+          pending_write_chore = 0;
+          hydra::g_core.HardwareReset();
+          irq_led.Reset();
+          floppy_in_read = false;
+          floppy_in_write = false;
+          floppy_latch = 0;
+          floppy_status.store(0, std::memory_order_relaxed);
+          nmi_fuse = 0;
+          gpio_set_dir(G_NMI, GPIO_IN);
+          if (fg_halt_active) GerbilReleaseHalt();
+          continue;
+        }
+      } else {
+        reset_low_streak = 0;
+        if (unlikely(in_reset) && ++reset_high_streak >= 16u) {
+          in_reset = false;
+        }
       }
 
       if (unlikely(detected_pc == 0)) {

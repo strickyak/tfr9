@@ -612,6 +612,7 @@ func main() {
 		pakArgv = normArgv
 		hasHat := pakArgvHasToken(pakArgv, "hat")
 		ApplyPakManifestDefaults(pm.Manifest, explicitFlags)
+		pakArgv = ApplyNekotosOverrides(pakArgv, explicitFlags)
 		if hasHat && !explicitFlags["foggynet"] {
 			*FOGGYNET = false
 		}

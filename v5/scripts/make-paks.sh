@@ -48,7 +48,7 @@ stage_pak_src() {
     [ -f "$f" ] || continue
     base=$(basename "$f")
     case "$base" in
-      *~|*.swp|*.bak|build-pak.sh) continue ;;
+      *~|*.swp|*.bak|build-pak.sh|*.asm) continue ;;
     esac
     cp "$f" "$dst_dir/$base"
   done
@@ -323,6 +323,7 @@ L1_COCO=$(find_first \
   "${V5_IMG_COCO2_L1_FLOPPY:-}" \
   "${V5_DSK_COCO2_L1:-}" \
   "$V5_ROOT/images/l1_coco.dsk" \
+  "$SHELF/build-nitros9-L1.coco2.6809.t80/l1_coco.dsk" \
   "$SHELF/nitros9/recipes/coco/floppy/l1_coco.dsk" \
   "$V5_ROOT/build/demo-pc/coco2_nitros9_l1/f0" \
   "$V5_ROOT/build/demo-pc/centipede32z-coco2-nitros9-l1/f0" || true)
@@ -356,7 +357,8 @@ L2_COCO3=$(find_first \
   "${V5_IMG_COCO3_L2_FLOPPY:-}" \
   "${V5_DSK_COCO3_L2:-}" \
   "$V5_ROOT/build/l2_coco3.dsk" \
-  "$V5_ROOT/images/l2_coco3.dsk" || true)
+  "$V5_ROOT/images/l2_coco3.dsk" \
+  "$SHELF/build-nitros9-L2.coco3.6809.t80/l2_coco3.dsk" || true)
 if [ -z "$L2_COCO3" ] && [ -d "$SHELF/nitros9/recipes/coco3/floppy" ]; then
   sh "$V5_ROOT/scripts/make-coco3-l2-dsk.sh" "$V5_ROOT/build/l2_coco3.dsk"
   L2_COCO3="$V5_ROOT/build/l2_coco3.dsk"
@@ -693,6 +695,65 @@ if [ -n "$FZ_BIN" ] && [ -n "$FZ_DSK" ]; then
     dd if="$FZ_CLEAN_ROOT" of="$d/disk.img" bs=512 seek=2048 count=65536 conv=notrunc status=none
   fi
   pack_dir on9-fuzix-multicomp09 "$d"
+fi
+
+# 11. nekotos-16k.pak (Centipede 32z on CoCo 1/2 >=16K & CoCo 3)
+LOADOS_DECB=$(find_first \
+  "$V5_ROOT/build/bonobo24/loados/loados.decb" || true)
+if [ -z "$LOADOS_DECB" ] && command -v gcc6809 >/dev/null 2>&1 && command -v lwlink >/dev/null 2>&1; then
+  mkdir -p "$STAGE_ROOT/_loados_build"
+  ( cd "$STAGE_ROOT/_loados_build" && \
+    gcc6809 -std=gnu99 -Os -g -fwhole-program -fomit-frame-pointer \
+      -I"$V5_ROOT/firmware/products/bonobo24/loados" \
+      -c "$V5_ROOT/firmware/products/bonobo24/loados/loados.c" -o loados.o && \
+    lwlink --decb -o loados.decb loados.o --entry=entry \
+      --script="$V5_ROOT/firmware/products/bonobo24/loados/loados.script" \
+      --map=loados.map >/dev/null )
+  LOADOS_DECB="$STAGE_ROOT/_loados_build/loados.decb"
+fi
+if [ -n "$LOADOS_DECB" ] && command -v lwasm >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  d="$STAGE_ROOT/nekotos-16k"
+  stage_pak_src nekotos-16k "$d"
+  mkdir -p "$STAGE_ROOT/_nekotos_rom"
+  LOADOS_EXEC=$(python3 - "$LOADOS_DECB" "$STAGE_ROOT/_nekotos_rom/loados_flat.bin" <<'PY'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+data = open(src, "rb").read()
+buf = bytearray([0xFF] * 0x1000)
+pos = 0
+exec_addr = 0x3000
+while pos + 5 <= len(data):
+    tag = data[pos]
+    length = (data[pos + 1] << 8) | data[pos + 2]
+    addr = (data[pos + 3] << 8) | data[pos + 4]
+    pos += 5
+    if tag == 0x00:
+        seg = data[pos:pos + length]
+        pos += length
+        if addr < 0x3000 or addr + length > 0x4000:
+            raise SystemExit(f"loados segment 0x{addr:04X}+0x{length:04X} outside 0x3000..0x3FFF")
+        buf[addr - 0x3000:addr - 0x3000 + length] = seg
+    elif tag == 0xFF:
+        exec_addr = addr
+        break
+    else:
+        raise SystemExit(f"unexpected DECB tag 0x{tag:02X}")
+open(dst, "wb").write(buf)
+print(f"0x{exec_addr:04X}")
+PY
+)
+  ( cd "$STAGE_ROOT/_nekotos_rom" && \
+    lwasm --raw --pragma=newsource,cescapes -I"$STAGE_ROOT/_nekotos_rom" \
+      -D"LOADOS_EXEC=$LOADOS_EXEC" \
+      -o "$d/loados-cart.rom" "$PAKS_SRC/nekotos-16k/loados_cart.asm" )
+  rom_sz=$(wc -c < "$d/loados-cart.rom" | tr -d ' ')
+  if [ "$rom_sz" -ne 8192 ]; then
+    echo "make-paks.sh: loados-cart.rom is $rom_sz bytes, expected 8192" >&2
+    exit 1
+  fi
+  pack_dir nekotos-16k "$d"
+else
+  echo "make-paks.sh: skipping nekotos-16k.pak (missing loados.decb / gcc6809 / lwasm)" >&2
 fi
 
 rm -rf "$STAGE_ROOT"

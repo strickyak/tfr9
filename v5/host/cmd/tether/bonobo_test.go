@@ -178,3 +178,43 @@ func TestBonoboPostmortemWriteAndDecode(t *testing.T) {
 		}
 	}
 }
+
+func TestNekotosPakManifestAndArgvOverrides(t *testing.T) {
+	// Save & restore global flags.
+	origMcp, origHandle, origName, origAirport, origZone :=
+		*MCP, *BONOBO_HANDLE, *BONOBO_NAME, *BONOBO_AIRPORT, *BONOBO_ZONE
+	defer func() {
+		*MCP, *BONOBO_HANDLE, *BONOBO_NAME, *BONOBO_AIRPORT, *BONOBO_ZONE =
+			origMcp, origHandle, origName, origAirport, origZone
+	}()
+
+	manifest := strings.NewReader(`
+name = nekotos-16k
+passive_boot = true
+mcp = localhost:2321
+handle = ZZZ
+player_name = No Name
+airport = ORD
+zone = America/Chicago
+`)
+	m := parseManifestReader(manifest)
+	explicit := map[string]bool{"airport": true}
+	*BONOBO_AIRPORT = "DEN"
+
+	ApplyPakManifestDefaults(m, explicit)
+	if *MCP != "localhost:2321" || *BONOBO_HANDLE != "ZZZ" || *BONOBO_NAME != "No Name" || *BONOBO_AIRPORT != "DEN" || *BONOBO_ZONE != "America/Chicago" {
+		t.Fatalf("unexpected manifest defaults: mcp=%q handle=%q name=%q airport=%q zone=%q",
+			*MCP, *BONOBO_HANDLE, *BONOBO_NAME, *BONOBO_AIRPORT, *BONOBO_ZONE)
+	}
+
+	rem := ApplyNekotosOverrides([]string{
+		"coco3", "mcp=pizga.net:2321", "handle=STR", "name=Strick", "airport=SFO", "zone=America/Los_Angeles", "trace=none",
+	}, explicit)
+	if strings.Join(rem, ",") != "coco3,trace=none" {
+		t.Fatalf("remaining argv = %v, want [coco3 trace=none]", rem)
+	}
+	if *MCP != "pizga.net:2321" || *BONOBO_HANDLE != "STR" || *BONOBO_NAME != "Strick" || *BONOBO_AIRPORT != "DEN" || *BONOBO_ZONE != "America/Los_Angeles" {
+		t.Fatalf("unexpected overrides: mcp=%q handle=%q name=%q airport=%q zone=%q",
+			*MCP, *BONOBO_HANDLE, *BONOBO_NAME, *BONOBO_AIRPORT, *BONOBO_ZONE)
+	}
+}
